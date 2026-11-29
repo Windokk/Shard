@@ -128,6 +128,7 @@ namespace Shard::Engine::Worlds{
             float ssaoBias = 0.025f;
             float ssaoIntensity = 1.0f;
             float ssaoPower = 2.0f;
+            float contactShadowLength = 0.2f;
 
             std::unordered_map<int, std::shared_ptr<Objects::Components::Transform>> transforms;
             // Ordered by id so scripts tick in the same order on every platform. Hash table order is not replay safe.

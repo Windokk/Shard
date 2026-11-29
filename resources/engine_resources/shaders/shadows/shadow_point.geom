@@ -6,6 +6,10 @@ uniform mat4 shadowMatrices[6];
 uniform int cubeIndex;
 
 out vec4 FragPos; // FragPos from GS (output per emitvertex)
+#ifdef ALPHA_TEST
+in vec2 geomTexCoord[];
+out vec2 texCoord;
+#endif
 
 void main()
 {
@@ -15,6 +19,9 @@ void main()
         for(int i = 0; i < 3; ++i) // for each triangle vertex
         {
             FragPos = gl_in[i].gl_Position;
+#ifdef ALPHA_TEST
+            texCoord = geomTexCoord[i];
+#endif
             gl_Position = shadowMatrices[face] * FragPos;
             EmitVertex();
         }    

@@ -327,6 +327,10 @@ namespace Shard::Engine::Worlds{
                         ssaoBias = ssaoSettings["bias"].is_number_float() ? static_cast<float>(ssaoSettings["bias"]) : ssaoBias;
                     }
 
+                    if(ssaoSettings.contains("contactShadowLength") && ssaoSettings["contactShadowLength"].is_number()){
+                        contactShadowLength = std::max(ssaoSettings["contactShadowLength"].get<float>(), 0.0f);
+                    }
+
                     if(ssaoSettings.contains("power")){
                         ssaoPower = ssaoSettings["power"].is_number_float() ? static_cast<float>(ssaoSettings["power"]) : ssaoPower;
                     }
@@ -483,6 +487,7 @@ namespace Shard::Engine::Worlds{
         full["settings"]["ssao"]["bias"] = ssaoBias;
         full["settings"]["ssao"]["radius"] = ssaoRadius;
         full["settings"]["ssao"]["power"] = ssaoPower;
+        full["settings"]["ssao"]["contactShadowLength"] = contactShadowLength;
 
         std::string fileContent = full.dump();
 

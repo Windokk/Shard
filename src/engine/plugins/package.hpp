@@ -25,6 +25,7 @@ inline constexpr const char* kArchiveExtension = ".shardplugin";
         Core::Result<bool> SaveFile(const std::string& path) const;
 
         void Trust(const std::string& publisher, const Crypto::PublicKey& key);
+        bool Untrust(const std::string& publisher) { return m_Publishers.erase(publisher) != 0; }
         void Revoke(const Crypto::PublicKey& key);
         bool IsTrusted(const std::string& publisher, const Crypto::PublicKey& key) const;
         bool IsRevoked(const Crypto::PublicKey& key) const;

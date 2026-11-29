@@ -47,23 +47,8 @@ namespace Shard::Engine::Rendering::Null {
         m_ReceivesShadows = receivesShadows;
         m_Opacity = opacity;
 
-        PipelineSpecifications& specs = m_Pipeline->GetSpecifications();
-        switch (m_Opacity)
-        {
-            case Opacity::Masked:
-                m_ScalarParameters["masked"] = true;
-                specs.blending = false;
-                [[fallthrough]];
-            case Opacity::Translucent:
-                specs.blending = true;
-                specs.srcBlend = BlendFactor::SrcAlpha;
-                specs.dstBlend = BlendFactor::OneMinusSrcAlpha;
-                break;
-            case Opacity::Opaque:
-            default:
-                specs.blending = false;
-                break;
-        }
+        if (m_Opacity == Opacity::Masked)
+            m_ScalarParameters["masked"] = true;
     }
 
     std::optional<NumericValue> NullMaterial::GetScalarParameter(const std::string& name)

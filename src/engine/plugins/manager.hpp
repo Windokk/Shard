@@ -192,6 +192,7 @@ namespace Shard::Engine::Plugins {
         TrustStore& Trust() { return m_Trust; }
         const std::string& InstallDirectory() const { return m_InstallDirectory; }
         Core::Result<bool> TrustPublisher(const std::string& publisher, const std::string& keyHex);
+        Core::Result<bool> UntrustPublisher(const std::string& publisher);
         Core::Result<InstalledPlugin> InstallArchive(const std::string& archivePath);
         Core::Result<std::vector<InstalledPlugin>> InstallBundle(const std::string& bundlePath, const std::vector<std::string>& only = {});
 

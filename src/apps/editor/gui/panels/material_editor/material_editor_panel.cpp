@@ -2,11 +2,12 @@
 
 #include "engine/world/engine.hpp"
 #include "engine/assets/resources_manager.hpp"
-#include "engine/assets/serialization/material/material_asset_refs.hpp"
+#include "engine/renderer/features/material/material_serializer.hpp"
 
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
-#include "engine/renderer/rhi/resources/texture/texture.hpp"
+#include "engine/renderer/rhi/render_thread.hpp"
+#include "engine/renderer/rhi/shader/shader.hpp"
 
 #include "engine/core/diagnostics/logger.hpp"
 
@@ -34,12 +35,60 @@ namespace Shard::Editor::GUI{
         return lower.find("color") != std::string::npos || lower.find("colour") != std::string::npos;
     }
 
+    static bool IsOpacityParam(const std::string& name)
+    {
+        return name == "opacity" || name == "opacityMask" || name == "alphaCutoff";
+    }
+
+    static void SetDefaultValue(MatParam& param)
+    {
+        if(param.name == "roughness") param.floatValue = 0.5f;
+        else if(param.name == "ior") param.floatValue = 1.5f;
+        else if(param.name == "clearcoatRoughness") param.floatValue = 0.1f;
+        else if(param.name == "useEnvReflections") param.boolValue = true;
+        else if(param.name == "attenuationColor") param.vec3Value = glm::vec3(1.0f);
+    }
+
     void MaterialEditorPanel::Open(const Filesystem::Path& path)
     {
-        this->path = path;
-        isOpen = true;
         focusRequested = true;
-        Load();
+
+        auto openOther = [this, path](){
+            this->path = path;
+            isOpen = true;
+            Load();
+        };
+
+        if(isOpen && dirty){
+            if(this->path.full == path.full)
+                return;
+
+            Popups::ConfirmUnsavedChanges(this->path.GetFilename(),
+                [this, openOther](){ Save(); openOther(); },
+                [this, openOther](){ Revert(); openOther(); });
+            return;
+        }
+
+        openOther();
+    }
+
+    void MaterialEditorPanel::LoadShader()
+    {
+        shader = shaderPath.empty() ? nullptr
+            : Core::GetEngine().GetResourcesManager()->Get<Engine::Rendering::Shader>(Engine::Core::Resources::AssetKind::Shader, shaderPath);
+    }
+
+    MatParam* MaterialEditorPanel::FindParam(const std::string& name)
+    {
+        for(auto& p : params)
+            if(p.name == name)
+                return &p;
+        return nullptr;
+    }
+
+    bool MaterialEditorPanel::HasOpacitySettings() const
+    {
+        return shader && shader->GetActiveUniformsMap().count("opacity") > 0;
     }
 
     void MaterialEditorPanel::Load()
@@ -70,8 +119,7 @@ namespace Shard::Editor::GUI{
         std::string mode = data.value("renderMode", std::string("opaque"));
         renderModeIndex = mode == "translucent" ? 2 : (mode == "masked" ? 1 : 0);
 
-        if(!shaderPath.empty())
-            shader = Core::GetEngine().GetResourcesManager()->Get<Engine::Rendering::Shader>(Engine::Core::Resources::AssetKind::Shader, shaderPath);
+        LoadShader();
 
         if(data.contains("uniforms") && data["uniforms"].is_array()){
             for(auto& uniform : data["uniforms"]){
@@ -133,7 +181,7 @@ namespace Shard::Editor::GUI{
         dirty = false;
     }
 
-    void MaterialEditorPanel::Save()
+    json MaterialEditorPanel::ToJson() const
     {
         json out;
         out["shader"] = shaderPath;
@@ -145,6 +193,8 @@ namespace Shard::Editor::GUI{
 
         json uniformsArr = json::array();
         for(auto& p : params){
+            if(p.kind == MatParamKind::Texture && p.texturePath.empty())
+                continue;
             json entry;
             switch(p.kind){
                 case MatParamKind::Bool:    entry[p.name] = p.boolValue; break;
@@ -166,6 +216,36 @@ namespace Shard::Editor::GUI{
             uniformsArr.push_back(entry);
         }
         out["uniforms"] = uniformsArr;
+        return out;
+    }
+
+    void MaterialEditorPanel::ApplyLive()
+    {
+        auto& engine = Core::GetEngine();
+        std::string nameInProject = engine.GetFileManager()->GetFileInfos(path).nameInProject;
+        auto mat = engine.GetResourcesManager()->Get<Engine::Rendering::Material>(Engine::Core::Resources::AssetKind::Material, nameInProject);
+        auto fresh = Serialization::DeserializeMaterialSource(ToJson().dump());
+
+        if(mat && fresh)
+            Rendering::OnGraphicsThread([&]{ mat->AssignContent(*fresh); });
+    }
+
+    void MaterialEditorPanel::Revert()
+    {
+        auto* resources = Core::GetEngine().GetResourcesManager();
+        std::string nameInProject = Core::GetEngine().GetFileManager()->GetFileInfos(path).nameInProject;
+        resources->Reload(Engine::Core::Resources::AssetKind::Material, nameInProject);
+        Load();
+    }
+
+    void MaterialEditorPanel::Save()
+    {
+        const json out = ToJson();
+
+        if(!Serialization::DeserializeMaterialSource(out.dump())){
+            DEBUG_ERROR("Material not saved, it would not load (check its shader and texture paths) : " + path.full);
+            return;
+        }
 
         if(!path.WriteFile(out.dump(4))){
             DEBUG_ERROR("Failed to save material: " + path.full);
@@ -175,6 +255,7 @@ namespace Shard::Editor::GUI{
         std::string nameInProject = Core::GetEngine().GetFileManager()->GetFileInfos(path).nameInProject;
 
         Core::GetEngine().GetResourcesManager()->RefreshDependencies(nameInProject);
+        Core::GetEngine().GetResourcesManager()->Reload(Engine::Core::Resources::AssetKind::Material, nameInProject);
 
         Rendering::ThumbnailRequest thumbnail;
         thumbnail.kind = Rendering::ThumbnailKind::Material;
@@ -203,35 +284,33 @@ namespace Shard::Editor::GUI{
 
         if(ImGui::Begin(title.c_str(), &isOpen)){
 
+            bool modified = false;
+
             char shaderBuffer[256];
             strncpy(shaderBuffer, shaderPath.c_str(), sizeof(shaderBuffer) - 1);
             shaderBuffer[sizeof(shaderBuffer) - 1] = '\0';
 
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if(ImGui::InputText("##Shader", shaderBuffer, sizeof(shaderBuffer), ImGuiInputTextFlags_EnterReturnsTrue)){
+            ImGui::InputText("##Shader", shaderBuffer, sizeof(shaderBuffer));
+            if(ImGui::IsItemDeactivatedAfterEdit() && shaderPath != shaderBuffer){
                 shaderPath = shaderBuffer;
-                shader = Core::GetEngine().GetResourcesManager()->Get<Engine::Rendering::Shader>(Engine::Core::Resources::AssetKind::Shader, shaderPath);
-                dirty = true;
+                LoadShader();
+                modified = true;
             }
             ImGui::SameLine(0, 8);
             ImGui::TextDisabled("Shader");
 
             static const char* kModes[] = {"Opaque", "Masked", "Translucent"};
             ImGui::SetNextItemWidth(160);
-            if(ImGui::Combo("Render Mode", &renderModeIndex, kModes, IM_ARRAYSIZE(kModes)))
-                dirty = true;
+            modified |= ImGui::Combo("Render Mode", &renderModeIndex, kModes, IM_ARRAYSIZE(kModes));
 
-            if(ImGui::Checkbox("Receives Shadows", &receivesShadows))
-                dirty = true;
+            modified |= ImGui::Checkbox("Receives Shadows", &receivesShadows);
 
-            if(ImGui::Checkbox("Double Sided", &doubleSided)){
-                dirty = true;
-                ApplyDoubleSidedLive();
-            }
+            modified |= ImGui::Checkbox("Double Sided", &doubleSided);
             if(ImGui::IsItemHovered())
                 ImGui::SetTooltip("Draws both faces of the triangles instead of culling the back ones (leaves, cloth, planes...).");
 
-            ImGui::TextDisabled("Shader/render mode changes apply after the world is reloaded.");
+            modified |= DrawOpacitySection();
 
             ImGui::Separator();
             ImGui::Text("Parameters");
@@ -239,7 +318,7 @@ namespace Shard::Editor::GUI{
             if(ImGui::Button("+ Add Parameter"))
                 ImGui::OpenPopup("AddMaterialParameter");
 
-            DrawAddParameterPopup();
+            modified |= DrawAddParameterPopup();
 
             int removeIndex = -1;
 
@@ -249,6 +328,9 @@ namespace Shard::Editor::GUI{
                 ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed, 24.0f);
 
                 for(int i = 0; i < (int)params.size(); ++i){
+                    if(HasOpacitySettings() && IsOpacityParam(params[i].name))
+                        continue;
+
                     ImGui::PushID(i);
                     ImGui::TableNextRow();
 
@@ -258,10 +340,7 @@ namespace Shard::Editor::GUI{
 
                     ImGui::TableSetColumnIndex(1);
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    if(DrawParam(params[i])){
-                        dirty = true;
-                        ApplyParamLive(params[i]);
-                    }
+                    modified |= DrawParam(params[i]);
 
                     ImGui::TableSetColumnIndex(2);
                     if(ImGui::SmallButton("x"))
@@ -275,7 +354,12 @@ namespace Shard::Editor::GUI{
 
             if(removeIndex != -1){
                 params.erase(params.begin() + removeIndex);
+                modified = true;
+            }
+
+            if(modified){
                 dirty = true;
+                ApplyLive();
             }
 
             ImGui::Separator();
@@ -287,7 +371,7 @@ namespace Shard::Editor::GUI{
 
             ImGui::SameLine();
             if(ImGui::Button("Revert"))
-                Load();
+                Revert();
 
             if(dirty){
                 ImGui::SameLine();
@@ -302,7 +386,7 @@ namespace Shard::Editor::GUI{
 
             Popups::ConfirmUnsavedChanges(path.GetFilename(),
                 [this](){ Save(); isOpen = false; },
-                [this](){ dirty = false; isOpen = false; });
+                [this](){ Revert(); isOpen = false; });
         }
     }
 
@@ -336,39 +420,119 @@ namespace Shard::Editor::GUI{
             case MatParamKind::Mat4:
                 ImGui::TextDisabled("mat4 (not editable here)");
                 break;
-            case MatParamKind::Texture:{
-                char buffer[256];
-                strncpy(buffer, param.texturePath.c_str(), sizeof(buffer) - 1);
-                buffer[sizeof(buffer) - 1] = '\0';
-                if(ImGui::InputText("##v", buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue)){
-                    param.texturePath = buffer;
-                    changed = true;
-                }
-
-                if(ImGui::BeginDragDropTarget()){
-                    std::vector<std::string> dropped = DragDrop::AcceptAssetDragDropPayload();
-                    if(!dropped.empty()){
-                        param.texturePath = dropped[0];
-                        changed = true;
-                    }
-                    ImGui::EndDragDropTarget();
-                }
+            case MatParamKind::Texture:
+                changed = DrawTexturePath(param.texturePath, "drop a texture");
                 break;
-            }
         }
 
         return changed;
     }
 
-    void MaterialEditorPanel::DrawAddParameterPopup()
+    bool MaterialEditorPanel::DrawTexturePath(std::string& texturePath, const char* hint)
+    {
+        bool changed = false;
+
+        char buffer[256];
+        strncpy(buffer, texturePath.c_str(), sizeof(buffer) - 1);
+        buffer[sizeof(buffer) - 1] = '\0';
+
+        ImGui::InputTextWithHint("##v", hint, buffer, sizeof(buffer));
+        if(ImGui::IsItemDeactivatedAfterEdit() && texturePath != buffer){
+            texturePath = buffer;
+            changed = true;
+        }
+
+        if(ImGui::BeginDragDropTarget()){
+            std::vector<std::string> dropped = DragDrop::AcceptAssetDragDropPayload();
+            if(!dropped.empty()){
+                texturePath = dropped[0];
+                changed = true;
+            }
+            ImGui::EndDragDropTarget();
+        }
+
+        return changed;
+    }
+
+    bool MaterialEditorPanel::DrawOpacitySection()
+    {
+        if(!HasOpacitySettings())
+            return false;
+
+        ImGui::Separator();
+        ImGui::Text("Opacity");
+
+        if(renderModeIndex == 0){
+            ImGui::TextDisabled("Set Render Mode to Masked or Translucent.");
+            return false;
+        }
+
+        const bool masked = renderModeIndex == 1;
+        bool changed = false;
+
+        const char* name = masked ? "alphaCutoff" : "opacity";
+        MatParam* existing = FindParam(name);
+        float value = masked ? 0.5f : 1.0f;
+        if(existing)
+            value = existing->kind == MatParamKind::Int ? float(existing->intValue) : existing->floatValue;
+
+        ImGui::SetNextItemWidth(160);
+        if(ImGui::SliderFloat(masked ? "Alpha Cutoff" : "Opacity", &value, 0.0f, 1.0f)){
+            if(!existing){
+                params.push_back(MatParam{name, MatParamKind::Float});
+                existing = &params.back();
+            }
+            existing->kind = MatParamKind::Float;
+            existing->floatValue = value;
+            changed = true;
+        }
+        if(ImGui::IsItemHovered())
+            ImGui::SetTooltip(masked ? "Pixels whose opacity is below this value are not drawn."
+                                     : "Multiplies the albedo alpha and the opacity mask.");
+
+        MatParam* mask = FindParam("opacityMask");
+        std::string maskPath = mask ? mask->texturePath : std::string();
+
+        ImGui::PushID("opacityMask");
+        ImGui::SetNextItemWidth(-130);
+        bool maskChanged = DrawTexturePath(maskPath, "none (albedo alpha only)");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(maskPath.empty());
+        if(ImGui::SmallButton("x")){
+            maskPath.clear();
+            maskChanged = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Opacity Mask");
+        ImGui::PopID();
+
+        if(maskChanged){
+            if(maskPath.empty())
+                params.erase(std::remove_if(params.begin(), params.end(), [](const MatParam& p){ return p.name == "opacityMask"; }), params.end());
+            else{
+                if(!mask){
+                    params.push_back(MatParam{"opacityMask", MatParamKind::Texture});
+                    mask = &params.back();
+                }
+                mask->kind = MatParamKind::Texture;
+                mask->texturePath = maskPath;
+            }
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    bool MaterialEditorPanel::DrawAddParameterPopup()
     {
         if(!ImGui::BeginPopup("AddMaterialParameter"))
-            return;
+            return false;
 
         if(!shader){
             ImGui::TextDisabled("No shader loaded");
             ImGui::EndPopup();
-            return;
+            return false;
         }
 
         auto alreadyUsed = [&](const std::string& name){
@@ -388,6 +552,10 @@ namespace Shard::Editor::GUI{
                 "clusterGridSizeXY", "clusterScaleZ", "clusterBiasZ",
                 "lightmapEnabled", "lightmapHandle", "lightmapScaleOffset",
                 "ssaoEnabled", "ssaoIntensity", "ssaoTextureHandle",
+                "transmissionHandle", "transmissionViewProjection", "transmissionMaxLod",
+                "noiseFrame", "contactDirection", "ambientColor", "skyIntensity", "excludedLightingTerms",
+                "objID", "uInvViewProjection",
+                "opacity", "opacityMask", "alphaCutoff",
             };
             static const char* kPrefixes[] = {
                 "ddgi_", "ibl_", "rp_", "dirLight", "dirCascade", "dirShadow", "spotLight", "spotShadow",
@@ -404,6 +572,7 @@ namespace Shard::Editor::GUI{
         };
 
         bool any = false;
+        bool added = false;
 
         for(auto& [name, info] : shader->GetActiveUniformsMap()){
             if(alreadyUsed(name) || isInternal(name))
@@ -426,9 +595,9 @@ namespace Shard::Editor::GUI{
                 MatParam param;
                 param.name = name;
                 param.kind = kind;
+                SetDefaultValue(param);
                 params.push_back(param);
-                dirty = true;
-                ApplyParamLive(param);
+                added = true;
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -443,7 +612,7 @@ namespace Shard::Editor::GUI{
                 param.name = name;
                 param.kind = MatParamKind::Texture;
                 params.push_back(param);
-                dirty = true;
+                added = true;
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -452,48 +621,6 @@ namespace Shard::Editor::GUI{
             ImGui::TextDisabled("All shader parameters already added");
 
         ImGui::EndPopup();
-    }
-
-    void MaterialEditorPanel::ApplyDoubleSidedLive()
-    {
-        auto& engine = Core::GetEngine();
-        std::string pathInProject = engine.GetFileManager()->GetFileInfos(path).nameInProject;
-        auto mat = engine.GetResourcesManager()->Get<Engine::Rendering::Material>(Engine::Core::Resources::AssetKind::Material, pathInProject);
-
-        if(!mat || !mat->GetPipeline())
-            return;
-
-        Engine::Rendering::PipelineSpecifications specs = mat->GetPipeline()->GetSpecifications();
-        specs.cullMode = doubleSided ? Engine::Rendering::CullMode::None : Engine::Rendering::CullMode::Back;
-
-        mat->SetDoubleSided(doubleSided);
-        mat->SetPipeline(engine.GetRenderContext()->GetOrAddPipeline(specs));
-    }
-
-    void MaterialEditorPanel::ApplyParamLive(const MatParam& param)
-    {
-        auto& engine = Core::GetEngine();
-        std::string pathInProject = engine.GetFileManager()->GetFileInfos(path).nameInProject;
-        auto mat = engine.GetResourcesManager()->Get<Engine::Rendering::Material>(Engine::Core::Resources::AssetKind::Material, pathInProject);
-
-        if(!mat)
-            return;
-
-        switch(param.kind){
-            case MatParamKind::Bool:  mat->SetScalarParameter(param.name, param.boolValue); break;
-            case MatParamKind::Int:   mat->SetScalarParameter(param.name, param.intValue); break;
-            case MatParamKind::Float: mat->SetScalarParameter(param.name, param.floatValue); break;
-            case MatParamKind::Vec2:  mat->SetScalarParameter(param.name, param.vec2Value); break;
-            case MatParamKind::Vec3:  mat->SetScalarParameter(param.name, param.vec3Value); break;
-            case MatParamKind::Vec4:  mat->SetScalarParameter(param.name, param.vec4Value); break;
-            case MatParamKind::Mat4:  mat->SetScalarParameter(param.name, param.mat4Value); break;
-            case MatParamKind::Texture:{
-                const bool colours = Engine::Serialization::IsColorTextureSlot(param.name);
-                auto tex = engine.GetResourcesManager()->Get<Engine::Rendering::Texture2D>(colours ? Engine::Core::Resources::AssetKind::ColorTexture : Engine::Core::Resources::AssetKind::Texture, param.texturePath);
-                if(tex)
-                    mat->SetTextureParameter(param.name, tex->GetHandle());
-                break;
-            }
-        }
+        return added;
     }
 }

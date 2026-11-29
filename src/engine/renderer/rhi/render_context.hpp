@@ -63,6 +63,10 @@ namespace Shard::Engine::Rendering {
             virtual void DrawFullscreen(const std::shared_ptr<Material>& material, const std::shared_ptr<Framebuffer>& target) { (void)material; (void)target; }
 
             virtual std::shared_ptr<Framebuffer> GetViewportFramebuffer() const = 0;
+            virtual glm::mat4 JitterProjection(const glm::mat4& projection) const { return projection; }
+
+            virtual int GetNoiseFrame() const { return 0; }
+
             virtual RendererAPI* GetRendererAPI() const = 0;
 
             virtual const std::shared_ptr<Mesh> GetUnitCube() = 0;

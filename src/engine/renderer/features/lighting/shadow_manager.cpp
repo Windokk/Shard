@@ -284,6 +284,7 @@ namespace Shard::Engine::Rendering{
             std::string passName = "ShadowPass_" + std::to_string(lightIndex) + "_" + std::to_string(i);
 
             passes[i]->externalDrawList = Core::GetEngine().GetRenderContext()->GetShadowDrawList();
+            passes[i]->alphaTestMasked = true;
 
             std::vector<std::string> dependencies;
             if (light.type == static_cast<int>(LightType::Point))
@@ -406,10 +407,18 @@ namespace Shard::Engine::Rendering{
         auto [it, inserted] = m_ShadowMaps.try_emplace(lightIndex);
         ShadowMap& sm = it->second;
 
-        int currentType  = light->type;
+        LightData caster = *light;
+        if (caster.type >= static_cast<int>(LightType::Rect))
+        {
+            caster.type = static_cast<int>(LightType::Point);
+            if (caster.radius <= 0.0f)
+                caster.radius = 100.0f;
+        }
+
+        int currentType  = caster.type;
         int previousType = m_PreviousLightTypes.find(lightIndex) != m_PreviousLightTypes.end() ? m_PreviousLightTypes[lightIndex] : -1;
 
-        sm.light = *light;
+        sm.light = caster;
         sm.lightPtr = light;
 
         bool needsRebuild = (previousType != currentType);
@@ -472,10 +481,10 @@ namespace Shard::Engine::Rendering{
                     sm.resolution = m_PointShadowsResolution;
 
                     float near = 0.1f;
-                    float far  = light->radius;
+                    float far  = caster.radius;
 
                     glm::mat4 proj = glm::perspective(glm::radians(90.0f), 1.0f, near, far);
-                    glm::vec3 pos  = light->position;
+                    glm::vec3 pos  = caster.position;
 
                     sm.shadowMatrices[0] = proj * glm::lookAt(pos, pos + glm::vec3( 1,  0,  0), glm::vec3(0,  -1,  0));
                     sm.shadowMatrices[1] = proj * glm::lookAt(pos, pos + glm::vec3(-1,  0,  0), glm::vec3(0,  -1,  0));
@@ -531,7 +540,7 @@ namespace Shard::Engine::Rendering{
                     specs.depthSpecs.internalFormat = TextureInternalFormat::Depth32F;
 
                     sm.framebuffer[0] = Framebuffer::Create(specs);
-                    sm.lightMatrix[0] = light->GetLightMatrix(glm::mat4(1.0f), -1, -1, -1, -1, -1, sm.light.outerCutoff);
+                    sm.lightMatrix[0] = sm.light.GetLightMatrix(glm::mat4(1.0f), -1, -1, -1, -1, -1, sm.light.outerCutoff);
                     break;
                 }
             }
@@ -629,7 +638,7 @@ namespace Shard::Engine::Rendering{
         };
 
         const uint32_t spotCapacity = std::min<uint32_t>(MAX_SPOT_LIGHTS, std::max(spotLayers, m_SpotArrayTex ? m_SpotArrayTex->GetLayerCount() * 2 : 1u));
-        fit(m_DirArrayTex, dirLayers, dirLayers, m_DirShadowsResolution, true);
+        fit(m_DirArrayTex, dirLayers, dirLayers, m_DirShadowsResolution, false);
         fit(m_SpotArrayTex, spotLayers, spotCapacity, m_SpotShadowsResolution, false);
 
         for (auto& [lightIndex, sm] : m_ShadowMaps)
@@ -741,7 +750,7 @@ namespace Shard::Engine::Rendering{
         ReassignShadowIndices();
     }
 
-    void ShadowManager::BindShadowMaps(std::shared_ptr<Shard::Engine::Rendering::Material> material)
+    void ShadowManager::BindShadowMaps(std::shared_ptr<Shard::Engine::Rendering::Material> material, bool pointLights)
     {
         // Bind by LightData::shadowIndex, not scan order. Under clustered culling the fragment's iteration order differs.
         for (const auto& sm : m_ShadowMaps)
@@ -782,7 +791,7 @@ namespace Shard::Engine::Rendering{
                     sm.second.lightMatrix[0]
                 );
             }
-            else if (light.type == static_cast<int>(LightType::Point))
+            else if (pointLights && light.type == static_cast<int>(LightType::Point))
             {
                 material->SetScalarParameter(
                     "pointLightFarPlanes[" + std::to_string(shadowIndex) + "]",
@@ -793,7 +802,7 @@ namespace Shard::Engine::Rendering{
 
         material->SetTextureParameter("dirShadowMapArray", m_DirArrayTex ? m_DirArrayTex->GetHandle() : 0);
         material->SetTextureParameter("spotShadowMapArray", m_SpotArrayTex ? m_SpotArrayTex->GetHandle() : 0);
-        if(m_CurrentPointLightCapacity && m_CubeArrayTex)
+        if(pointLights && m_CurrentPointLightCapacity && m_CubeArrayTex)
             material->SetTextureParameter("pointShadowMapArray", m_CubeArrayTex->GetHandle());
     }
 

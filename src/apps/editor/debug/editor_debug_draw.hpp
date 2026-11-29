@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
@@ -43,7 +44,8 @@ namespace Shard::Editor::Debug{
 
             void SetStyle(const Core::ViewportStyle& style);
 
-            void Update();
+            // Only the actors of `selectedActors` (object ids) show their shapes.
+            void Update(const std::unordered_set<int>& selectedActors);
 
             void Clear();
 
@@ -80,7 +82,7 @@ namespace Shard::Editor::Debug{
                 bool seen = false;
             };
 
-            void VisitActor(Engine::Objects::Actor& actor);
+            void VisitActor(Engine::Objects::Actor& actor, const std::unordered_set<int>& selectedActors);
 
             void Show(DebugLayer layer, uint32_t ownerID, uint32_t slot, uint32_t objectID, const ShapeSpec& spec, const glm::mat4& model);
 

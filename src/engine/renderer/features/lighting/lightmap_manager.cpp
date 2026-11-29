@@ -379,6 +379,7 @@ namespace Shard::Engine::Rendering {
             DEBUG_WARNING("LightmapManager : there is no Static / Stationary light and no skybox : the lightmaps will only hold emissive surfaces.");
 
         job.sky = scene.environment.skybox ? scene.environment.skybox->GetCubemap() : nullptr;
+        job.skyIntensity = scene.environment.skyIntensity;
 
         m_SceneBuilding.store(true, std::memory_order_relaxed);
         m_SceneBuildProgress.store(0.0f, std::memory_order_relaxed);
@@ -529,6 +530,7 @@ namespace Shard::Engine::Rendering {
             m_BakeShader->SetInt("uEmissiveCount", job.emissiveCount);
             m_BakeShader->SetFloat("uEmissivePower", job.emissivePower);
             m_BakeShader->SetBool("uHasSky", hasSky);
+            m_BakeShader->SetFloat("uSkyIntensity", job.skyIntensity);
             m_BakeShader->SetVec3("uSkyColor", glm::vec3(0.0f));
             m_BakeShader->SetVec3("uAmbientColor", glm::vec3(0.0f));
             m_BakeShader->SetFloat("uFireflyClamp", job.settings.fireflyClamp);

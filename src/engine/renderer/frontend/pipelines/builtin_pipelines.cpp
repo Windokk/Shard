@@ -82,7 +82,7 @@ namespace Shard::Engine::Rendering {
                     };
 
                     specs.colorSpecs = nearest(TextureInternalFormat::RGBA8);
-                    specs.extraColorSpecs = {nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F)};
+                    specs.extraColorSpecs = {nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA8)};
                     specs.depthSpecs.internalFormat = TextureInternalFormat::Depth32F;
 
                     m_GBuffer = Framebuffer::Create(specs);
@@ -223,7 +223,7 @@ namespace Shard::Engine::Rendering {
                             m_GBuffer->SetSamplesCount(sceneSamples);
                     }
 
-                    const glm::mat4 invViewProjection = glm::inverse(snapshot.camera.viewProjection);
+                    const glm::mat4 invViewProjection = glm::inverse(renderer.JitterProjection(snapshot.camera.projection) * snapshot.camera.view);
 
                     auto bindGBuffer = [&](const std::shared_ptr<RenderPass>& target) {
                         target->customUniforms["uInvViewProjection"] = invViewProjection;
@@ -232,6 +232,7 @@ namespace Shard::Engine::Rendering {
                         target->customSamplers["gNormalsTex"] = m_GBuffer->GetColorAttachmentAt(1);
                         target->customSamplers["gMaterialTex"] = m_GBuffer->GetColorAttachmentAt(2);
                         target->customSamplers["gBakedTex"] = m_GBuffer->GetColorAttachmentAt(3);
+                        target->customSamplers["gExtraTex"] = m_GBuffer->GetColorAttachmentAt(4);
                         target->customSamplers["gDepthTex"] = m_GBuffer->GetDepthAttachment();
                     };
 

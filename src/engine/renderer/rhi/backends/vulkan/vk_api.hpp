@@ -69,6 +69,7 @@ namespace Shard::Engine::Rendering {
             void ExecuteDrawCommand(const DrawCommand& command, const std::shared_ptr<RenderPass> pass) override;
             void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) override;
             void MemoryBarrier(MemoryBarrierBit barriers) override;
+            void WaitForGPU() override;
             const ComputeLimits& GetComputeLimits() override { return m_ComputeLimits; }
             void ToggleMultisampling(const bool on) override { (void)on; }
             void BindTextureUnit(uint32_t binding, uint32_t handle) override;

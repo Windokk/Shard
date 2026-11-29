@@ -44,7 +44,7 @@ namespace Shard::Engine::Objects::Components
 
             void UpdateExposedValues();
 
-            FIELD(Editable, tooltip=Directional, point or spot)
+            FIELD(Editable, tooltip=Directional, point, spot, or a rectangle or disc area light facing forward)
             Rendering::LightType lightType;
 
             FIELD(Editable, tooltip=Brightness of the light)
@@ -52,6 +52,12 @@ namespace Shard::Engine::Objects::Components
 
             FIELD(Editable, tooltip=Distance at which the light stops having an effect, point and spot lights)
             float radius;
+
+            FIELD(Editable, range=0.01f|100.0f, tooltip=Width of a rectangle area light, diameter of a disc one)
+            float width = 1.0f;
+
+            FIELD(Editable, range=0.01f|100.0f, tooltip=Height of a rectangle area light)
+            float height = 1.0f;
 
             FIELD(Editable, tooltip=Color of the emitted light)
             COL_RGB color;

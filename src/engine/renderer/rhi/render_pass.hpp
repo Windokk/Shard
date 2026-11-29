@@ -30,9 +30,13 @@ namespace Shard::Engine::Rendering {
         bool overridePipeline = false;
         std::shared_ptr<Pipeline> customPipeline = nullptr;
         std::string shaderVariant;
+        // With overridePipeline : masked materials use its ALPHA_TEST variant and bind their own parameters, so their holes stay holes.
+        bool alphaTestMasked = false;
         bool allowResize = true;
         bool depthPrepass = false;
         bool allowCulling = true;
+        bool motionVectors = false;
+        bool jitterCamera = true;
         DebugViewRole debugViewRole = DebugViewRole::None;
         // Mat4 in customUniforms to frustum-cull against instead of the camera ("lightSpaceMatrix" for shadow passes). Only used when allowCulling is false.
         std::string cullMatrixUniform;

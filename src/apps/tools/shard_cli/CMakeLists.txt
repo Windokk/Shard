@@ -6,6 +6,8 @@ target_link_libraries(ShardCli PRIVATE Engine)
 
 if(MINGW)
     target_link_options(ShardCli PRIVATE -static)
+elseif(UNIX AND NOT APPLE)
+    target_link_options(ShardCli PRIVATE -Wl,--as-needed)
 endif()
 
 set_target_properties(ShardCli PROPERTIES

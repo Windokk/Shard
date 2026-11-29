@@ -20,6 +20,9 @@ namespace Shard::Engine::Rendering {
         std::shared_ptr<Framebuffer> output;
         uint32_t width = 0;
         uint32_t height = 0;
+        // 0 unless velocity is on. RG16F, history is at uv - velocity. historyValid is false on the first frame and after a camera or size change.
+        uint32_t velocity = 0;
+        bool historyValid = false;
     };
 
     class RenderFeature
@@ -35,6 +38,8 @@ namespace Shard::Engine::Rendering {
             virtual void BeforeFrame(Renderer& renderer, const RenderSnapshot& snapshot) { (void)renderer; (void)snapshot; }
 
             // Runs on the linear HDR scene before the tonemap. Draw into ctx.output with Renderer::DrawFullscreen, reading ctx.inputColor.
+            virtual bool NeedsVelocity() const { return false; }
+
             virtual bool HasPostProcess() const { return false; }
             virtual int PostProcessOrder() const { return 0; }
             virtual void PostProcess(Renderer& renderer, const PostProcessContext& ctx) { (void)renderer; (void)ctx; }

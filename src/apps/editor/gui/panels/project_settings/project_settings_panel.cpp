@@ -648,6 +648,10 @@ namespace Shard::Editor::GUI{
             }
         }
 
+        if (m_View.Checkbox("Temporal Anti-aliasing", "Accumulates the previous frames with a sub-pixel camera offset (TAA). Smooths edges, shading and shimmering highlights. Works with or without MSAA.",
+                            rendering->taa, defaults.taa))
+            renderer->SetTaaEnabled(rendering->taa);
+
         Projects::ShadowSettings& shadows = rendering->shadows;
         const Projects::ShadowSettings& shadowDefaults = defaults.shadows;
         auto applyShadows = [&] { renderer->SetShadowSettings(shadows); };

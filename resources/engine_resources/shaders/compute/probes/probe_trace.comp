@@ -11,9 +11,10 @@ layout(rg16f, binding = 1) uniform image2D uDistAtlas;
 layout(binding = 40) uniform sampler2D uPrevIrradianceAtlas;
 layout(binding = 41) uniform sampler2D uPrevDistanceAtlas;
 
-layout(binding = 46) uniform samplerCube uSkyIrradiance;
+layout(binding = 46) uniform samplerCube uSkyRadiance;
 // No skybox means zero sky radiance. The forward pass has no IBL there either, and a made-up sky floods openings with white light.
 uniform bool uHasSky;
+uniform float uSkyIntensity;
 
 #include "../../common/light.glsl"
 #include "../../common/raytracing_types.glsl"
@@ -25,6 +26,7 @@ layout(std430, binding = 10) readonly buffer TriangleAttribs   { TriangleAttrib 
 layout(std430, binding = 11) readonly buffer Materials         { GPUMaterial materials[]; };
 layout(std430, binding = 12) readonly buffer Lights            { Light lights[]; };
 
+#define SHARD_HIT_BACKFACES
 #include "../../common/raytracing_trace.glsl"
 
 struct Probe
@@ -65,7 +67,7 @@ const float PI = 3.14159265359;
 
 vec3 SkyRadiance(vec3 rd)
 {
-    return uHasSky ? texture(uSkyIrradiance, rd).rgb : vec3(0.0);
+    return uHasSky ? textureLod(uSkyRadiance, rd, 2.0).rgb * uSkyIntensity : vec3(0.0);
 }
 
 vec3 SamplePrevProbe(int probeIndex, vec3 N)
@@ -144,7 +146,14 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
     vec3 hitPos = ro + rd * hit.t;
 
     bool backface = dot(n, rd) > 0.0;
-    outValidity = backface ? 0.0 : 1.0;
+    bool insideGeometry = backface && (mat.flags & MAT_DOUBLE_SIDED_BIT) == 0u;
+    outValidity = insideGeometry ? 0.0 : 1.0;
+
+    if (insideGeometry)
+    {
+        outHitDist = 0.2 * hit.t;
+        return vec3(0.0);
+    }
 
     if (backface)
         n = -n;
@@ -177,6 +186,9 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
             vec3 tangent = normalize(attrib.t0.xyz * w0 + attrib.t1.xyz * hit.bary.x + attrib.t2.xyz * hit.bary.y);
             tangent = normalize(tangent - n * dot(tangent, n));
             vec3 bitangent = cross(n, tangent);
+            TrianglePos corners = triPos[hit.triIndex];
+            bitangent *= TangentHandedness(bitangent, corners.v1.xyz - corners.v0.xyz, corners.v2.xyz - corners.v0.xyz,
+                vec2(attrib.n1.w - attrib.n0.w, attrib.uvMatID.y - attrib.uvMatID.x), vec2(attrib.n2.w - attrib.n0.w, attrib.uvMatID.z - attrib.uvMatID.x));
             mat3 TBN = mat3(tangent, bitangent, n);
 
             vec3 sampledNormal = DecodeTangentNormal(texture(sampler2D(mat.normalTex), uv));
@@ -213,6 +225,14 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
             float atten = LightRangeFalloff(light.radius, dist) / max(dist2, 1e-4);
             incomingRadiance = light.color.rgb * light.intensity * atten;
 
+            if (light.type >= LIGHT_TYPE_RECT)
+            {
+                float emitted = max(dot(-toLight, normalize(light.direction.xyz)), 0.0);
+                if (emitted <= 0.0)
+                    continue;
+                incomingRadiance *= emitted;
+            }
+
             if (light.type == 2)
             {
                 float cosAngle = dot(-toLight, normalize(light.direction.xyz));
@@ -234,7 +254,7 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
                 vec3 F = FresnelSchlick(max(dot(h, viewDir), 0.0), F0);
                 float D = DistributionGGX(n, h, roughness);
                 float G = GeometrySmith(n, viewDir, toLight, roughness);
-                vec3 specular = (D * G * F) / max(4.0 * max(dot(n, viewDir), 0.0) * NdotL, 1e-4);
+                vec3 specular = (D * G * F) / max(4.0 * max(dot(n, viewDir), 0.0) * NdotL, 1e-4) * EnergyCompensation(F0, GGXDirectionalAlbedo(dot(n, viewDir), roughness));
                 vec3 kd = (vec3(1.0) - F) * (1.0 - metallic);
                 vec3 diffuse = kd * albedo / PI;
 
@@ -287,5 +307,6 @@ void main()
     ivec2 texel = DDGI_TileCorner(probeIndex, int(tileSize), uAtlasProbesPerRow) + ivec2(1, 1) + ivec2(int(tx), int(ty));
 
     imageStore(uAtlas, texel, vec4(radiance, validity));
+    hitDist = min(hitDist, 2.0 * length(uGridSpacing));
     imageStore(uDistAtlas, texel, vec4(hitDist, hitDist * hitDist, 0.0, 0.0));
 }

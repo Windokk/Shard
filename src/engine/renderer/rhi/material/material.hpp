@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <variant>
 #include <stdexcept>
 #include <memory>
@@ -62,12 +63,30 @@ namespace Shard::Engine::Rendering {
 
             Opacity GetOpacity() const { return m_Opacity; }
 
+            bool IsTransmissive() {
+                if (m_Opacity != Opacity::Translucent)
+                    return false;
+                const std::optional<NumericValue> parameter = GetScalarParameter("transmission");
+                if (!parameter)
+                    return false;
+                const float* value = std::get_if<float>(&*parameter);
+                return value && *value > 0.0f;
+            }
+
             bool IsDoubleSided() const { return m_DoubleSided; }
-            void SetDoubleSided(bool doubleSided) { m_DoubleSided = doubleSided; }
+            void SetDoubleSided(bool doubleSided) { m_DoubleSided = doubleSided; ++m_Revision; }
+
+            uint64_t GetRevision() const { return m_Revision; }
+
+            // Moves when a material changes pass or pipeline: draw commands built before have to be submitted again.
+            static uint64_t GetRoutingRevision() { return s_RoutingRevision; }
 
             // Hot reload: copy the content of `other` but keep this object, so the asset id and pointers to it stay valid. Graphics thread.
             void AssignContent(const Material& other)
             {
+                if (m_Shader != other.m_Shader || m_Pipeline != other.m_Pipeline || m_Opacity != other.m_Opacity)
+                    ++s_RoutingRevision;
+                ++m_Revision;
                 m_Shader = other.m_Shader;
                 m_Pipeline = other.m_Pipeline;
                 m_ReceivesShadows = other.m_ReceivesShadows;
@@ -79,9 +98,13 @@ namespace Shard::Engine::Rendering {
 
             void SetPipeline(std::shared_ptr<Pipeline> pipeline){
                 m_Pipeline = pipeline;
+                ++s_RoutingRevision;
             }
 
         protected:
+
+            static inline std::atomic<uint64_t> s_RoutingRevision{0};
+            uint64_t m_Revision = 0;
 
             std::shared_ptr<Shader> m_Shader;
             std::shared_ptr<Pipeline> m_Pipeline;

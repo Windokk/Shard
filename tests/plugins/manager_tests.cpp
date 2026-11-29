@@ -688,6 +688,26 @@ TEST_F(PluginManagerTest, LockfileWrittenThenVerified)
     EXPECT_NE(pm().LockfileProblems()[0].find("1.2.0"), std::string::npos);
 }
 
+TEST_F(PluginManagerTest, LockfileIgnoresPluginsOfOtherHosts)
+{
+    TempDir dir;
+    json editorOnly = json::parse(PluginTest::DatapackManifest("pack.editor"));
+    editorOnly["hosts"] = json::array({ "editor" });
+    dir.Write("plugins/pack/shard-plugin.json", editorOnly.dump());
+    dir.Write("plugins/pack/content/tables/t.json", "{}");
+    dir.Write("proj/project.json", R"({ "pluginsFolder": "../plugins" })");
+    config.projectFile = dir.Sub("proj/project.json");
+    config.host = Host::Editor;
+    ASSERT_TRUE(Start());
+    ASSERT_EQ(json::parse(dir.Read("proj/plugins.lock"))["plugins"].size(), 1u);
+
+    pm().ResetForTests();
+    config.host = Host::Tool;
+    config.readOnly = true;
+    ASSERT_TRUE(Start());
+    EXPECT_TRUE(pm().LockfileProblems().empty());
+}
+
 TEST_F(PluginManagerTest, ReadOnlyNoLockfile)
 {
     TempDir dir;

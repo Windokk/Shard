@@ -320,7 +320,10 @@ namespace Shard::Editor::GUI {
         DrawCollisionOverlay(gameView);
 
         if(!gameView && parent && parent->HasSelection() && parent->settings.showGizmos && camera)
+        {
             DrawConstraintGizmos();
+            DrawCameraGizmos();
+        }
 
         if(marqueeActive)
         {
@@ -1570,6 +1573,78 @@ namespace Shard::Editor::GUI {
         }
 
         return true;
+    }
+
+    void ViewportWindow::DrawCameraGizmos()
+    {
+        using Engine::Objects::Components::Camera;
+
+        const glm::mat4 viewProjection = camera->GetProjection() * camera->GetView();
+        const ImVec2 size(viewportImageMax.x - viewportImageMin.x, viewportImageMax.y - viewportImageMin.y);
+        auto toScreen = [&](const glm::vec4& clip){
+            return ImVec2(viewportImageMin.x + (clip.x / clip.w * 0.5f + 0.5f) * size.x,
+                          viewportImageMin.y + (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * size.y);
+        };
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        drawList->PushClipRect(viewportImageMin, viewportImageMax, true);
+        const ImU32 color = StyleColor(parent->preferences.style.volume);
+
+        // Cut at the camera plane, so an edge going behind the view still shows its visible part.
+        auto line = [&](const glm::vec3& from, const glm::vec3& to){
+            glm::vec4 a = viewProjection * glm::vec4(from, 1.0f), b = viewProjection * glm::vec4(to, 1.0f);
+            constexpr float kNear = 1.0e-3f;
+            if (a.w < kNear && b.w < kNear)
+                return;
+            if (a.w < kNear)
+                a = glm::mix(a, b, (kNear - a.w) / (b.w - a.w));
+            else if (b.w < kNear)
+                b = glm::mix(b, a, (kNear - b.w) / (a.w - b.w));
+            drawList->AddLine(toScreen(a), toScreen(b), color, 1.5f);
+        };
+
+        for (const auto& actor : parent->GetSelectedActors())
+        {
+            if (!actor || !actor->transform)
+                continue;
+
+            for (const auto& source : actor->GetComponents<Camera>())
+            {
+                // From the fields, not the matrices : those are only updated for an active camera.
+                const glm::vec3 position = actor->transform->GetWorldPosition();
+                const glm::quat rotation = actor->transform->GetWorldRotationQuat();
+                // The viewport's : an inactive camera has no meaningful size of its own.
+                const float aspect = size.x / std::max(size.y, 1.0f);
+
+                glm::vec3 corners[2][4];
+                const float distances[2] = { source->nearPlane, source->farPlane };
+                for (int plane = 0; plane < 2; ++plane)
+                {
+                    const float halfHeight = source->orthographic ? source->orthoSize : distances[plane] * std::tan(glm::radians(source->fov) * 0.5f);
+                    const float halfWidth = halfHeight * aspect;
+                    const glm::vec2 signs[4] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+                    for (int i = 0; i < 4; ++i)
+                        corners[plane][i] = position + rotation * glm::vec3(signs[i].x * halfWidth, signs[i].y * halfHeight, -distances[plane]);
+                }
+
+                for (int i = 0; i < 4; ++i)
+                {
+                    line(corners[0][i], corners[0][(i + 1) % 4]);
+                    line(corners[1][i], corners[1][(i + 1) % 4]);
+                    line(corners[0][i], corners[1][i]);
+                    if (!source->orthographic)
+                        line(position, corners[0][i]);
+                }
+
+                // A roof on the far plane tells which way is up.
+                const glm::vec3 top = (corners[1][2] + corners[1][3]) * 0.5f;
+                const glm::vec3 peak = top + (top - (corners[1][0] + corners[1][1]) * 0.5f) * 0.15f;
+                line(glm::mix(corners[1][3], corners[1][2], 0.35f), peak);
+                line(glm::mix(corners[1][3], corners[1][2], 0.65f), peak);
+            }
+        }
+
+        drawList->PopClipRect();
     }
 
     void ViewportWindow::DrawConstraintGizmos()

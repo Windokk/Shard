@@ -96,6 +96,11 @@ namespace Shard::Engine::Rendering{
         lightmapSettings = LightmapSettings{};
         display = DisplaySettings{};
         ssr = SSRSettings{};
+        fog = FogSettings{};
+        skyIntensity = 1.0f;
+
+        if(settings.contains("skyIntensity") && settings["skyIntensity"].is_number())
+            skyIntensity = std::max(settings["skyIntensity"].get<float>(), 0.0f);
 
         if(settings.contains("display") && settings["display"].is_object()){
             const auto& displayJson = settings["display"];
@@ -140,6 +145,26 @@ namespace Shard::Engine::Rendering{
             readFloat("temporalBlend", ssr.temporalBlend);
         }
 
+        if(settings.contains("fog") && settings["fog"].is_object()){
+            const auto& fogJson = settings["fog"];
+
+            auto readFloat = [&](const char* key, float& out){ if(fogJson.contains(key) && fogJson[key].is_number()) out = fogJson[key].get<float>(); };
+            auto readColor = [&](const char* key, glm::vec3& out){
+                if(fogJson.contains(key) && fogJson[key].is_array() && fogJson[key].size() == 3)
+                    out = glm::vec3(fogJson[key][0].get<float>(), fogJson[key][1].get<float>(), fogJson[key][2].get<float>());
+            };
+
+            if(fogJson.contains("enabled") && fogJson["enabled"].is_boolean())
+                fog.enabled = fogJson["enabled"].get<bool>();
+            readFloat("density", fog.density);
+            readColor("albedo", fog.albedo);
+            readFloat("anisotropy", fog.anisotropy);
+            readFloat("baseHeight", fog.baseHeight);
+            readFloat("heightFalloff", fog.heightFalloff);
+            readFloat("maxDistance", fog.maxDistance);
+            readColor("ambient", fog.ambient);
+        }
+
         if(settings.contains("lightmaps") && settings["lightmaps"].is_object()){
             const auto& lightmaps = settings["lightmaps"];
 
@@ -181,6 +206,9 @@ namespace Shard::Engine::Rendering{
             settings["skybox"] = skyboxFile;
         }
 
+        if(skyIntensity != 1.0f)
+            settings["skyIntensity"] = skyIntensity;
+
         if(display != DisplaySettings{}){
             settings["display"]["tonemapper"] = TonemapperName(display.tonemapper);
             settings["display"]["exposure"] = display.exposure;
@@ -200,6 +228,18 @@ namespace Shard::Engine::Rendering{
             ssrJson["resolutionDivisor"] = ssr.resolutionDivisor;
             ssrJson["temporal"] = ssr.temporal;
             ssrJson["temporalBlend"] = ssr.temporalBlend;
+        }
+
+        if(fog.enabled){
+            auto& fogJson = settings["fog"];
+            fogJson["enabled"] = fog.enabled;
+            fogJson["density"] = fog.density;
+            fogJson["albedo"] = {fog.albedo.x, fog.albedo.y, fog.albedo.z};
+            fogJson["anisotropy"] = fog.anisotropy;
+            fogJson["baseHeight"] = fog.baseHeight;
+            fogJson["heightFalloff"] = fog.heightFalloff;
+            fogJson["maxDistance"] = fog.maxDistance;
+            fogJson["ambient"] = {fog.ambient.x, fog.ambient.y, fog.ambient.z};
         }
 
         if(!lightmapData.empty() || !(lightmapSettings == LightmapSettings{})){

@@ -12,6 +12,7 @@
 #include "engine/renderer/features/lighting/lightmap_data.hpp"
 #include "engine/renderer/rhi/display_transform.hpp"
 #include "engine/renderer/rhi/ssr_settings.hpp"
+#include "engine/renderer/rhi/fog_settings.hpp"
 
 namespace Shard::Engine::Objects::Components{
     class Light;
@@ -45,6 +46,8 @@ namespace Shard::Engine::Rendering{
 
             std::string GetSkyboxPath() const;
 
+            float skyIntensity = 1.0f;
+
             std::string lightmapData;
 
             LightmapSettings lightmapSettings;
@@ -52,6 +55,8 @@ namespace Shard::Engine::Rendering{
             DisplaySettings display;
 
             SSRSettings ssr;
+
+            FogSettings fog;
 
             bool BakeLightmaps(Worlds::World& world);
 

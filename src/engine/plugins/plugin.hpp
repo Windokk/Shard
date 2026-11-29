@@ -181,6 +181,11 @@ namespace Shard::Engine::Plugins {
         std::function<void(const ShardGizmoApi* gizmo, uint64_t actor)> draw;
     };
 
+    struct EditorActorGizmoItem {
+        std::string name;
+        std::function<void(const ShardGizmoApi* gizmo, const std::shared_ptr<Objects::Actor>& actor)> draw;
+    };
+
     struct ToolValidatorItem {
         std::string name;
         std::function<std::vector<std::string>(const std::string& projectFile)> validate;

@@ -15,6 +15,7 @@
 #include "engine/renderer/rhi/render_view.hpp"
 #include "engine/renderer/rhi/display_transform.hpp"
 #include "engine/renderer/rhi/ssr_settings.hpp"
+#include "engine/renderer/rhi/fog_settings.hpp"
 
 namespace Shard::Engine::Rendering {
 
@@ -123,7 +124,7 @@ namespace Shard::Engine::Rendering {
         std::vector<uint32_t> inlineIndices;
     };
 
-    enum class LightProxyType : uint32_t { Directional = 0, Point = 1, Spot = 2 };
+    enum class LightProxyType : uint32_t { Directional = 0, Point = 1, Spot = 2, Rect = 3, Disc = 4 };
 
     struct LightProxy {
         uint64_t key = 0;
@@ -140,6 +141,8 @@ namespace Shard::Engine::Rendering {
         float sourceSize = 0.0f;
         int bakeMode = 0;
         bool changed = true;
+        glm::vec2 size = glm::vec2(1.0f);
+        glm::vec3 tangent = glm::vec3(1.0f, 0.0f, 0.0f);
     };
 
     struct CameraProxy {
@@ -217,12 +220,15 @@ namespace Shard::Engine::Rendering {
         float ssaoBias = 0.025f;
         float ssaoIntensity = 1.0f;
         float ssaoPower = 2.0f;
+        float contactShadowLength = 0.2f;
         DisplaySettings display;
         SSRSettings ssr;
         std::string lightmapData;
+        FogSettings fog;
         std::shared_ptr<EnvironmentMap> skybox;
         std::shared_ptr<Material> skyboxMaterial;
         int skyboxObjectId = -1;
+        float skyIntensity = 1.0f;
     };
 
     struct SnapshotPayload {

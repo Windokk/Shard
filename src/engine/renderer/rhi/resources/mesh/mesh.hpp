@@ -51,6 +51,10 @@ namespace Shard::Engine::Rendering {
         std::vector<glm::mat4> bones;
         uint32_t gpuOffset = 0;
         uint64_t revision = 0;
+
+        std::vector<glm::mat4> previousBones;
+        uint32_t previousGpuOffset = 0;
+        bool moving = false;
     };
 
     struct DrawCommand
@@ -62,6 +66,9 @@ namespace Shard::Engine::Rendering {
         std::shared_ptr<Mesh> mesh;
         std::shared_ptr<Material> material;
         glm::mat4 modelMatrix;
+
+        glm::mat4 previousModelMatrix = glm::mat4(1.0f);
+        bool hasPreviousModel = false;
 
         // Set for a skinned mesh that is posed : the draw uses the "SKINNED" variant of its shader and reads its bones from the palette
         std::shared_ptr<SkinPalette> skin;

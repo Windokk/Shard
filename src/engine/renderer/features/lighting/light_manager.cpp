@@ -32,15 +32,19 @@ namespace Shard::Engine::Rendering{
 
         bool ApplyProxy(const LightProxy& proxy, LightData& light)
         {
-            const glm::vec4 position(proxy.position, 0.0f);
-            const glm::vec4 direction(proxy.direction, 0.0f);
-            const glm::vec4 color(proxy.color, 0.0f);
             const int type = static_cast<int>(proxy.type);
+            const bool area = type >= static_cast<int>(LightType::Rect);
+            const glm::vec3 tangent = area ? proxy.tangent : glm::vec3(0.0f);
+            const glm::vec4 position(proxy.position, tangent.x);
+            const glm::vec4 direction(proxy.direction, tangent.y);
+            const glm::vec4 color(proxy.color, tangent.z);
+            const float innerCutoff = area ? proxy.size.x * 0.5f : proxy.innerCutoff;
+            const float outerCutoff = area ? proxy.size.y * 0.5f : proxy.outerCutoff;
             const int castShadow = proxy.castShadows ? 1 : 0;
 
             const bool changed = light.position != position || light.direction != direction || light.color != color ||
                                  light.intensity != proxy.intensity || light.radius != proxy.radius ||
-                                 light.innerCutoff != proxy.innerCutoff || light.outerCutoff != proxy.outerCutoff ||
+                                 light.innerCutoff != innerCutoff || light.outerCutoff != outerCutoff ||
                                  light.type != type || light.castShadow != castShadow ||
                                  light.sourceSize != proxy.sourceSize || light.bakeMode != proxy.bakeMode;
 
@@ -49,8 +53,8 @@ namespace Shard::Engine::Rendering{
             light.color = color;
             light.intensity = proxy.intensity;
             light.radius = proxy.radius;
-            light.innerCutoff = proxy.innerCutoff;
-            light.outerCutoff = proxy.outerCutoff;
+            light.innerCutoff = innerCutoff;
+            light.outerCutoff = outerCutoff;
             light.type = type;
             light.castShadow = castShadow;
             light.sourceSize = proxy.sourceSize;

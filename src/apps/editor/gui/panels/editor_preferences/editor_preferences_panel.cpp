@@ -90,9 +90,9 @@ namespace Shard::Editor::GUI{
 
         m_View.Section("Interface");
 
-        static const char* const themes[] = { "Shard", "Dark", "Light", "Classic" };
+        static const char* const themes[] = { "Shard", "Dark", "Light", "Classic", "Unreal Engine 5", "Unity" };
         int theme = static_cast<int>(appearance.theme);
-        if (m_View.Combo("Theme", "The colours of the interface. Shard is the editor's own ; the others are Dear ImGui's.",
+        if (m_View.Combo("Theme", "The colours of the interface. Shard is the editor's own ; Dark, Light and Classic are Dear ImGui's ; the last two imitate other engines' editors.",
                          theme, static_cast<int>(kDefaults.appearance.theme), themes, IM_ARRAYSIZE(themes)))
             appearance.theme = static_cast<Core::EditorTheme>(theme);
 
@@ -153,9 +153,9 @@ namespace Shard::Editor::GUI{
         m_View.Section("Display");
 
         m_View.Checkbox("Selection Outline", "Outline the selected actor.", viewport.showOutlines, viewportDefaults.showOutlines);
-        m_View.Checkbox("Gizmos", "The transform gizmo of the selection and the volumes of the components.", viewport.showGizmos, viewportDefaults.showGizmos);
-        m_View.Checkbox("GI Probe Gizmos", "The probes of the DDGI volumes.", viewport.showDDGIGizmos, viewportDefaults.showDDGIGizmos);
-        m_View.Checkbox("Physics Shapes", "The colliders of the physics bodies.", viewport.showPhysicsShapes, viewportDefaults.showPhysicsShapes);
+        m_View.Checkbox("Gizmos", "The transform gizmo, and the volumes and camera frustums of the selected actors.", viewport.showGizmos, viewportDefaults.showGizmos);
+        m_View.Checkbox("GI Probe Gizmos", "The probes of the selected DDGI volumes.", viewport.showDDGIGizmos, viewportDefaults.showDDGIGizmos);
+        m_View.Checkbox("Physics Shapes", "The colliders of the selected physics bodies.", viewport.showPhysicsShapes, viewportDefaults.showPhysicsShapes);
         m_View.Checkbox("Billboards", "The icons of the lights, cameras and probe volumes.", viewport.showBillboards, viewportDefaults.showBillboards);
         m_View.Checkbox("Lighting", "Light the scene. Off shows the base colours only.", viewport.showLighting, viewportDefaults.showLighting);
         m_View.Checkbox("Shadows", "Draw the shadows of the lights.", viewport.showShadows, viewportDefaults.showShadows);

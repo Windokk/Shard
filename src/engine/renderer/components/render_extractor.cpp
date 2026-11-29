@@ -85,6 +85,7 @@ namespace Shard::Engine::Rendering {
             if (light.parent && light.parent->transform) {
                 proxy.position = light.parent->transform->GetWorldPosition();
                 proxy.direction = glm::normalize(light.parent->transform->GetWorldForward());
+                proxy.tangent = glm::normalize(light.parent->transform->GetWorldRight());
             } else {
                 proxy.position = glm::vec3(data.position);
                 proxy.direction = glm::vec3(data.direction);
@@ -92,9 +93,12 @@ namespace Shard::Engine::Rendering {
             if (poseOffset) {
                 proxy.position = glm::vec3(*poseOffset * glm::vec4(proxy.position, 1.0f));
                 proxy.direction = glm::normalize(glm::mat3(*poseOffset) * proxy.direction);
+                proxy.tangent = glm::normalize(glm::mat3(*poseOffset) * proxy.tangent);
             }
             proxy.position = space.ApplyToPoint(proxy.position);
             proxy.direction = space.ApplyToDirection(proxy.direction);
+            proxy.tangent = space.ApplyToDirection(proxy.tangent);
+            proxy.size = glm::max(glm::vec2(light.width, proxy.type == LightProxyType::Disc ? light.width : light.height), glm::vec2(0.01f));
             proxy.color = glm::vec3(data.color);
             proxy.intensity = data.intensity;
             proxy.radius = data.radius;
@@ -229,10 +233,13 @@ namespace Shard::Engine::Rendering {
             env.ssaoBias = world.ssaoBias;
             env.ssaoIntensity = world.ssaoIntensity;
             env.ssaoPower = world.ssaoPower;
+            env.contactShadowLength = world.contactShadowLength;
 
             env.lightmapData = world.Ext<RenderWorldData>().lightmapData;
             env.display = world.Ext<RenderWorldData>().display;
             env.ssr = world.Ext<RenderWorldData>().ssr;
+            env.fog = world.Ext<RenderWorldData>().fog;
+            env.skyIntensity = world.Ext<RenderWorldData>().skyIntensity;
             env.ssr.enabled = env.ssr.enabled && Projects::QualityAllowsSSR();
 
             const auto& skybox = world.Ext<RenderWorldData>().skybox;
@@ -342,7 +349,7 @@ namespace Shard::Engine::Rendering {
             return a.type != b.type || a.position != b.position || a.direction != b.direction || a.color != b.color ||
                    a.intensity != b.intensity || a.radius != b.radius || a.innerCutoff != b.innerCutoff ||
                    a.outerCutoff != b.outerCutoff || a.castShadows != b.castShadows || a.objectId != b.objectId ||
-                   a.sourceSize != b.sourceSize || a.bakeMode != b.bakeMode;
+                   a.sourceSize != b.sourceSize || a.bakeMode != b.bakeMode || a.size != b.size || a.tangent != b.tangent;
         }
 
         bool Differs(const ProbeVolumeProxy& a, const ProbeVolumeProxy& b)

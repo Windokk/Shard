@@ -1,6 +1,6 @@
 {
-    "friction": 0.20000000298023224,
-    "restitution": 0.0,
-    "density": 1000.0,
+    "friction": 0.6000000238418579,
+    "restitution": 0.8999999761581421,
+    "density": 1100.0,
     "combine": "Average"
 }

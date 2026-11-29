@@ -1,0 +1,155 @@
+#version 430 core
+
+// Spatial reuse of the stochastic hits of neighbouring texels, reweighted by this pixel's GGX lobe. Writes premultiplied reflected radiance and confidence.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 49) uniform sampler2D uColor;
+layout(binding = 50) uniform sampler2D uHiZ;
+layout(binding = 51) uniform sampler2D uNormal;
+layout(binding = 52) uniform sampler2D uTrace;
+layout(binding = 53) uniform sampler2D uSurface;
+layout(rgba16f, binding = 0) writeonly uniform image2D uResult;
+
+uniform mat4 uProjection;
+uniform mat4 uInvProjection;
+uniform mat4 uView;
+uniform mat4 uPrevViewProj;
+
+uniform int uFullSizeX;
+uniform int uFullSizeY;
+#define uFullSize ivec2(uFullSizeX, uFullSizeY)
+uniform int uTraceSizeX;
+uniform int uTraceSizeY;
+#define uTraceSize ivec2(uTraceSizeX, uTraceSizeY)
+uniform int uDivisor;
+uniform int uFrame;
+uniform float uMaxRoughness;
+uniform float uRoughnessBlur;
+uniform float uMaxLod;
+
+const int kSamples = 12;
+
+vec3 ViewPos(vec2 uv, float depth)
+{
+    vec4 v = uInvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    return v.xyz / v.w;
+}
+
+float D(float NoH, float alpha)
+{
+    float a2 = alpha * alpha;
+    float d = NoH * NoH * (a2 - 1.0) + 1.0;
+    return a2 / (3.14159265 * d * d);
+}
+
+float Luminance(vec3 c)
+{
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uFullSize.x || p.y >= uFullSize.y)
+        return;
+
+    float depth = texelFetch(uHiZ, p, 0).r;
+    vec4 surface = texelFetch(uSurface, p, 0);
+    if (depth >= 1.0 || surface.a > uMaxRoughness)
+    {
+        imageStore(uResult, p, vec4(0.0));
+        return;
+    }
+
+    vec3 P = ViewPos((vec2(p) + 0.5) / vec2(uFullSize), depth);
+    vec3 N = normalize(surface.xyz);
+    vec3 Ng = normalize(texelFetch(uNormal, p, 0).xyz);
+    vec3 V = normalize(-P);
+    float alpha = max(surface.a * surface.a, 0.002);
+
+    float radius = clamp(surface.a * 10.0, 0.75, 5.0);
+    float rotation = 6.2831853 * fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))) + float(uFrame) * 0.618034);
+    float focalPixels = uProjection[1][1] * 0.5 * float(uFullSize.y);
+    float tolerance = max(0.02, 0.01 * -P.z);
+
+    vec3 colorSum = vec3(0.0);
+    float colorWeight = 0.0;
+    float confidenceSum = 0.0;
+    float geometrySum = 0.0;
+
+    for (int i = 0; i < kSamples; i++)
+    {
+        vec2 offset = vec2(0.0);
+        if (i > 0)
+        {
+            float angle = float(i) * 2.399963 + rotation;
+            offset = vec2(cos(angle), sin(angle)) * radius * sqrt(float(i) / float(kSamples - 1));
+        }
+
+        ivec2 tp = clamp(ivec2(floor(vec2(p) / float(uDivisor) + offset)), ivec2(0), uTraceSize - 1);
+        ivec2 rep = min(tp * uDivisor + uDivisor / 2, uFullSize - 1);
+
+        float repDepth = texelFetch(uHiZ, rep, 0).r;
+        if (repDepth >= 1.0)
+            continue;
+
+        vec4 repSurface = texelFetch(uSurface, rep, 0);
+        if (repSurface.a > uMaxRoughness)
+            continue;
+
+        vec3 repPos = ViewPos((vec2(rep) + 0.5) / vec2(uFullSize), repDepth);
+        vec3 repNormal = normalize(repSurface.xyz);
+
+        float planeDistance = dot(repPos - P, Ng) / tolerance;
+        float geometry = exp(-planeDistance * planeDistance) * pow(max(dot(N, repNormal), 0.0), 8.0) + 1e-5;
+
+        vec4 hit = texelFetch(uTrace, tp, 0);
+        geometrySum += geometry;
+        confidenceSum += geometry * hit.w;
+        if (hit.w <= 0.0)
+            continue;
+
+        vec3 H = (uView * vec4(hit.xyz, 1.0)).xyz;
+        vec3 toHit = H - P;
+        float hitDistance = length(toHit);
+        if (hitDistance < 1e-4 || H.z >= 0.0)
+            continue;
+        vec3 L = toHit / hitDistance;
+        if (dot(N, L) <= 0.0)
+            continue;
+
+        vec3 repL = normalize(H - repPos);
+        float repAlpha = max(repSurface.a * repSurface.a, 0.002);
+        float here = D(max(dot(N, normalize(V + L)), 0.0), alpha);
+        float there = D(max(dot(repNormal, normalize(normalize(-repPos) + repL)), 0.0), repAlpha);
+        float weight = geometry * min(here / max(there, 1e-4), 4.0) * hit.w;
+        if (weight <= 1e-6)
+            continue;
+
+        vec4 prevClip = uPrevViewProj * vec4(hit.xyz, 1.0);
+        if (prevClip.w <= 0.0)
+            continue;
+        vec2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
+        if (any(lessThan(prevUV, vec2(0.0))) || any(greaterThanEqual(prevUV, vec2(1.0))))
+            continue;
+
+        float lobePixels = hitDistance * focalPixels / max(-H.z, 0.01) * alpha * uRoughnessBlur * 0.5;
+        vec3 color = textureLod(uColor, prevUV, clamp(log2(max(lobePixels, 1.0)), 0.0, uMaxLod)).rgb;
+
+        colorSum += weight * color / (1.0 + Luminance(color));
+        colorWeight += weight;
+    }
+
+    if (colorWeight <= 0.0 || geometrySum <= 0.0)
+    {
+        imageStore(uResult, p, vec4(0.0));
+        return;
+    }
+
+    vec3 color = colorSum / colorWeight;
+    color /= max(1.0 - Luminance(color), 1e-3);
+
+    float confidence = clamp(confidenceSum / geometrySum, 0.0, 1.0);
+    imageStore(uResult, p, vec4(color * confidence, confidence));
+}

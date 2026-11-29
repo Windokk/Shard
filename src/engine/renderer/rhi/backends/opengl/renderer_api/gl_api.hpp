@@ -20,6 +20,7 @@ namespace Shard::Engine::Rendering{
             void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) override;
 
             void MemoryBarrier(MemoryBarrierBit barriers) override;
+            void WaitForGPU() override;
 
             void DrawOverlay(const OverlayProxy& overlay, uint32_t width, uint32_t height) override;
             void ReleaseOverlayGeometry(const uint32_t gpu[3]) override;

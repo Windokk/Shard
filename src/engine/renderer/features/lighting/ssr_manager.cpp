@@ -6,6 +6,7 @@
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/renderer_api.hpp"
+#include "engine/renderer/rhi/render_pass.hpp"
 #include "engine/renderer/rhi/gpu_profiler.hpp"
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/rhi/shader/shader.hpp"
@@ -27,6 +28,9 @@ namespace Shard::Engine::Rendering {
         constexpr uint32_t kUnitHiZ = 50;
         constexpr uint32_t kUnitNormal = 51;
         constexpr uint32_t kUnitHistory = 52;
+        constexpr uint32_t kUnitSurface = 53;
+
+        constexpr const char* kGBufferPassName = "GBufferPass";
 
         constexpr uint32_t kMaxHiZLevels = 10;
         constexpr uint32_t kMaxPyramidLevels = 9;
@@ -90,6 +94,16 @@ namespace Shard::Engine::Rendering {
         m_TraceShader = LoadShader(root, "ssr_trace.comp");
         m_ResolveShader = LoadShader(root, "ssr_resolve.comp");
 
+        m_SurfaceShader = LoadShader(root, "ssr_surface.comp");
+        m_SurfaceMsShader = LoadShader(root, "ssr_surface_ms.comp");
+        m_ReflectShader = LoadShader(root, "ssr_reflect.comp");
+        m_TemporalShader = LoadShader(root, "ssr_temporal.comp");
+
+        m_SurfacePipeline = MakePipeline(renderer, m_SurfaceShader, "SSRSurface");
+        m_SurfaceMsPipeline = MakePipeline(renderer, m_SurfaceMsShader, "SSRSurfaceMS");
+        m_ReflectPipeline = MakePipeline(renderer, m_ReflectShader, "SSRReflect");
+        m_TemporalPipeline = MakePipeline(renderer, m_TemporalShader, "SSRTemporal");
+
         m_HiZInitPipeline = MakePipeline(renderer, m_HiZInitShader, "SSRHiZInit");
         m_HiZReducePipeline = MakePipeline(renderer, m_HiZReduceShader, "SSRHiZReduce");
         m_ColorInitPipeline = MakePipeline(renderer, m_ColorInitShader, "SSRColorInit");
@@ -97,7 +111,8 @@ namespace Shard::Engine::Rendering {
         m_TracePipeline = MakePipeline(renderer, m_TraceShader, "SSRTrace");
         m_ResolvePipeline = MakePipeline(renderer, m_ResolveShader, "SSRResolve");
 
-        m_Ready = m_HiZInitPipeline && m_HiZReducePipeline && m_ColorInitPipeline && m_ColorReducePipeline && m_TracePipeline && m_ResolvePipeline;
+        m_Ready = m_HiZInitPipeline && m_HiZReducePipeline && m_ColorInitPipeline && m_ColorReducePipeline && m_TracePipeline && m_ResolvePipeline
+               && m_SurfacePipeline && m_SurfaceMsPipeline && m_ReflectPipeline && m_TemporalPipeline;
         if (!m_Ready)
         {
             DEBUG_ERROR("SSRManager : a shader is missing, the screen-space reflections stay off.");
@@ -133,6 +148,8 @@ namespace Shard::Engine::Rendering {
         if (!active)
             m_HistoryValid = false;
 
+        UpdateGBufferDependency();
+
         if (!camera.valid)
             return;
 
@@ -155,6 +172,22 @@ namespace Shard::Engine::Rendering {
         m_HaveCamera = true;
     }
 
+    void SSRManager::UpdateGBufferDependency()
+    {
+        std::shared_ptr<RenderPass> gbuffer = m_Renderer->HasRenderPass(kGBufferPassName) ? m_Renderer->GetRenderPass(kGBufferPassName) : nullptr;
+        if (gbuffer == m_GBufferPass.lock())
+            return;
+
+        m_GBufferPass = gbuffer;
+        m_HistoryValid = false;
+
+        if (gbuffer)
+        {
+            m_Renderer->RemoveDependencyFromPass(kPassName, kGBufferPassName);
+            m_Renderer->AddDependencyToPass(kPassName, kGBufferPassName);
+        }
+    }
+
     bool SSRManager::EnsureResources(uint32_t width, uint32_t height, int divisor)
     {
         if (m_Result && m_Width == width && m_Height == height && m_Divisor == divisor)
@@ -175,10 +208,16 @@ namespace Shard::Engine::Rendering {
         for (auto& history : m_History)
             history = MakeTexture(m_TraceWidth, m_TraceHeight, TextureFormat::RGBA, TextureInternalFormat::RGBA32F, false, TextureFilter::Nearest, TextureFilter::Nearest);
 
+        m_Surface = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Nearest, TextureFilter::Nearest);
+        m_Radiance = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Nearest, TextureFilter::Nearest);
+        for (auto& accumulated : m_Accumulated)
+            accumulated = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Linear, TextureFilter::Linear);
+
         m_HistoryValid = false;
         m_HistoryIndex = 0;
 
-        if (!m_HiZ || !m_Pyramid || !m_Result || !m_History[0] || !m_History[1])
+        if (!m_HiZ || !m_Pyramid || !m_Result || !m_History[0] || !m_History[1]
+            || !m_Surface || !m_Radiance || !m_Accumulated[0] || !m_Accumulated[1])
         {
             m_Result.reset();
             DEBUG_ERROR("SSRManager : the textures could not be created.");
@@ -187,6 +226,8 @@ namespace Shard::Engine::Rendering {
 
         m_ResultHandle = m_Result->GetBindlessHandle();
         m_PyramidHandle = m_Pyramid->GetBindlessHandle();
+        for (int i = 0; i < 2; i++)
+            m_AccumulatedHandle[i] = m_Accumulated[i]->GetBindlessHandle();
         return true;
     }
 
@@ -283,12 +324,39 @@ namespace Shard::Engine::Rendering {
             }
         }
 
-        const glm::mat4 projection = camera.projection;
+        const glm::mat4 projection = m_Renderer->JitterProjection(camera.projection);
         const glm::mat4 invProjection = glm::inverse(projection);
         const glm::mat4 invView = glm::inverse(camera.view);
+        const std::shared_ptr<RenderPass> gbufferPass = m_GBufferPass.lock();
+        const std::shared_ptr<Framebuffer> gbuffer = gbufferPass ? gbufferPass->target : nullptr;
+        const bool stochastic = settings.temporal && gbuffer && gbuffer->GetWidth() == width && gbuffer->GetHeight() == height;
+        if (stochastic != m_Stochastic)
+            m_HistoryValid = false;
+        m_Stochastic = stochastic;
+        m_Frame = (m_Frame + 1) % 64;
+
+        const float maxRoughness = std::clamp(settings.maxRoughness, 0.01f, 1.0f);
         const bool temporal = settings.temporal && m_HistoryValid;
         const int writeIndex = m_HistoryIndex;
         const int readIndex = 1 - m_HistoryIndex;
+
+        if (stochastic)
+        {
+            GpuScope scope(profiler, "SSR Surface");
+
+            const bool multisampled = gbuffer->GetSpecifications().multisampled && gbuffer->GetSpecifications().samplesCount > 1;
+            const std::shared_ptr<ComputePipeline>& pipeline = multisampled ? m_SurfaceMsPipeline : m_SurfacePipeline;
+            const std::shared_ptr<ComputeShader>& shader = multisampled ? m_SurfaceMsShader : m_SurfaceShader;
+
+            pipeline->Bind();
+            api->BindTextureUnit(kUnitSource, gbuffer->GetColorAttachmentAt(1));
+            api->BindTextureUnit(kUnitSurface, gbuffer->GetColorAttachmentAt(3));
+            m_Surface->BindImage(0, TextureAccess::WriteOnly, 0);
+            shader->SetMat4("uView", camera.view);
+            shader->SetInt("uSizeX", static_cast<int>(width));
+            shader->SetInt("uSizeY", static_cast<int>(height));
+            Dispatch(pipeline, width, height);
+        }
 
         {
             GpuScope scope(profiler, "SSR Trace");
@@ -297,7 +365,11 @@ namespace Shard::Engine::Rendering {
             api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
             api->BindTextureUnit(kUnitNormal, prepass->GetColorAttachment());
             api->BindTextureUnit(kUnitHistory, m_History[readIndex]->GetHandle());
+            api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
             m_History[writeIndex]->BindImage(0, TextureAccess::WriteOnly, 0);
+            m_TraceShader->SetBool("uStochastic", stochastic);
+            m_TraceShader->SetFloat("uMaxRoughness", maxRoughness);
+            m_TraceShader->SetInt("uFrame", static_cast<int>(m_Frame));
 
             m_TraceShader->SetMat4("uProjection", projection);
             m_TraceShader->SetMat4("uInvProjection", invProjection);
@@ -314,12 +386,67 @@ namespace Shard::Engine::Rendering {
             m_TraceShader->SetFloat("uThickness", std::max(settings.thickness, 0.001f));
             m_TraceShader->SetFloat("uNear", std::max(camera.nearPlane, 0.001f));
             m_TraceShader->SetFloat("uEdgeFade", std::clamp(settings.edgeFade, 0.0f, 0.5f));
-            m_TraceShader->SetBool("uTemporal", temporal);
+            m_TraceShader->SetBool("uTemporal", temporal && !stochastic);
             m_TraceShader->SetFloat("uTemporalBlend", std::clamp(settings.temporalBlend, 0.0f, 0.98f));
             m_TraceShader->SetFloat("uCameraStill", m_CameraStill);
             Dispatch(m_TracePipeline, m_TraceWidth, m_TraceHeight);
         }
 
+        if (stochastic)
+        {
+            {
+                GpuScope scope(profiler, "SSR Reuse");
+
+                m_ReflectPipeline->Bind();
+                api->BindTextureUnit(kUnitSource, m_Pyramid->GetHandle());
+                api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
+                api->BindTextureUnit(kUnitNormal, prepass->GetColorAttachment());
+                api->BindTextureUnit(kUnitHistory, m_History[writeIndex]->GetHandle());
+                api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
+                m_Radiance->BindImage(0, TextureAccess::WriteOnly, 0);
+
+                m_ReflectShader->SetMat4("uProjection", projection);
+                m_ReflectShader->SetMat4("uInvProjection", invProjection);
+                m_ReflectShader->SetMat4("uView", camera.view);
+                m_ReflectShader->SetMat4("uPrevViewProj", m_PrevViewProj);
+                m_ReflectShader->SetInt("uFullSizeX", static_cast<int>(width));
+                m_ReflectShader->SetInt("uFullSizeY", static_cast<int>(height));
+                m_ReflectShader->SetInt("uTraceSizeX", static_cast<int>(m_TraceWidth));
+                m_ReflectShader->SetInt("uTraceSizeY", static_cast<int>(m_TraceHeight));
+                m_ReflectShader->SetInt("uDivisor", m_Divisor);
+                m_ReflectShader->SetInt("uFrame", static_cast<int>(m_Frame));
+                m_ReflectShader->SetFloat("uMaxRoughness", maxRoughness);
+                m_ReflectShader->SetFloat("uRoughnessBlur", std::max(settings.roughnessBlur, 0.0f));
+                m_ReflectShader->SetFloat("uMaxLod", static_cast<float>(m_PyramidLevels - 1));
+                Dispatch(m_ReflectPipeline, width, height);
+            }
+
+            {
+                GpuScope scope(profiler, "SSR Temporal");
+
+                m_TemporalPipeline->Bind();
+                api->BindTextureUnit(kUnitSource, m_Radiance->GetHandle());
+                api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
+                api->BindTextureUnit(kUnitNormal, m_History[writeIndex]->GetHandle());
+                api->BindTextureUnit(kUnitHistory, m_Accumulated[readIndex]->GetHandle());
+                api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
+                m_Accumulated[writeIndex]->BindImage(0, TextureAccess::WriteOnly, 0);
+
+                m_TemporalShader->SetMat4("uInvProjection", invProjection);
+                m_TemporalShader->SetMat4("uInvView", invView);
+                m_TemporalShader->SetMat4("uView", camera.view);
+                m_TemporalShader->SetMat4("uPrevViewProj", m_PrevViewProj);
+                m_TemporalShader->SetInt("uFullSizeX", static_cast<int>(width));
+                m_TemporalShader->SetInt("uFullSizeY", static_cast<int>(height));
+                m_TemporalShader->SetInt("uTraceSizeX", static_cast<int>(m_TraceWidth));
+                m_TemporalShader->SetInt("uTraceSizeY", static_cast<int>(m_TraceHeight));
+                m_TemporalShader->SetInt("uDivisor", m_Divisor);
+                m_TemporalShader->SetBool("uHistoryValid", m_HistoryValid);
+                m_TemporalShader->SetFloat("uBlend", std::clamp(settings.temporalBlend, 0.0f, 0.97f));
+                Dispatch(m_TemporalPipeline, width, height);
+            }
+        }
+        else
         {
             GpuScope scope(profiler, "SSR Resolve");
 
@@ -362,11 +489,14 @@ namespace Shard::Engine::Rendering {
         if (!active)
             return;
 
+        const uint64_t hitHandle = m_Stochastic ? m_AccumulatedHandle[1 - m_HistoryIndex] : m_ResultHandle;
+        shader->SetBool("ssrResolved", m_Stochastic);
+
         shader->SetFloat("ssrIntensity", std::max(settings.intensity, 0.0f));
         shader->SetFloat("ssrMaxRoughness", std::clamp(settings.maxRoughness, 0.01f, 1.0f));
         shader->SetFloat("ssrRoughnessBlur", std::max(settings.roughnessBlur, 0.0f));
         shader->SetFloat("ssrMaxLod", static_cast<float>(m_PyramidLevels - 1));
-        shader->SetUVec2("ssrHitHandle", static_cast<uint32_t>(m_ResultHandle & 0xFFFFFFFFu), static_cast<uint32_t>(m_ResultHandle >> 32));
+        shader->SetUVec2("ssrHitHandle", static_cast<uint32_t>(hitHandle & 0xFFFFFFFFu), static_cast<uint32_t>(hitHandle >> 32));
         shader->SetUVec2("ssrColorHandle", static_cast<uint32_t>(m_PyramidHandle & 0xFFFFFFFFu), static_cast<uint32_t>(m_PyramidHandle >> 32));
     }
 

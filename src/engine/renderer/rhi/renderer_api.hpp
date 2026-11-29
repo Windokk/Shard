@@ -223,6 +223,7 @@ namespace Shard::Engine::Rendering {
             virtual void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) = 0;
 
             virtual void MemoryBarrier(MemoryBarrierBit barriers) = 0;
+            virtual void WaitForGPU() {}
 
             virtual const ComputeLimits& GetComputeLimits() = 0;
 

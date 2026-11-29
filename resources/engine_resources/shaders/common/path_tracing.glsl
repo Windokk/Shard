@@ -5,6 +5,7 @@ uniform int   uMaxBounces;
 
 uniform bool  uHasSky;
 uniform vec3  uSkyColor;
+uniform float uSkyIntensity;
 // Texture unit above the forward pass (0-31) and probe tracer (40-46) ranges. Bound with a raw Bind() that GLStateCache does not know about.
 layout(binding = 45) uniform samplerCube uSkyCube;
 
@@ -105,6 +106,16 @@ vec3 SampleLight(Light light, vec3 hitPos, vec2 u, out vec3 toLight, out float d
     vec3 toCenter = center - hitPos;
     float centerDist = length(toCenter);
 
+    if (light.type >= LIGHT_TYPE_RECT)
+    {
+        vec3 d = AreaLightPoint(light, u) - hitPos;
+        float dist2 = max(dot(d, d), 1e-4);
+        dist = sqrt(dist2);
+        toLight = d / dist;
+        float emitted = max(dot(-toLight, normalize(light.direction.xyz)), 0.0);
+        return light.color.rgb * light.intensity * emitted * LightRangeFalloff(light.radius, centerDist) / dist2;
+    }
+
     vec3 samplePos = center;
     if (light.sourceSize > 0.0 && centerDist > 1e-4)
     {
@@ -144,7 +155,7 @@ bool LightOccluded(Light light, vec3 pos, vec3 ng, vec3 toLight, float dist)
 vec3 GetSkyColor(vec3 rd)
 {
     // LOD 0: no implicit derivatives in compute, a mipped cubemap would pick an undefined level.
-    return uHasSky ? textureLod(uSkyCube, rd, 0.0).rgb : uSkyColor;
+    return uHasSky ? textureLod(uSkyCube, rd, 0.0).rgb * uSkyIntensity : uSkyColor;
 }
 
 // Karis' split-sum fit, same as lit.frag's EnvBRDFApprox.
@@ -257,15 +268,23 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
 
         vec3 hitPos = ro + rd * hit.t;
 
+        bool leavingSolid = mat.glass.x > 0.0 && mat.glass.y > 0.0;
+
         TrianglePos tri = triPos[hit.triIndex];
         vec3 ngRaw = cross(tri.v1.xyz - tri.v0.xyz, tri.v2.xyz - tri.v0.xyz);
         float hitArea = 0.5 * length(ngRaw);
         vec3 ng = normalize(ngRaw);
 
+        leavingSolid = leavingSolid && dot(ng, rd) > 0.0;
+        if (leavingSolid && mat.glass.z > 0.0)
+            throughput *= pow(max(mat.attenuation.rgb, vec3(1e-4)), vec3(hit.t / mat.glass.z));
+
         if (dot(ng, rd) > 0.0)
             ng = -ng;
         if (dot(n, rd) > 0.0)
             n = -n;
+        vec3 coatNormal = n;
+        vec2 coat = unpackUnorm2x16(mat.clearcoat);
 
         vec3 albedo = mat.albedo.rgb;
         float roughness = mat.roughness;
@@ -295,6 +314,9 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
                 vec3 tangent = normalize(attrib.t0.xyz * w0 + attrib.t1.xyz * hit.bary.x + attrib.t2.xyz * hit.bary.y);
                 tangent = normalize(tangent - n * dot(tangent, n));
                 vec3 bitangent = cross(n, tangent);
+                TrianglePos corners = triPos[hit.triIndex];
+                bitangent *= TangentHandedness(bitangent, corners.v1.xyz - corners.v0.xyz, corners.v2.xyz - corners.v0.xyz,
+                    vec2(attrib.n1.w - attrib.n0.w, attrib.uvMatID.y - attrib.uvMatID.x), vec2(attrib.n2.w - attrib.n0.w, attrib.uvMatID.z - attrib.uvMatID.x));
                 mat3 TBN = mat3(tangent, bitangent, n);
 
                 vec3 sampledNormal = DecodeTangentNormal(textureLod(sampler2D(mat.normalTex), uv, 0.0));
@@ -320,6 +342,49 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
 
         vec3 viewDir = normalize(-rd);
         vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
+        if (mat.glass.x > 0.0 && RandomFloat() < mat.glass.x * (1.0 - metallic))
+        {
+            bool solid = mat.glass.y > 0.0;
+            vec3 h = roughness > 0.02 ? SampleGGX(n, roughness) : n;
+            if (dot(h, viewDir) <= 0.0)
+                h = n;
+
+            float index = max(mat.ior, 1.0);
+            float eta = leavingSolid ? index : 1.0 / index;
+            float cosIn = clamp(dot(h, viewDir), 0.0, 1.0);
+            float sin2Out = eta * eta * (1.0 - cosIn * cosIn);
+            float f0 = (index - 1.0) / (index + 1.0);
+            f0 *= f0;
+            float F = 1.0;
+            if (sin2Out < 1.0)
+                F = f0 + (1.0 - f0) * pow(1.0 - (eta > 1.0 ? sqrt(1.0 - sin2Out) : cosIn), 5.0);
+            // A thin wall reflects off both of its faces.
+            if (!solid)
+                F = 2.0 * F / (1.0 + F);
+
+            if (bounce == 0)
+                pathTerm = 2;
+
+            if (RandomFloat() < F)
+            {
+                rd = reflect(rd, h);
+                if (dot(rd, ng) <= 0.0)
+                    break;
+                ro = hitPos + ng * 1e-3;
+                prevLobe = 0.0;
+            }
+            else
+            {
+                // prevLobe is kept : light sampling saw through this surface, so an emitter reached this way is still weighted against it.
+                rd = solid ? refract(rd, h, eta) : reflect(reflect(rd, h), n);
+                if (dot(rd, ng) >= 0.0)
+                    break;
+                ro = hitPos - ng * 1e-3;
+                throughput *= albedo;
+            }
+            continue;
+        }
 
         // Lobe chosen in proportion to what each reflects (specular directional albedo vs diffuse colour). Same mean for any probability, this one is least noisy. F0 alone gave fireflies on rough dielectrics.
         float specWeight = dot(SpecularAlbedoApprox(F0, roughness, max(dot(n, viewDir), 0.0)), vec3(0.2126, 0.7152, 0.0722));
@@ -351,11 +416,21 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
                     vec3 F = FresnelSchlick(max(dot(h, viewDir), 0.0), F0);
                     float D = DistributionGGX(n, h, roughness);
                     float G = GeometrySmith(n, viewDir, toLight, roughness);
-                    vec3 specular = (D * G * F) / max(4.0 * max(dot(n, viewDir), 0.0) * NdotL, 1e-4);
+                    vec3 specular = (D * G * F) / max(4.0 * max(dot(n, viewDir), 0.0) * NdotL, 1e-4) * EnergyCompensation(F0, GGXDirectionalAlbedo(dot(n, viewDir), roughness));
                     vec3 kd = (vec3(1.0) - F) * (1.0 - metallic);
                     vec3 diffuse = kd * albedo / PI;
 
-                    AddPathLight(radiance, throughput * (diffuse + specular) * incomingRadiance * NdotL * float(uLightCount), bounce == 0 ? 0 : pathTerm);
+                    vec3 reflected = (diffuse + specular) * NdotL;
+                    if (coat.x > 0.0)
+                    {
+                        float coatNdotL = max(dot(coatNormal, toLight), 0.0);
+                        float coatNdotV = max(dot(coatNormal, viewDir), 1e-4);
+                        float Fc = FresnelSchlick(max(dot(h, viewDir), 0.0), vec3(0.04)).x;
+                        float lobe = DistributionGGX(coatNormal, h, coat.y) * GeometrySmith(coatNormal, viewDir, toLight, coat.y) / max(4.0 * coatNdotV * coatNdotL, 1e-4) * Fc;
+                        reflected = reflected * (1.0 - coat.x * Fc) + vec3(coat.x * lobe * coatNdotL);
+                    }
+
+                    AddPathLight(radiance, throughput * reflected * incomingRadiance * float(uLightCount), bounce == 0 ? 0 : pathTerm);
                 }
             }
         }
@@ -363,11 +438,37 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
         vec3 newDir;
         vec3 lobeWeight;
 
-        bool specularDraw = RandomFloat() < specProb;
-        if (bounce == 0)
-            pathTerm = specularDraw ? 2 : 1;
+        float coatProb = 0.0;
+        float coatThrough = 1.0;
+        if (coat.x > 0.0)
+        {
+            float Fc = FresnelSchlick(max(dot(coatNormal, viewDir), 0.0), vec3(0.04)).x;
+            coatThrough = 1.0 - coat.x * Fc;
+            coatProb = clamp(coat.x * Fc, 0.1, 0.9);
+        }
+        bool coatDraw = coatProb > 0.0 && RandomFloat() < coatProb;
+        if (!coatDraw)
+            throughput *= coatThrough / (1.0 - coatProb);
 
-        if (specularDraw)
+        bool specularDraw = !coatDraw && RandomFloat() < specProb;
+        if (bounce == 0)
+            pathTerm = (specularDraw || coatDraw) ? 2 : 1;
+
+        if (coatDraw)
+        {
+            prevLobe = 0.0;
+            vec3 h = SampleGGX(coatNormal, coat.y);
+            newDir = reflect(rd, h);
+            if (dot(newDir, coatNormal) <= 0.0 || dot(newDir, ng) <= 0.0)
+                break;
+
+            float Fc = FresnelSchlick(max(dot(h, viewDir), 0.0), vec3(0.04)).x;
+            float G = GeometrySmith(coatNormal, viewDir, newDir, coat.y);
+            float NdotV = max(dot(coatNormal, viewDir), 0.0);
+            float NdotH = max(dot(coatNormal, h), 0.0);
+            lobeWeight = vec3(coat.x * Fc * G * max(dot(newDir, h), 0.0) / max(NdotV * NdotH * coatProb, 1e-4));
+        }
+        else if (specularDraw)
         {
             prevLobe = 0.0;
             vec3 h = SampleGGX(n, roughness);
@@ -379,7 +480,7 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
             float G = GeometrySmith(n, viewDir, newDir, roughness);
             float NdotV = max(dot(n, viewDir), 0.0);
             float NdotH = max(dot(n, h), 0.0);
-            lobeWeight = (F * G * max(dot(newDir, h), 0.0)) / max(NdotV * NdotH * specProb, 1e-4);
+            lobeWeight = (F * G * max(dot(newDir, h), 0.0)) / max(NdotV * NdotH * specProb, 1e-4) * EnergyCompensation(F0, GGXDirectionalAlbedo(NdotV, roughness));
         }
         else
         {

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <memory>
-#include <random>
 
 #include <glm/glm.hpp>
 
@@ -12,9 +11,8 @@ namespace Shard::Engine::Rendering {
     class Shader;
     class Pipeline;
     class Material;
-    class Texture2D;
 
-    // Depth + view-normal prepass, hemisphere-kernel AO, box blur. Passes always run, only the multiply in lit.frag is gated.
+    // Depth + view-normal prepass, ground-truth AO and sun contact shadows, box blur. Passes always run, only the multiply in lit.frag is gated.
     // Init creates them all up front so the prepass exists before any world loads.
     class SSAOManager
     {
@@ -32,8 +30,10 @@ namespace Shard::Engine::Rendering {
 
             std::shared_ptr<Framebuffer> GetPrepassFramebuffer() const { return m_PrepassFramebuffer; }
 
+            // World direction towards the sun whose contact shadows are in the AO texture, zero when there are none.
+            glm::vec3 GetContactDirection() const { return m_ContactDirection; }
+
         private:
-            void BuildKernelAndNoise();
 
             std::shared_ptr<Framebuffer> m_PrepassFramebuffer;
             std::shared_ptr<Framebuffer> m_RawAOFramebuffer;
@@ -50,11 +50,6 @@ namespace Shard::Engine::Rendering {
             std::shared_ptr<Pipeline> m_BlurPipeline;
             std::shared_ptr<Material> m_BlurMaterial;
 
-            std::shared_ptr<Texture2D> m_NoiseTexture;
-
-            static constexpr int kKernelSize = 32;
-            static constexpr int kNoiseTileSize = 4;
-
-            std::mt19937 m_RNG{ 1234 }; // TEMP-SEED
+            glm::vec3 m_ContactDirection = glm::vec3(0.0f);
     };
 }

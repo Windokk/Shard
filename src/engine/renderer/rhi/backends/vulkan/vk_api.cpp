@@ -562,6 +562,12 @@ namespace Shard::Engine::Rendering {
         }
     }
 
+    void VKRendererAPI::WaitForGPU()
+    {
+        EndRendering();
+        VK::Context::Get().Flush();
+    }
+
     void VKRendererAPI::MemoryBarrier(MemoryBarrierBit barriers)
     {
         if (barriers == MemoryBarrierBit::None)
@@ -773,6 +779,11 @@ namespace Shard::Engine::Rendering {
                 pipeline = variant;
         }
 
+        const bool alphaTest = pass->alphaTestMasked && !command.fullscreenTri && command.material && command.material->GetOpacity() == Opacity::Masked;
+        if (alphaTest)
+            if (std::shared_ptr<Pipeline> tested = pipeline->GetVariant("ALPHA_TEST"))
+                pipeline = tested;
+
         // A posed skinned mesh : the variant of the shader that skins the vertices from the bone palette
         if (command.skin)
             if (std::shared_ptr<Pipeline> skinned = pipeline->GetVariant("SKINNED"))
@@ -785,7 +796,7 @@ namespace Shard::Engine::Rendering {
         const uint32_t program = vkShader->Program().GetId();
         const std::shared_ptr<Shader>& shader = pipeline->GetSpecifications().shader;
 
-        const Material* drawMaterial = pass->overridePipeline ? nullptr : command.material.get();
+        const Material* drawMaterial = pass->overridePipeline && !alphaTest ? nullptr : command.material.get();
         const bool sameAsLastDraw = !command.fullscreenTri
             && m_LastDraw.pass == pass.get()
             && m_LastDraw.pipeline == pipeline.get()
@@ -824,6 +835,13 @@ namespace Shard::Engine::Rendering {
         if (command.skin)
             shader->SetInt("uBoneOffset", int(command.skin->gpuOffset));
 
+        if (pass->motionVectors && !command.fullscreenTri)
+        {
+            shader->SetMat4("previousModel", command.hasPreviousModel ? command.previousModelMatrix : command.modelMatrix);
+            if (command.skin)
+                shader->SetInt("uPrevBoneOffset", int(command.skin->previousGpuOffset));
+        }
+
         if (command.bindCameraState && NeedsPassGlobalsUpdate(program, PassGlobalsKind::Camera))
         {
             RenderView currentView;
@@ -841,6 +859,8 @@ namespace Shard::Engine::Rendering {
         else if (pass->overridePipeline)
         {
             BindPassData(pass, pipeline);
+            if (alphaTest)
+                static_cast<VKMaterial*>(command.material.get())->Bind(pipeline->GetSpecifications().shader);
         }
         else
         {

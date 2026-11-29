@@ -380,7 +380,12 @@ namespace Shard::Engine::Plugins {
                           "). Trust the publisher in plugin-trust.json, or set \"allowUnsigned\": true on its entry of the project's plugin list";
 
             if (!refusal.empty()) {
-                m_Rejections.push_back({ m.id, m.version.ToString(), Rejection::Kind::Untrusted, refusal });
+                Rejection rejection{ m.id, m.version.ToString(), Rejection::Kind::Untrusted, refusal };
+                if (sig.status == SignatureInfo::Status::Untrusted) {
+                    rejection.publisher = sig.publisher;
+                    rejection.publicKey = sig.publicKey;
+                }
+                m_Rejections.push_back(std::move(rejection));
                 continue;
             }
             if (m.tier == TrustTier::Native && sig.status != SignatureInfo::Status::Valid)
@@ -400,6 +405,13 @@ namespace Shard::Engine::Plugins {
         Crypto::PublicKey key;
         std::copy(bytes.begin(), bytes.end(), key.begin());
         m_Trust.Trust(publisher, key);
+        if (m_Config.trustFiles.empty()) return Core::Ok(true);
+        return m_Trust.SaveFile(m_Config.trustFiles.front());
+    }
+
+    Core::Result<bool> PluginManager::UntrustPublisher(const std::string& publisher)
+    {
+        if (!m_Trust.Untrust(publisher)) return Core::Err("'" + publisher + "' is not a trusted publisher");
         if (m_Config.trustFiles.empty()) return Core::Ok(true);
         return m_Trust.SaveFile(m_Config.trustFiles.front());
     }

@@ -11,8 +11,15 @@
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
 #include "engine/renderer/features/lighting/ssr_manager.hpp"
 #include "engine/renderer/features/lighting/light_culling_manager.hpp"
+#include "engine/renderer/features/lighting/transmission_manager.hpp"
+
+#include <algorithm>
 
 namespace Shard::Engine::Rendering{
+
+    namespace {
+        constexpr size_t kMaxReflectionProbes = 4;
+    }
 
     void Renderer::BindWorldState(RendererAPI& api, std::shared_ptr<Shader> shader, glm::mat4 modelMatrix, int objectID, bool applyPassGlobals)
     {
@@ -20,6 +27,28 @@ namespace Shard::Engine::Rendering{
         shader->SetInt("objID", objectID);
 
         shader->SetVec3("emissive", glm::vec3(0.0f));
+        shader->SetBool("masked", false);
+        shader->SetFloat("opacity", 1.0f);
+        shader->SetFloat("alphaCutoff", 0.5f);
+        shader->SetFloat("metallic", 0.0f);
+        shader->SetFloat("roughness", 1.0f);
+        shader->SetBool("useEnvReflections", true);
+        shader->SetFloat("clearcoat", 0.0f);
+        shader->SetFloat("clearcoatRoughness", 0.1f);
+        shader->SetFloat("transmission", 0.0f);
+        shader->SetFloat("ior", 1.5f);
+        shader->SetFloat("thickness", 0.0f);
+        shader->SetVec3("attenuationColor", glm::vec3(1.0f));
+        shader->SetFloat("attenuationDistance", 0.0f);
+
+        shader->SetUVec2("transmissionHandle", static_cast<uint32_t>(m_TransmissionHandle & 0xFFFFFFFFu), static_cast<uint32_t>(m_TransmissionHandle >> 32));
+        if (m_TransmissionHandle != 0)
+        {
+            RenderView view;
+            GetCurrentView(view);
+            shader->SetMat4("transmissionViewProjection", view.projection * view.view);
+            shader->SetFloat("transmissionMaxLod", m_TransmissionManager->GetMaxLod());
+        }
 
         {
             RenderView view;
@@ -75,6 +104,9 @@ namespace Shard::Engine::Rendering{
             shader->SetFloat("ssaoIntensity", environment.ssaoIntensity);
         }
 
+        shader->SetInt("noiseFrame", studio ? 0 : GetNoiseFrame());
+        shader->SetVec3("contactDirection", studio || !GetSSAOManager() ? glm::vec3(0.0f) : GetSSAOManager()->GetContactDirection());
+
         if (!applyPassGlobals)
             return;
 
@@ -96,8 +128,16 @@ namespace Shard::Engine::Rendering{
 
             bindIfUsed("ibl_irradianceMap", envMap->GetIrradiance());
             bindIfUsed("ibl_prefilteredEnvMap", envMap->GetPrefilter());
-            bindIfUsed("ibl_brdfLUT", envMap->GetBRDFLUT());
         }
+
+        shader->SetFloat("skyIntensity", studio ? 1.0f : environment.skyIntensity);
+
+        std::shared_ptr<EnvironmentMap> lutSource = envMap;
+        for (const ReflectionProbeProxy& probe : GetSnapshot().reflectionProbes)
+            if (!lutSource)
+                lutSource = probe.environment;
+        const uint64_t lutHandle = lutSource && lutSource->GetBRDFLUT() ? lutSource->GetBRDFLUT()->GetBindlessHandle() : 0;
+        shader->SetUVec2("brdfLutHandle", static_cast<uint32_t>(lutHandle & 0xFFFFFFFFu), static_cast<uint32_t>(lutHandle >> 32));
 
         auto probeManager = GetProbeManager();
         bool ddgiReady = !studio && probeManager && probeManager->IsReady();
@@ -157,9 +197,8 @@ namespace Shard::Engine::Rendering{
         }
 
         {
-            const ReflectionProbeProxy* best = nullptr;
-            float bestDistance = 0.0f;
-            float bestVolume = 0.0f;
+            struct Candidate { const ReflectionProbeProxy* probe; float distance; float volume; };
+            std::vector<Candidate> candidates;
 
             if (!studio)
             {
@@ -169,31 +208,33 @@ namespace Shard::Engine::Rendering{
                         continue;
 
                     const glm::vec3 outside = glm::max(glm::abs(currentView.position - probe.volume.center) - probe.volume.halfExtent, glm::vec3(0.0f));
-                    const float distance = glm::length(outside);
                     const float volume = probe.volume.halfExtent.x * probe.volume.halfExtent.y * probe.volume.halfExtent.z;
-
-                    if (!best || distance < bestDistance || (distance == bestDistance && volume < bestVolume))
-                    {
-                        best = &probe;
-                        bestDistance = distance;
-                        bestVolume = volume;
-                    }
+                    candidates.push_back({&probe, glm::length(outside), volume});
                 }
             }
 
-            shader->SetBool("rp_enabled", best != nullptr);
+            std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+                return a.distance != b.distance ? a.distance < b.distance : a.volume < b.volume;
+            });
+            candidates.resize(std::min<size_t>(candidates.size(), kMaxReflectionProbes));
+            std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.volume < b.volume; });
 
-            if (best)
+            shader->SetInt("rp_count", static_cast<int>(candidates.size()));
+
+            const auto& samplers = shader->GetActiveSamplersMap();
+            for (size_t i = 0; i < candidates.size(); i++)
             {
-                const auto& samplers = shader->GetActiveSamplersMap();
-                auto sampler = samplers.find("rp_prefilter");
-                if (sampler != samplers.end())
-                    api.BindTextureUnit(sampler->second.binding, best->environment->GetPrefilter()->GetHandle());
+                const ReflectionProbeProxy& probe = *candidates[i].probe;
+                const std::string idx = "[" + std::to_string(i) + "]";
 
-                shader->SetVec3("rp_center", best->volume.center);
-                shader->SetVec3("rp_halfExtent", best->volume.halfExtent);
-                shader->SetInt("rp_shape", (int)best->shape);
-                shader->SetVec3("rp_params", glm::vec3(best->intensity, best->blendDistance, best->boxProjection ? 1.0f : 0.0f));
+                auto sampler = samplers.find("rp_prefilter" + std::to_string(i));
+                if (sampler != samplers.end())
+                    api.BindTextureUnit(sampler->second.binding, probe.environment->GetPrefilter()->GetHandle());
+
+                shader->SetVec3("rp_center" + idx, probe.volume.center);
+                shader->SetVec3("rp_halfExtent" + idx, probe.volume.halfExtent);
+                shader->SetInt("rp_shape" + idx, (int)probe.shape);
+                shader->SetVec3("rp_params" + idx, glm::vec3(probe.intensity, probe.blendDistance, probe.boxProjection ? 1.0f : 0.0f));
             }
         }
 

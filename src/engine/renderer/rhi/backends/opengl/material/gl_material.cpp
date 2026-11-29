@@ -63,30 +63,11 @@ namespace Shard::Engine::Rendering{
         m_ReceivesShadows = receivesShadows;
         m_Opacity = opacity;
         m_Pipeline = pipeline;
-        switch (m_Opacity)
-        {
-            case Opacity::Masked:{
-                SetScalarParameter("masked", true);
-                m_Pipeline->GetSpecifications().blending = false;
-                break;
-            }
-            case Opacity::Translucent:{
-                m_Pipeline->GetSpecifications().blending = true;
-                m_Pipeline->GetSpecifications().srcBlend = BlendFactor::SrcAlpha;
-                m_Pipeline->GetSpecifications().dstBlend = BlendFactor::OneMinusSrcAlpha;
-                break;
-            }
-        
-            case Opacity::Opaque:
-            default:
-            {
-                m_Pipeline->GetSpecifications().blending = false;
-                // masked is a program uniform shared by materials, so opaque ones must reset it themselves.
-                if (m_Shader->GetActiveUniformsMap().find("masked") != m_Shader->GetActiveUniformsMap().end())
-                    m_ScalarParameters["masked"] = false;
-                break;
-            }
-        }
+        if (m_Opacity == Opacity::Masked)
+            SetScalarParameter("masked", true);
+        // masked is a program uniform shared by materials, so the others must reset it themselves.
+        else if (m_Shader->GetActiveUniformsMap().find("masked") != m_Shader->GetActiveUniformsMap().end())
+            m_ScalarParameters["masked"] = false;
     }
 
     void GLMaterial::SetScalarParameter(const std::string &name, const NumericValue &value)
@@ -164,7 +145,7 @@ namespace Shard::Engine::Rendering{
 
     uint32_t GLMaterial::GetDefaultTexture(std::string samplerName)
     {
-        if(StartsWith(samplerName, "albedo") || StartsWith(samplerName, "roughness") || StartsWith(samplerName, "metallic") || StartsWith(samplerName, "emissive"))
+        if(StartsWith(samplerName, "albedo") || StartsWith(samplerName, "roughness") || StartsWith(samplerName, "metallic") || StartsWith(samplerName, "emissive") || StartsWith(samplerName, "ao") || StartsWith(samplerName, "opacity"))
             return g_WhiteTexture ? g_WhiteTexture->GetHandle() : 0;
         if(StartsWith(samplerName, "normal"))
             return g_DefaultNormalTexture ? g_DefaultNormalTexture->GetHandle() : 0;

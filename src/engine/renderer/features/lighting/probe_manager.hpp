@@ -224,7 +224,8 @@ namespace Shard::Engine::Rendering {
             std::vector<LightData> m_FlatLights;
 
             // Same cubemap lit.frag samples as ibl_irradianceMap. Re-read every frame so a skybox swap can't leave it dangling.
-            std::shared_ptr<Cubemap> m_SkyIrradiance;
+            std::shared_ptr<Cubemap> m_SkyRadiance;
+            float m_SkyIntensity = 1.0f;
 
             std::shared_ptr<ComputeShader> m_TraceShader;
             std::shared_ptr<ComputePipeline> m_TracePipeline;

@@ -93,6 +93,7 @@ namespace Shard::Engine::Rendering::Raytracing {
             bool hasPending = false;
 
             std::shared_ptr<Cubemap> skyCube;
+            float skyIntensity = 1.0f;
             glm::vec3 ambientColor = glm::vec3(0.0f);
             DisplaySettings display;
 

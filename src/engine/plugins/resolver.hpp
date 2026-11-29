@@ -23,6 +23,8 @@ namespace Shard::Engine::Plugins {
         std::string version;
         Kind kind = Kind::Incompatible;
         std::string reason;
+        std::string publisher;
+        std::string publicKey;
     };
 
     struct ResolveOptions {

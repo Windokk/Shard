@@ -63,6 +63,7 @@ namespace Shard::Engine::Rendering::Raytracing {
 
         skyCube = sceneSnapshot.environment.skybox ? sceneSnapshot.environment.skybox->GetCubemap() : nullptr;
         ambientColor = sceneSnapshot.environment.ambientColor;
+        skyIntensity = sceneSnapshot.environment.skyIntensity;
         display = sceneSnapshot.environment.display;
 
         RaytraceScene scene = SceneBuilder::Build(sceneSnapshot);
@@ -184,6 +185,7 @@ namespace Shard::Engine::Rendering::Raytracing {
         if (useSky)
             skyCube->Bind(45);
         shader->SetBool("uHasSky", useSky);
+        shader->SetFloat("uSkyIntensity", skyIntensity);
         shader->SetVec3("uAmbientColor", ambientColor);
         shader->SetFloat("uFireflyClamp", settings.fireflyClamp);
 
@@ -204,6 +206,7 @@ namespace Shard::Engine::Rendering::Raytracing {
 
         // Next dispatch's imageLoad must see this dispatch's imageStore, GL does not order them.
         renderer->DispatchCompute(pipeline, groupsX, rowsThisDispatch, 1, MemoryBarrierBit::ImageAccess);
+        renderer->GetRendererAPI()->WaitForGPU();
 
         tileGroupY += rowsThisDispatch;
         bool sampleComplete = tileGroupY >= groupsY;

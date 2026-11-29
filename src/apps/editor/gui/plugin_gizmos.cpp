@@ -121,7 +121,8 @@ namespace Shard::Editor::GUI {
     {
         using namespace Engine::Plugins;
         const auto gizmos = PluginManager::Get().Extensions().Get<EditorGizmoItem>("editor.gizmo");
-        if (gizmos.empty() || selected.empty()) return;
+        const auto actorGizmos = PluginManager::Get().Extensions().Get<EditorActorGizmoItem>("editor.actorgizmo");
+        if ((gizmos.empty() && actorGizmos.empty()) || selected.empty()) return;
         gPainter.viewProjection = viewProjection;
         gPainter.min = ImVec2(min[0], min[1]);
         gPainter.max = ImVec2(max[0], max[1]);
@@ -131,6 +132,8 @@ namespace Shard::Editor::GUI {
             const uint64_t handle = EditorActorHandle(actor);
             for (const auto& gizmo : gizmos)
                 if (gizmo->draw) gizmo->draw(&kGizmos, handle);
+            for (const auto& gizmo : actorGizmos)
+                if (gizmo->draw) gizmo->draw(&kGizmos, actor);
         }
         gPainter.list->PopClipRect();
         gPainter.list = nullptr;

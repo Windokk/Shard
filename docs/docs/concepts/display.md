@@ -26,7 +26,7 @@ Found in *World Settings > Display*. They are written under `display` in the wor
 
 | Setting | |
 |---|---|
-| Tonemapper | `aces` (default, filmic), `neutral` (Khronos PBR Neutral: leaves colors below ~0.8 alone and only compresses highlights), `reinhard`, or `none` (clamps, so anything above white is white). |
+| Tonemapper | `aces` (default, filmic), `neutral` (Khronos PBR Neutral: leaves colors below ~0.8 alone and only compresses highlights), `agx` (a long gentle shoulder: bright colored light fades to white without shifting hue, flatter than ACES), `reinhard`, or `none` (clamps, so anything above white is white). |
 | Exposure (EV) | Applied before the curve. +1 doubles the light, -1 halves it. |
 
 Debug views treat this differently. *Lit* goes through the full transform. *Unlit* and *No lighting* show albedo and only get the sRGB curve. Normals, depth, UVs, AO and wireframe show raw values.

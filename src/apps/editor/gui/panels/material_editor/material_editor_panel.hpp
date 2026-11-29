@@ -7,6 +7,8 @@
 
 #include <glm/glm.hpp>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <string>
 #include <vector>
 #include <memory>
@@ -48,10 +50,16 @@ namespace Shard::Editor::GUI{
         private:
             void Load();
             void Save();
+            void Revert();
+            void LoadShader();
+            nlohmann::json ToJson() const;
+            void ApplyLive();
             bool DrawParam(MatParam& param);
-            void DrawAddParameterPopup();
-            void ApplyParamLive(const MatParam& param);
-            void ApplyDoubleSidedLive();
+            bool DrawTexturePath(std::string& texturePath, const char* hint);
+            bool DrawOpacitySection();
+            bool DrawAddParameterPopup();
+            MatParam* FindParam(const std::string& name);
+            bool HasOpacitySettings() const;
 
             bool isOpen = false;
             bool focusRequested = false;

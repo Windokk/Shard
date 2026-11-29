@@ -1,0 +1,26 @@
+#version 430 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 49) uniform sampler2D uNormals;
+layout(binding = 53) uniform sampler2D uBaked;
+layout(rgba16f, binding = 0) writeonly uniform image2D uResult;
+
+uniform mat4 uView;
+
+uniform int uSizeX;
+uniform int uSizeY;
+
+#include "../../common/octahedral.glsl"
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSizeX || p.y >= uSizeY)
+        return;
+
+    vec3 worldNormal = OctDecode(texelFetch(uNormals, p, 0).xy);
+    float roughness = texelFetch(uBaked, p, 0).a;
+
+    imageStore(uResult, p, vec4(normalize(mat3(uView) * worldNormal), clamp(roughness, 0.0, 1.0)));
+}

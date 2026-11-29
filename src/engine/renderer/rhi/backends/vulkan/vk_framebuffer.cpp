@@ -339,6 +339,7 @@ namespace Shard::Engine::Rendering {
         m_Specifications.width = width;
         m_Specifications.height = height;
 
+        Context::Get().WaitIdle();
         Release();
         Allocate();
     }

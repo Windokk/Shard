@@ -16,6 +16,10 @@
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
 #include "engine/renderer/features/lighting/ssr_manager.hpp"
 #include "engine/renderer/features/lighting/light_culling_manager.hpp"
+#include "engine/renderer/features/temporal/velocity_manager.hpp"
+#include "engine/renderer/features/temporal/taa_manager.hpp"
+#include "engine/renderer/features/lighting/fog_manager.hpp"
+#include "engine/renderer/features/lighting/transmission_manager.hpp"
 #include "engine/assets/resources_manager.hpp"
 #include "engine/renderer/frontend/render_asset_kinds.hpp"
 #include "engine/core/diagnostics/profiler.hpp"
@@ -26,6 +30,7 @@
 #include "engine/renderer/features/culling/occlusion_culling_manager.hpp"
 #include <algorithm>
 #include <glm/gtx/string_cast.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/core/config/cvar.hpp"
 #include "engine/assets/project/project.hpp"
@@ -39,6 +44,7 @@ namespace Shard::Engine::Rendering{
     namespace {
 
         Core::CVar<bool> cvDepthPrepass("render.depth_prepass", true, "Lay the depth of the opaque geometry down first so every pixel is shaded once (see render.gpu)");
+        Core::CVar<bool> cvVelocity("render.velocity", false, "Produce the velocity map even when no render feature asks for it");
         Core::CVar<bool> cvGpuTimers("render.gpu_timers", false, "Measure the GPU time of each render pass (see render.gpu)");
 
         // FNV-1a over raw bytes, only for change detection. A collision costs a stale frame.
@@ -71,7 +77,7 @@ namespace Shard::Engine::Rendering{
                 h = HashValue(h, cmd.indexCount);
                 h = HashValue(h, cmd.mesh.get());
                 h = HashValue(h, cmd.material.get());
-                h = HashValue(h, cmd.material && cmd.material->IsDoubleSided());
+                h = HashValue(h, cmd.material ? cmd.material->GetRevision() : uint64_t(0));
                 h = HashValue(h, cmd.modelMatrix);
                 // A pose that moves must draw again what caches its output (the shadow maps)
                 h = HashValue(h, cmd.skin ? cmd.skin->revision : uint64_t(0));
@@ -309,6 +315,17 @@ namespace Shard::Engine::Rendering{
 
         m_LightCullingManager = std::make_shared<LightCullingManager>();
         m_LightCullingManager->Init(this);
+
+        m_VelocityManager = std::make_shared<VelocityManager>();
+        m_VelocityManager->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
+
+        m_TaaManager = std::make_shared<TaaManager>();
+        m_TaaManager->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
+        m_TransmissionManager = std::make_shared<TransmissionManager>();
+        m_TransmissionManager->Init(this);
+
+        m_FogManager = std::make_shared<FogManager>();
+        m_FogManager->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
 
         m_OcclusionCulling = std::make_shared<OcclusionCullingManager>();
         m_OcclusionCulling->Init(this);
@@ -552,6 +569,9 @@ namespace Shard::Engine::Rendering{
 
         if(m_SSAOManager)
             m_SSAOManager->SubmitFullscreenCommands(this);
+
+        if(m_VelocityManager)
+            m_VelocityManager->SubmitFullscreenCommands(this);
 
         if(m_ActivePipeline)
             m_ActivePipeline->OnPassesCleared(*this);
@@ -950,7 +970,8 @@ namespace Shard::Engine::Rendering{
             }
         }
 
-        for(const auto& buffer : {m_ViewportBuffer, m_SceneBuffer, m_PostBuffers[0], m_PostBuffers[1]}){
+        const std::shared_ptr<Framebuffer> velocity = m_VelocityManager ? m_VelocityManager->GetFramebuffer() : nullptr;
+        for(const auto& buffer : {m_ViewportBuffer, m_SceneBuffer, m_PostBuffers[0], m_PostBuffers[1], velocity}){
             if(buffer && (buffer->GetWidth() != uint32_t(newWidth) || buffer->GetHeight() != uint32_t(newHeight)))
                 buffer->Resize(newWidth, newHeight);
         }
@@ -1081,7 +1102,9 @@ namespace Shard::Engine::Rendering{
         }
 
         return OnGraphicsThread([&]() -> bool {
-            const std::shared_ptr<Framebuffer> target = hdr ? m_SceneBuffer : m_ViewportBuffer;
+            const std::shared_ptr<Framebuffer> antialiased = m_TaaManager ? m_TaaManager->GetOutput() : nullptr;
+            const std::shared_ptr<Framebuffer> fogged = m_FogManager ? m_FogManager->GetOutput() : nullptr;
+            const std::shared_ptr<Framebuffer> target = !hdr ? m_ViewportBuffer : antialiased ? antialiased : fogged ? fogged : m_SceneBuffer;
             if (!target)
             {
                 error = "nothing was drawn yet";
@@ -1157,7 +1180,7 @@ namespace Shard::Engine::Rendering{
 
     namespace {
 
-        const std::vector<std::string> kScenePasses = {"ForwardPass", "SSAODepthNormalPass"};
+        const std::vector<std::string> kScenePasses = {"ForwardPass", "SSAODepthNormalPass", VelocityManager::kPassName};
 
         // Fixed key so every skybox recreation updates the same draw command in place and can remove it.
         uint64_t SkyboxCommandID()
@@ -1191,6 +1214,18 @@ namespace Shard::Engine::Rendering{
         const RenderSnapshot& snapshot = GetSnapshot();
         m_SyncCount++;
 
+        const glm::mat4 rebase = glm::translate(glm::mat4(1.0f), glm::vec3(Core::WorldPosition::Offset(m_SyncOrigin, snapshot.renderOrigin)));
+        m_SyncOrigin = snapshot.renderOrigin;
+
+        const uint64_t routingRevision = Material::GetRoutingRevision();
+        if(routingRevision != m_SyncedRoutingRevision)
+        {
+            for(const auto& [key, synced] : m_SyncedMeshes)
+                RemoveSyncedMeshCommands(synced);
+            m_SyncedMeshes.clear();
+            m_SyncedRoutingRevision = routingRevision;
+        }
+
         for(const MeshProxy& proxy : snapshot.meshes)
         {
             auto [it, inserted] = m_SyncedMeshes.try_emplace(proxy.key);
@@ -1205,10 +1240,16 @@ namespace Shard::Engine::Rendering{
                     synced.skin = std::make_shared<SkinPalette>();
                 if(synced.bonesSource != proxy.bones)
                 {
+                    const bool hasPrevious = synced.skin->bones.size() == proxy.bones->size();
+                    if(hasPrevious)
+                        synced.skin->previousBones.swap(synced.skin->bones);
                     synced.skin->bones = *proxy.bones;
+                    synced.skin->moving = hasPrevious;
                     ++synced.skin->revision;
                     synced.bonesSource = proxy.bones;
                 }
+                else
+                    synced.skin->moving = false;
             }
             else
             {
@@ -1218,11 +1259,14 @@ namespace Shard::Engine::Rendering{
 
             const uint64_t lightmapHandle = m_LightmapManager->GetPageHandle(proxy.lightmapPage);
 
+            const glm::mat4 previousMatrix = inserted ? proxy.worldMatrix : rebase * synced.worldMatrix;
+
             const bool unchanged = !inserted && synced.skinnedCommands == posed && synced.mesh == proxy.mesh && synced.materials == proxy.materials &&
                                    synced.worldMatrix == proxy.worldMatrix && synced.extraPasses == proxy.extraPasses &&
                                    synced.objectId == proxy.objectId && synced.componentId == proxy.componentId &&
                                    synced.lightmapHandle == lightmapHandle && synced.lightmapScaleOffset == proxy.lightmapScaleOffset;
-            if(unchanged)
+            // A mesh that just stopped is submitted once more so that its previous matrix catches up.
+            if(unchanged && !synced.moving)
                 continue;
 
             if(!inserted && (synced.mesh != proxy.mesh || synced.extraPasses != proxy.extraPasses || synced.componentId != proxy.componentId))
@@ -1230,6 +1274,11 @@ namespace Shard::Engine::Rendering{
 
             std::vector<DrawCommand> commands = proxy.mesh->CreateDrawCommands(proxy.worldMatrix, proxy.objectId, proxy.componentId, proxy.materials,
                                                                                lightmapHandle, proxy.lightmapScaleOffset, posed ? synced.skin : nullptr);
+            for(DrawCommand& command : commands)
+            {
+                command.previousModelMatrix = previousMatrix;
+                command.hasPreviousModel = true;
+            }
 
             // SSAO prepass always runs and needs every mesh's real geometry. ssaoEnabled only gates the shading.
             AddOrUpdateCommands(commands, kScenePasses, true);
@@ -1245,6 +1294,7 @@ namespace Shard::Engine::Rendering{
             synced.lightmapHandle = lightmapHandle;
             synced.lightmapScaleOffset = proxy.lightmapScaleOffset;
             synced.skinnedCommands = posed;
+            synced.moving = previousMatrix != proxy.worldMatrix;
         }
 
         for(auto it = m_SyncedMeshes.begin(); it != m_SyncedMeshes.end();)
@@ -1277,6 +1327,15 @@ namespace Shard::Engine::Rendering{
             signature = HashValue(signature, key);
             signature = HashValue(signature, synced.skin->revision);
             signature = HashValue(signature, synced.skin->gpuOffset);
+
+            const bool withPrevious = m_VelocityRequested && synced.skin->moving;
+            synced.skin->previousGpuOffset = synced.skin->gpuOffset;
+            if(withPrevious)
+            {
+                synced.skin->previousGpuOffset = static_cast<uint32_t>(m_SkinScratch.size());
+                m_SkinScratch.insert(m_SkinScratch.end(), synced.skin->previousBones.begin(), synced.skin->previousBones.end());
+            }
+            signature = HashValue(signature, withPrevious);
         }
 
         if(m_SkinScratch.empty())
@@ -1315,6 +1374,8 @@ namespace Shard::Engine::Rendering{
             }
             return;
         }
+
+        environment.skyboxMaterial->SetScalarParameter("uSkyIntensity", environment.skyIntensity);
 
         if(m_SyncedSkyMaterial == environment.skyboxMaterial && m_SyncedSkyObjectId == environment.skyboxObjectId)
             return;
@@ -1509,8 +1570,15 @@ namespace Shard::Engine::Rendering{
     {
         ApplyPipelineForFrame();
 
+        m_TaaManager->Update(m_TaaEnabled && m_DebugView.mode == ViewMode::Lit && m_DebugView.showLighting && GetSnapshot().camera.valid,
+            m_SceneBuffer->GetWidth(), m_SceneBuffer->GetHeight());
+
+        m_VelocityRequested = cvVelocity.Get() || m_TaaManager->IsActive() || std::any_of(m_Features.begin(), m_Features.end(),
+            [](const std::shared_ptr<RenderFeature>& feature) { return feature->NeedsVelocity(); });
+
         m_LightmapManager->Sync(GetSnapshot());
         SyncSceneDrawLists();
+        m_VelocityManager->Update(m_VelocityRequested);
         m_BillboardRenderer.Sync(GetSnapshot());
         m_SpriteRenderer.Sync(GetSnapshot());
         m_LightManager->Sync(GetSnapshot().lights);
@@ -1628,7 +1696,7 @@ namespace Shard::Engine::Rendering{
 
             const bool debugViewIsPlain = m_DebugView.mode == ViewMode::Lit || m_DebugView.mode == ViewMode::Unlit;
             const bool sceneGeometryPass = pass->debugViewRole == DebugViewRole::Forward || pass->debugViewRole == DebugViewRole::GBuffer;
-            const bool occlusionCulled = (passName == "SSAODepthNormalPass" || (sceneGeometryPass && debugViewIsPlain))
+            const bool occlusionCulled = (passName == "SSAODepthNormalPass" || passName == VelocityManager::kPassName || (sceneGeometryPass && debugViewIsPlain))
                 && PrepareOcclusionCulling(passName, pass);
 
             GpuScope passScope(m_RendererAPI->GetGpuProfiler(), passName.c_str());
@@ -1706,13 +1774,20 @@ namespace Shard::Engine::Rendering{
                         break;
 
                     default:
+                    {
                         m_SkipFullscreenCommands = (state.lightingTerms & LightingTermEmission) == 0;
                         m_RendererAPI->SetDebugView(state);
+                        const bool transmissive = HasTransmissiveCommands(*pass);
+                        m_TransmissionPhase = transmissive ? 1 : 0;
                         if (occlusionCulled)
                             ExecuteOcclusionCulledPass(passName, pass);
                         else
                             ExecuteRenderPass();
+                        if (transmissive)
+                            ExecuteTransmissivePass(pass);
+                        m_TransmissionPhase = 0;
                         break;
+                    }
                 }
 
                 m_SkipFullscreenCommands = false;
@@ -1851,10 +1926,30 @@ namespace Shard::Engine::Rendering{
     uint32_t Renderer::RunPostProcess()
     {
         const std::vector<std::shared_ptr<RenderFeature>> effects = CollectPostProcessEffects(m_Features);
-        if(effects.empty() || !m_PostBuffers[0] || !m_PostBuffers[1])
-            return 0;
-
         uint32_t current = m_SceneBuffer->GetResolveColorAttachment();
+
+        uint32_t processed = 0;
+        m_FogManager->Invalidate();
+        if(m_DebugView.mode == ViewMode::Lit && m_DebugView.showLighting && m_DebugView.lightingTerms == LightingTermsAll && GetSnapshot().environment.fog.enabled)
+        {
+            GpuScope scope(m_RendererAPI->GetGpuProfiler(), "Fog");
+            // Not the scene depth : Vulkan does not resolve a multisampled one.
+            const std::shared_ptr<Framebuffer> prepass = m_SSAOManager->GetPrepassFramebuffer();
+            if(const uint32_t fogged = m_FogManager->Apply(current, prepass ? prepass->GetDepthAttachment() : 0, *m_ShadowManager,
+                    m_LightManager->GetLightsCount(), m_SceneBuffer->GetWidth(), m_SceneBuffer->GetHeight()))
+                current = processed = fogged;
+        }
+
+        if(m_TaaManager->IsActive() && m_VelocityManager->GetTexture())
+        {
+            GpuScope scope(m_RendererAPI->GetGpuProfiler(), "TAA");
+            current = processed = m_TaaManager->Resolve(current, m_VelocityManager->GetTexture(), m_VelocityManager->GetFramebuffer()->GetDepthAttachment(),
+                m_VelocityManager->IsHistoryValid(), GetSnapshot().environment.display.ExposureScale(), m_SceneBuffer->GetWidth(), m_SceneBuffer->GetHeight());
+        }
+
+        if(effects.empty() || !m_PostBuffers[0] || !m_PostBuffers[1])
+            return processed;
+
         const uint32_t depth = m_SceneBuffer->GetResolveDepthAttachment();
         size_t next = 0;
         for(const std::shared_ptr<RenderFeature>& effect : effects)
@@ -1862,6 +1957,8 @@ namespace Shard::Engine::Rendering{
             PostProcessContext ctx;
             ctx.inputColor = current;
             ctx.depth = depth;
+            ctx.velocity = m_VelocityManager->GetTexture();
+            ctx.historyValid = m_VelocityManager->IsHistoryValid();
             ctx.output = m_PostBuffers[next];
             ctx.width = ctx.output->GetWidth();
             ctx.height = ctx.output->GetHeight();
@@ -1957,6 +2054,16 @@ namespace Shard::Engine::Rendering{
         m_RendererAPI->Clear(clearMask);
     }
 
+    glm::mat4 Renderer::JitterProjection(const glm::mat4& projection) const
+    {
+        return m_TaaManager ? m_TaaManager->JitterProjection(projection) : projection;
+    }
+
+    int Renderer::GetNoiseFrame() const
+    {
+        return m_TaaManager ? m_TaaManager->GetNoiseFrame() : 0;
+    }
+
     bool Renderer::GetCurrentView(RenderView& out)
     {
         if(!m_ViewStack.empty())
@@ -1965,7 +2072,12 @@ namespace Shard::Engine::Rendering{
             return true;
         }
 
-        return BuildMainView(GetSnapshot(), out);
+        if(!BuildMainView(GetSnapshot(), out))
+            return false;
+
+        if(m_CurrentPass && m_CurrentPass->jitterCamera && m_CurrentPass->target != m_ViewportBuffer)
+            out.projection = JitterProjection(out.projection);
+        return true;
     }
 
     void Renderer::RenderImmediate(const std::shared_ptr<RenderPass>& pass, const RenderView& view)
@@ -2061,6 +2173,16 @@ namespace Shard::Engine::Rendering{
             if (skip || (m_SkipFullscreenCommands && drawCmd.fullscreenTri))
                 continue;
 
+            if (m_CurrentPass->motionVectors && !drawCmd.fullscreenTri && drawCmd.material->GetOpacity() == Opacity::Translucent)
+                continue;
+
+            const bool transmissiveCmd = !drawCmd.fullscreenTri && drawCmd.material->IsTransmissive();
+            if (transmissiveCmd && m_CurrentPass->externalDrawList == &shadowDrawList)
+                continue;
+
+            if (m_TransmissionPhase != 0 && transmissiveCmd != (m_TransmissionPhase == 2))
+                continue;
+
             if (m_OcclusionPhase != 0 && drawCmd.cullSlot < 0)
             {
                 const bool translucent = !drawCmd.fullscreenTri && drawCmd.material->GetOpacity() == Opacity::Translucent;
@@ -2092,6 +2214,35 @@ namespace Shard::Engine::Rendering{
 
         if (depthSweeps)
             m_RendererAPI->SetDepthSweep(DepthSweep::None);
+    }
+
+    bool Renderer::HasTransmissiveCommands(const RenderPass& pass) const
+    {
+        if (!m_ViewStack.empty() || !pass.target || !m_TransmissionManager || !m_TransmissionManager->IsReady())
+            return false;
+
+        for (const DrawCommand& command : pass.externalDrawList ? *pass.externalDrawList : pass.drawList)
+            if (!command.fullscreenTri && command.material && command.material->IsTransmissive())
+                return true;
+        return false;
+    }
+
+    void Renderer::ExecuteTransmissivePass(const std::shared_ptr<RenderPass>& pass)
+    {
+        const std::shared_ptr<Framebuffer>& target = pass->target;
+        if (target->GetSpecifications().multisampled)
+            target->ResolveMultisampled();
+
+        const bool captured = m_TransmissionManager->Capture(target->GetResolveColorAttachment(), target->GetWidth(), target->GetHeight());
+        m_RendererAPI->InvalidateStateCache();
+
+        target->Bind();
+        m_RendererAPI->SetViewport(0, 0, target->GetWidth(), target->GetHeight());
+
+        m_TransmissionHandle = captured ? m_TransmissionManager->GetHandle() : 0;
+        m_TransmissionPhase = 2;
+        ExecuteRenderPass();
+        m_TransmissionHandle = 0;
     }
 
     OcclusionCullingManager::Target Renderer::MakeOcclusionTarget(const std::shared_ptr<RenderPass>& pass) const

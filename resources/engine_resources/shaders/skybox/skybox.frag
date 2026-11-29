@@ -4,6 +4,7 @@ in vec2 UV;
 out vec4 FragColor;
 
 uniform samplerCube uSkybox;
+uniform float uSkyIntensity;
 
 uniform mat4 uProjection;
 uniform mat4 uView;
@@ -37,5 +38,5 @@ void main()
         dir = normalize(forward + ndc.x * right + ndc.y * up);
     }
 
-    FragColor = texture(uSkybox, dir);
+    FragColor = vec4(texture(uSkybox, dir).rgb * uSkyIntensity, 1.0);
 }

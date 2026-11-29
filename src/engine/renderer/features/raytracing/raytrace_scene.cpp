@@ -1,5 +1,7 @@
 #include "raytrace_scene.hpp"
 
+#include <glm/packing.hpp>
+
 #include "engine/renderer/features/raytracing/bvh.hpp"
 #include "engine/core/jobs/parallel_for.hpp"
 #include "engine/world/engine.hpp"
@@ -116,6 +118,34 @@ namespace Shard::Engine::Rendering::Raytracing {
                 gm.emissive = glm::vec4(*vec3v, 1.0f);
             else if (auto* f = std::get_if<float>(&*v))
                 gm.emissive = glm::vec4(*f);
+        }
+
+        float clearcoat = 0.0f;
+        float clearcoatRoughness = 0.1f;
+        if (auto v = mat->GetScalarParameter("clearcoat"))
+            if (auto* f = std::get_if<float>(&*v))
+                clearcoat = *f;
+        if (auto v = mat->GetScalarParameter("clearcoatRoughness"))
+            if (auto* f = std::get_if<float>(&*v))
+                clearcoatRoughness = *f;
+        gm.clearcoat = glm::packUnorm2x16(glm::vec2(glm::clamp(clearcoat, 0.0f, 1.0f), glm::clamp(clearcoatRoughness, 0.045f, 1.0f)));
+
+        if (mat->IsTransmissive())
+        {
+            auto number = [&](const char* name, float fallback)
+            {
+                if (auto v = mat->GetScalarParameter(name))
+                    if (auto* f = std::get_if<float>(&*v))
+                        return *f;
+                return fallback;
+            };
+
+            gm.glass = glm::vec4(glm::clamp(number("transmission", 1.0f), 0.0f, 1.0f), std::max(number("thickness", 0.0f), 0.0f),
+                                 std::max(number("attenuationDistance", 0.0f), 0.0f), 0.0f);
+            gm.ior = std::max(number("ior", 1.5f), 1.0f);
+            if (auto v = mat->GetScalarParameter("attenuationColor"))
+                if (auto* color = std::get_if<glm::vec3>(&*v))
+                    gm.attenuation = glm::vec4(*color, 1.0f);
         }
 
         if (uint64_t h = mat->GetTextureParameter("albedo"))

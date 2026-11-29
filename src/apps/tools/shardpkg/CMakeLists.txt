@@ -6,6 +6,8 @@ target_link_libraries(ShardPkg PRIVATE Engine)
 
 if(MINGW)
     target_link_options(ShardPkg PRIVATE -static)
+elseif(UNIX AND NOT APPLE)
+    target_link_options(ShardPkg PRIVATE -Wl,--as-needed)
 endif()
 
 set_target_properties(ShardPkg PROPERTIES

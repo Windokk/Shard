@@ -47,7 +47,9 @@ namespace Shard::Engine::Rendering::Raytracing {
         glm::uvec2 normalTex    = glm::uvec2(0);
         glm::uvec2 emissiveTex  = glm::uvec2(0);
         uint32_t flags          = 0;
-        uint32_t padding        = 0;
+        uint32_t clearcoat      = 0;
+        glm::vec4 glass       = glm::vec4(0.0f);
+        glm::vec4 attenuation = glm::vec4(1.0f);
     };
 
     // Materials SSBO is a raw memcpy of this struct. A size not a multiple of 16 skews every later material.

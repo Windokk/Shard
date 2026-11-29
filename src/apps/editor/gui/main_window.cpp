@@ -26,6 +26,7 @@
 #include "apps/editor/gui/notifications.hpp"
 #include "apps/editor/gui/popups.hpp"
 #include "apps/editor/gui/loading_widgets.hpp"
+#include "apps/editor/gui/themes.hpp"
 
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
@@ -786,7 +787,7 @@ namespace Shard::Editor::Core{
         debugDraw.SetLayerVisible(Debug::DebugLayer::Volumes, !game && settings.showGizmos);
         debugDraw.SetLayerVisible(Debug::DebugLayer::Probes, !game && settings.showDDGIGizmos);
         debugDraw.SetLayerVisible(Debug::DebugLayer::Physics, !game && settings.showPhysicsShapes);
-        debugDraw.Update();
+        debugDraw.Update(selectedIds);
 
         // Resubmit every frame: AddToPass captures the transform's current matrix, so the mask would go stale after a gizmo drag, script or physics move.
         for(auto& actor : selectedActors)
@@ -830,6 +831,7 @@ namespace Shard::Editor::Core{
             outlineMaskPass->customPipeline = outlineMaskPipeline;
             outlineMaskPass->target = fbOutlineMask;
             outlineMaskPass->overridePipeline = true;
+            outlineMaskPass->jitterCamera = false;
 
             renderer->AddRenderPass(outlineMaskPass, "EditorOutlineMaskPass", {});
 
@@ -1299,6 +1301,8 @@ namespace Shard::Editor::Core{
             case EditorTheme::Dark:    ImGui::StyleColorsDark(&style); break;
             case EditorTheme::Light:   ImGui::StyleColorsLight(&style); break;
             case EditorTheme::Classic: ImGui::StyleColorsClassic(&style); break;
+            case EditorTheme::Unreal:  Shard::Editor::GUI::ApplyUnrealTheme(style); break;
+            case EditorTheme::Unity:   Shard::Editor::GUI::ApplyUnityTheme(style); break;
         }
 
         const PreferenceRange scaleRange = PREFERENCE_RANGE(AppearancePreferences, uiScale);

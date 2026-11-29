@@ -22,7 +22,7 @@ void main()
 #endif
 
     mat3 viewModel = mat3(view * model);
-    vViewNormal = normalize(viewModel * localNormal);
+    vViewNormal = normalize(transpose(inverse(viewModel)) * localNormal);
 
     gl_Position = projection * view * model * vec4(localPos, 1.0);
 }

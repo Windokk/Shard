@@ -23,7 +23,7 @@
             "roughness": 1.0
         },
         {
-            "useEnvReflections": false
+            "useEnvReflections": true
         }
     ]
 }

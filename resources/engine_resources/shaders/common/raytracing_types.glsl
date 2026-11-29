@@ -34,7 +34,9 @@ struct GPUMaterial
     uvec2 normalTex;
     uvec2 emissiveTex;
     uint flags;
-    uint padding;
+    uint clearcoat;
+    vec4 glass;
+    vec4 attenuation;
 };
 
 const uint MAT_DOUBLE_SIDED_BIT = 1u;

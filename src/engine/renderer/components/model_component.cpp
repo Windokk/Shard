@@ -222,7 +222,14 @@ namespace Shard::Engine::Objects::Components{
         if(asset){
             std::string name = asset->baseInfos.nameInProject;
 
-            this->loadedMesh = GetEngineContext()->GetResourcesManager()->Get<Rendering::Mesh>(Core::Resources::AssetKind::Mesh, name);
+            std::shared_ptr<Rendering::Mesh> newMesh = GetEngineContext()->GetResourcesManager()->Get<Rendering::Mesh>(Core::Resources::AssetKind::Mesh, name);
+            if(!newMesh){
+                DEBUG_ERROR("Failed to load mesh: " + name);
+                this->mesh = loadedMesh ? loadedMesh->GetAssetID() : Filesystem::AssetID();
+                return;
+            }
+
+            this->loadedMesh = newMesh;
             this->mesh = loadedMesh->GetAssetID();
             lightmapPage = -1;
 

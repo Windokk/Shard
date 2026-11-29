@@ -3,6 +3,7 @@ const int TONEMAP_NONE     = 0;
 const int TONEMAP_ACES     = 1;
 const int TONEMAP_NEUTRAL  = 2;
 const int TONEMAP_REINHARD = 3;
+const int TONEMAP_AGX      = 4;
 
 vec3 LinearToSRGB(vec3 linear)
 {
@@ -59,6 +60,24 @@ vec3 TonemapReinhard(vec3 color)
     return clamp(color / (1.0 + luminance), 0.0, 1.0);
 }
 
+// Minimal fit of Troy Sobotka's AgX (Benjamin Wrensch, MIT)
+vec3 TonemapAgX(vec3 color)
+{
+    const mat3 inset = mat3(vec3(0.842479062253094, 0.0423282422610123, 0.0423756549057051), vec3(0.0784335999999992, 0.878468636469772, 0.0784336), vec3(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
+    const mat3 outset = mat3(vec3(1.19687900512017, -0.0528968517574562, -0.0529716355144438), vec3(-0.0980208811401368, 1.15190312639708, -0.0980434501171241), vec3(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
+    const float minEV = -12.47393;
+    const float maxEV = 4.026069;
+
+    vec3 x = max(inset * color, vec3(1e-10));
+    x = (clamp(log2(x), minEV, maxEV) - minEV) / (maxEV - minEV);
+
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    vec3 curved = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+
+    return clamp(pow(max(outset * curved, vec3(0.0)), vec3(2.2)), 0.0, 1.0);
+}
+
 vec3 ApplyTonemap(vec3 color, int tonemapper)
 {
     color = max(color, vec3(0.0));
@@ -69,6 +88,8 @@ vec3 ApplyTonemap(vec3 color, int tonemapper)
         return TonemapNeutral(color);
     if (tonemapper == TONEMAP_REINHARD)
         return TonemapReinhard(color);
+    if (tonemapper == TONEMAP_AGX)
+        return TonemapAgX(color);
     return clamp(color, 0.0, 1.0);
 }
 

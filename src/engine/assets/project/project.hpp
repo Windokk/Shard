@@ -150,7 +150,7 @@ namespace Shard::Engine::Projects{
 
         uint32_t pointResolution = 1024;
 
-        float pointDepthBias = 0.15f;
+        float pointDepthBias = 0.02f;
 
         uint32_t pointFilterSamples = 20;
 
@@ -161,6 +161,8 @@ namespace Shard::Engine::Projects{
         bool occlusionCulling = true;
 
         uint32_t msaaSamples = 4;
+
+        bool taa = false;
 
         std::string renderPipeline = "forward+";
 

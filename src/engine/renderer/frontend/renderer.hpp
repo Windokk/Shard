@@ -32,6 +32,10 @@
 
 namespace Shard::Engine::Rendering {
     class StorageBuffer;
+    class VelocityManager;
+    class TaaManager;
+    class FogManager;
+    class TransmissionManager;
 
     /// @todo move this in a "setting manager" system
     struct RendererSettings{
@@ -147,6 +151,11 @@ bool GetCurrentView(RenderView& out) override;
 
             void SetShadowSettings(const Projects::ShadowSettings& settings);
 
+            void SetTaaEnabled(bool enabled) { m_TaaEnabled = enabled; }
+            bool IsTaaEnabled() const { return m_TaaEnabled; }
+            glm::mat4 JitterProjection(const glm::mat4& projection) const override;
+            int GetNoiseFrame() const override;
+
             void SetOcclusionCullingEnabled(bool enabled) { m_OcclusionCullingEnabled = enabled; }
             bool IsOcclusionCullingEnabled() const { return m_OcclusionCullingEnabled; }
             OcclusionCullingManager* GetOcclusionCulling() const { return m_OcclusionCulling.get(); }
@@ -193,6 +202,7 @@ bool GetCurrentView(RenderView& out) override;
             const std::shared_ptr<SSAOManager> GetSSAOManager() override { return m_SSAOManager; }
             const std::shared_ptr<LightCullingManager> GetLightCullingManager() override { return m_LightCullingManager; }
             const std::shared_ptr<SSRManager>& GetSSRManager() const { return m_SSRManager; }
+            const std::shared_ptr<VelocityManager>& GetVelocityManager() const { return m_VelocityManager; }
 
         private:
 
@@ -214,6 +224,8 @@ bool GetCurrentView(RenderView& out) override;
             void EndRenderPass();
 
             bool PrepareOcclusionCulling(const std::string& passName, const std::shared_ptr<RenderPass>& pass);
+            bool HasTransmissiveCommands(const RenderPass& pass) const;
+            void ExecuteTransmissivePass(const std::shared_ptr<RenderPass>& pass);
             void ExecuteOcclusionCulledPass(const std::string& passName, const std::shared_ptr<RenderPass>& pass);
             OcclusionCullingManager::Target MakeOcclusionTarget(const std::shared_ptr<RenderPass>& pass) const;
 
@@ -261,12 +273,16 @@ bool GetCurrentView(RenderView& out) override;
                 uint64_t lightmapHandle = 0;
                 glm::vec4 lightmapScaleOffset = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
                 uint64_t seenInSync = 0;
+                bool moving = false;
                 std::shared_ptr<SkinPalette> skin;      // shared with its draw commands, the bones change in place
                 std::shared_ptr<const std::vector<glm::mat4>> bonesSource;
                 bool skinnedCommands = false;
             };
             std::unordered_map<uint64_t, SyncedMesh> m_SyncedMeshes;
             uint64_t m_SyncCount = 0;
+            uint64_t m_SyncedRoutingRevision = 0;
+            Core::WorldPosition m_SyncOrigin;
+            bool m_VelocityRequested = false;
             std::shared_ptr<Material> m_SyncedSkyMaterial;
             int m_SyncedSkyObjectId = -1;
             void RemoveSyncedMeshCommands(const SyncedMesh& synced);
@@ -313,12 +329,19 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<LightmapManager> m_LightmapManager;
             std::shared_ptr<SSAOManager> m_SSAOManager;
             std::shared_ptr<SSRManager> m_SSRManager;
+            std::shared_ptr<VelocityManager> m_VelocityManager;
+            std::shared_ptr<TaaManager> m_TaaManager;
+            std::shared_ptr<FogManager> m_FogManager;
+            std::shared_ptr<TransmissionManager> m_TransmissionManager;
+            std::atomic<bool> m_TaaEnabled{false};
             std::shared_ptr<LightCullingManager> m_LightCullingManager;
             BillboardRenderer m_BillboardRenderer;
             SpriteRenderer m_SpriteRenderer;
             std::shared_ptr<OcclusionCullingManager> m_OcclusionCulling;
             std::atomic<bool> m_OcclusionCullingEnabled{true};
             int m_OcclusionPhase = 0;
+            int m_TransmissionPhase = 0;
+            uint64_t m_TransmissionHandle = 0;
 
             std::mutex m_PipelineMutex;
             std::unordered_map<PipelineSpecifications,std::shared_ptr<Pipeline>,PipelineSpecsHash> m_Pipelines;

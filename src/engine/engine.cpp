@@ -421,6 +421,7 @@ namespace Shard::Engine{
 
         m_Context.renderer->SetOcclusionCullingEnabled(quality.rendering.occlusionCulling);
         m_Context.renderer->SetMultisampleCount(quality.rendering.msaaSamples);
+        m_Context.renderer->SetTaaEnabled(quality.rendering.taa);
         m_Context.renderer->SetShadowSettings(quality.rendering.shadows);
 
         if(m_Context.physicsManager && m_Context.physicsManager->IsInitialized())

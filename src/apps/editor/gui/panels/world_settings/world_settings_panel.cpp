@@ -169,6 +169,9 @@ namespace Shard::Editor::GUI{
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Remove the skybox");
 
+        if (ImGui::DragFloat("Intensity", &world->Ext<Rendering::RenderWorldData>().skyIntensity, 0.05f, 0.0f, 100.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+            world->SetDirty(true);
+
         if (!m_SkyboxError.empty())
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
@@ -191,18 +194,19 @@ namespace Shard::Editor::GUI{
         static const Entry kEntries[] = {
             { Rendering::Tonemapper::ACES, "ACES (filmic)", "The Academy filmic curve : contrasty, bright colours roll off toward white. The look of most games." },
             { Rendering::Tonemapper::Neutral, "Neutral", "Khronos PBR Neutral : leaves what is below ~0.8 as it is and only compresses highlights, so a material keeps its colour." },
+            { Rendering::Tonemapper::AgX, "AgX", "Filmic with a long, gentle shoulder : very bright coloured light fades to white without shifting hue. Flatter than ACES." },
             { Rendering::Tonemapper::Reinhard, "Reinhard", "A simple soft shoulder on the luminance." },
             { Rendering::Tonemapper::None, "None (clamp)", "No curve : everything brighter than white is white. Exposure and the sRGB curve still apply." },
         };
 
         int current = 0;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < IM_ARRAYSIZE(kEntries); i++)
             if (kEntries[i].tonemapper == display.tonemapper)
                 current = i;
 
         if (ImGui::BeginCombo("Tonemapper", kEntries[current].label))
         {
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < IM_ARRAYSIZE(kEntries); i++)
             {
                 if (ImGui::Selectable(kEntries[i].label, i == current))
                 {
@@ -552,6 +556,7 @@ namespace Shard::Editor::GUI{
             changed |= ImGui::DragFloat("Bias", &world->ssaoBias, 0.001f, 0.0f, 0.5f);
             changed |= ImGui::DragFloat("Power", &world->ssaoPower, 0.05f, 0.5f, 6.0f);
             changed |= ImGui::DragFloat("Intensity", &world->ssaoIntensity, 0.01f, 0.0f, 3.0f);
+            changed |= ImGui::DragFloat("Contact Shadows", &world->contactShadowLength, 0.01f, 0.0f, 2.0f, "%.2f m");
 
             if (changed)
                 world->SetDirty(true);
@@ -563,6 +568,31 @@ namespace Shard::Editor::GUI{
         }
 
         DrawReflectionsSection(world);
+
+        if (ImGui::TreeNodeEx("Volumetric Fog", ImGuiTreeNodeFlags_Framed))
+        {
+            Rendering::FogSettings& fog = world->Ext<Rendering::RenderWorldData>().fog;
+            bool changed = ImGui::Checkbox("Enabled", &fog.enabled);
+
+            if (!fog.enabled)
+                ImGui::BeginDisabled();
+
+            changed |= ImGui::DragFloat("Density", &fog.density, 0.001f, 0.0f, 1.0f, "%.3f");
+            changed |= ImGui::ColorEdit3("Albedo", &fog.albedo.x);
+            changed |= ImGui::SliderFloat("Anisotropy", &fog.anisotropy, -0.9f, 0.9f, "%.2f");
+            changed |= ImGui::DragFloat("Base Height", &fog.baseHeight, 0.1f);
+            changed |= ImGui::DragFloat("Height Falloff", &fog.heightFalloff, 0.005f, 0.0f, 5.0f, "%.3f");
+            changed |= ImGui::DragFloat("Max Distance", &fog.maxDistance, 1.0f, 1.0f, 2000.0f, "%.0f m");
+            changed |= ImGui::ColorEdit3("Ambient Light", &fog.ambient.x, ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_Float);
+
+            if (!fog.enabled)
+                ImGui::EndDisabled();
+
+            if (changed)
+                world->SetDirty(true);
+
+            ImGui::TreePop();
+        }
 
         DrawDisplaySection(world);
 

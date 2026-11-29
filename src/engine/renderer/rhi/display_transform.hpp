@@ -16,7 +16,8 @@ namespace Shard::Engine::Rendering {
         None = 0,
         ACES = 1,
         Neutral = 2,
-        Reinhard = 3
+        Reinhard = 3,
+        AgX = 4
     };
 
     inline const char* TonemapperName(Tonemapper tonemapper)
@@ -27,6 +28,7 @@ namespace Shard::Engine::Rendering {
             case Tonemapper::ACES: return "aces";
             case Tonemapper::Neutral: return "neutral";
             case Tonemapper::Reinhard: return "reinhard";
+            case Tonemapper::AgX: return "agx";
         }
         return "aces";
     }
@@ -37,7 +39,7 @@ namespace Shard::Engine::Rendering {
         for (char c : text)
             lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
 
-        for (Tonemapper candidate : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard })
+        for (Tonemapper candidate : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard, Tonemapper::AgX })
         {
             if (lower == TonemapperName(candidate))
             {
@@ -118,6 +120,24 @@ namespace Shard::Engine::Rendering {
             const float luminance = glm::dot(color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
             return color / (1.0f + luminance);
         }
+
+        // Minimal fit of Troy Sobotka's AgX (Benjamin Wrensch, MIT), back to linear for the sRGB curve.
+        inline glm::vec3 AgXFitted(const glm::vec3& color)
+        {
+            const glm::mat3 inset(glm::vec3(0.842479062253094f, 0.0423282422610123f, 0.0423756549057051f), glm::vec3(0.0784335999999992f, 0.878468636469772f, 0.0784336f), glm::vec3(0.0792237451477643f, 0.0791661274605434f, 0.879142973793104f));
+            const glm::mat3 outset(glm::vec3(1.19687900512017f, -0.0528968517574562f, -0.0529716355144438f), glm::vec3(-0.0980208811401368f, 1.15190312639708f, -0.0980434501171241f), glm::vec3(-0.0990297440797205f, -0.0989611768448433f, 1.15107367264116f));
+            const float minEV = -12.47393f;
+            const float maxEV = 4.026069f;
+
+            glm::vec3 x = glm::max(inset * color, glm::vec3(1e-10f));
+            x = (glm::clamp(glm::log2(x), minEV, maxEV) - minEV) / (maxEV - minEV);
+
+            const glm::vec3 x2 = x * x;
+            const glm::vec3 x4 = x2 * x2;
+            const glm::vec3 curved = 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x - 0.00232f;
+
+            return glm::pow(glm::max(outset * curved, glm::vec3(0.0f)), glm::vec3(2.2f));
+        }
     }
 
     inline glm::vec3 ApplyTonemap(const glm::vec3& color, Tonemapper tonemapper)
@@ -129,6 +149,7 @@ namespace Shard::Engine::Rendering {
             case Tonemapper::ACES: return Detail::ACESFitted(c);
             case Tonemapper::Neutral: return glm::clamp(Detail::PBRNeutral(c), 0.0f, 1.0f);
             case Tonemapper::Reinhard: return glm::clamp(Detail::ReinhardLuminance(c), 0.0f, 1.0f);
+            case Tonemapper::AgX: return glm::clamp(Detail::AgXFitted(c), 0.0f, 1.0f);
         }
         return glm::clamp(c, 0.0f, 1.0f);
     }

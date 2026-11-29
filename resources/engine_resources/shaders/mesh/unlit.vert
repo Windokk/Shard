@@ -32,7 +32,7 @@ void main()
     vec4 world = model * vec4(localPos, 1.0);
     worldPos = world.xyz;
 
-    worldNormal = normalize(mat3(model) * localNormal);
+    worldNormal = normalize(transpose(inverse(mat3(model))) * localNormal);
 
     gl_Position = uProjection * uView * world;
 }

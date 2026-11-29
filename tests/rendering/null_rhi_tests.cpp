@@ -144,7 +144,7 @@ TEST_F(NullBackend, MaterialKeepsParameters) {
 
     std::shared_ptr<Material> material = Material::Create(shader, pipeline, true, Opacity::Translucent);
     ASSERT_NE(material, nullptr);
-    EXPECT_TRUE(pipeline->GetSpecifications().blending) << "a translucent material blends, on every backend";
+    EXPECT_FALSE(pipeline->GetSpecifications().blending) << "pipelines are shared: a material must not rewrite the state of its own";
 
     material->SetScalarParameter("roughness", 0.25f);
     material->SetTextureParameter("albedo", 12);

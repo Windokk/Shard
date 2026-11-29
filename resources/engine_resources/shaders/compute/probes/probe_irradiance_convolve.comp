@@ -22,7 +22,7 @@ uniform mat3 uRayRotation;
 #include "../../common/octahedral.glsl"
 #include "../../common/ddgi_atlas.glsl"
 
-// Distance needs a tighter kernel than irradiance or thin walls fail the Chebyshev test. cos^8 by repeated squaring, pow() is too costly at tileSize^4 per probe.
+// Distance needs a tighter kernel than irradiance or thin walls fail the Chebyshev test. cos^32 by repeated squaring, pow() is too costly at tileSize^4 per probe.
 
 const int MAX_TILE_TEXELS = 256;
 
@@ -91,7 +91,8 @@ void main()
 
             float c2 = c * c;
             float c4 = c2 * c2;
-            float distW = c4 * c4 * sSolidAngle[r];
+            float c16 = c4 * c4 * c4 * c4;
+            float distW = c16 * c16 * sSolidAngle[r];
             distSum += sDistance[r] * distW;
             distWeightSum += distW;
         }

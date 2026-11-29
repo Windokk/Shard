@@ -36,7 +36,8 @@ void main()
 #endif
 
     vec3 T_world = normalize(mat3(model) * localTangent);
-    vec3 N_world = normalize(mat3(model) * localNormal);
+    vec3 N_world = normalize(transpose(inverse(mat3(model))) * localNormal);
+    T_world = normalize(T_world - N_world * dot(N_world, T_world));
     vec3 B_world = normalize(cross(N_world, T_world));
 
     T = T_world;

@@ -8,12 +8,7 @@
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/rhi/pipelines/pipeline.hpp"
 #include "engine/renderer/rhi/resources/framebuffer/framebuffer.hpp"
-#include "engine/renderer/rhi/resources/texture/texture.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
-
-
-
-#include <glm/gtc/random.hpp>
 
 namespace Shard::Engine::Rendering {
 
@@ -45,7 +40,7 @@ namespace Shard::Engine::Rendering {
         aoSpecs.height = height;
         aoSpecs.hasColor = true;
         aoSpecs.hasDepth = false;
-        aoSpecs.colorSpecs.internalFormat = TextureInternalFormat::R16F;
+        aoSpecs.colorSpecs.internalFormat = TextureInternalFormat::RG16F;
         m_RawAOFramebuffer = Framebuffer::Create(aoSpecs);
         m_BlurFramebuffer = Framebuffer::Create(aoSpecs);
 
@@ -120,8 +115,6 @@ namespace Shard::Engine::Rendering {
         renderer->AddDependencyToPass("ForwardPass", "SSAOBlurPass");
 
         SubmitFullscreenCommands(renderer);
-
-        BuildKernelAndNoise();
     }
 
     void SSAOManager::SubmitFullscreenCommands(IRenderContext* renderer)
@@ -153,44 +146,6 @@ namespace Shard::Engine::Rendering {
         }
     }
 
-    void SSAOManager::BuildKernelAndNoise()
-    {
-        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
-
-        m_SSAOPipeline->Bind();
-
-        for (int i = 0; i < kKernelSize; i++)
-        {
-            glm::vec3 sample(unit(m_RNG) * 2.0f - 1.0f, unit(m_RNG) * 2.0f - 1.0f, unit(m_RNG));
-            sample = glm::normalize(sample) * unit(m_RNG);
-
-            float scale = float(i) / float(kKernelSize);
-            scale = glm::mix(0.1f, 1.0f, scale * scale);
-            sample *= scale;
-
-            m_SSAOShader->SetVec3("samples[" + std::to_string(i) + "]", sample);
-        }
-
-        std::vector<glm::vec3> noiseData;
-        noiseData.reserve(kNoiseTileSize * kNoiseTileSize);
-        for (int i = 0; i < kNoiseTileSize * kNoiseTileSize; i++)
-            noiseData.emplace_back(unit(m_RNG) * 2.0f - 1.0f, unit(m_RNG) * 2.0f - 1.0f, 0.0f);
-
-        TextureSpecifications noiseSpecs;
-        noiseSpecs.width = kNoiseTileSize;
-        noiseSpecs.height = kNoiseTileSize;
-        noiseSpecs.internalFormat = TextureInternalFormat::RGB16F;
-        noiseSpecs.minFilter = TextureFilter::Nearest;
-        noiseSpecs.magFilter = TextureFilter::Nearest;
-        noiseSpecs.wrapS = TextureWrap::Repeat;
-        noiseSpecs.wrapT = TextureWrap::Repeat;
-        noiseSpecs.generateMips = false;
-        m_NoiseTexture = Texture2D::Create(noiseSpecs, noiseData.data());
-
-        auto renderer = Core::GetEngine().GetRenderContext();
-        renderer->GetRenderPass("SSAORawPass")->customSamplers["noiseTex"] = m_NoiseTexture->GetHandle();
-    }
-
     void SSAOManager::Update()
     {
         auto renderer = Core::GetEngine().GetRenderContext();
@@ -205,7 +160,7 @@ namespace Shard::Engine::Rendering {
                 pass->enabled = environment.ssaoEnabled;
         }
         if (auto pass = renderer->GetRenderPass("SSAODepthNormalPass"))
-            pass->enabled = environment.ssaoEnabled || environment.ssr.enabled;
+            pass->enabled = environment.ssaoEnabled || environment.ssr.enabled || environment.fog.enabled;
 
         RefreshSamplers(renderer);
         auto rawPass = renderer->GetRenderPass("SSAORawPass");
@@ -215,7 +170,7 @@ namespace Shard::Engine::Rendering {
             return;
 
         glm::mat4 view = snapshot.camera.view;
-        glm::mat4 projection = snapshot.camera.projection;
+        glm::mat4 projection = renderer->JitterProjection(snapshot.camera.projection);
 
         auto prepass = renderer->GetRenderPass("SSAODepthNormalPass");
         prepass->customUniforms["view"] = view;
@@ -225,12 +180,24 @@ namespace Shard::Engine::Rendering {
         rawPass->customUniforms["radius"] = environment.ssaoRadius;
         rawPass->customUniforms["bias"] = environment.ssaoBias;
         rawPass->customUniforms["power"] = environment.ssaoPower;
+        rawPass->customUniforms["invProjection"] = glm::inverse(projection);
+        rawPass->customUniforms["noiseFrame"] = renderer->GetNoiseFrame();
         blurPass->customUniforms["projection"] = projection;
 
-        rawPass->customUniforms["noiseScale"] = glm::vec2(
-            float(m_PrepassFramebuffer->GetWidth()) / float(kNoiseTileSize),
-            float(m_PrepassFramebuffer->GetHeight()) / float(kNoiseTileSize)
-        );
+        m_ContactDirection = glm::vec3(0.0f);
+        if (environment.ssaoEnabled && environment.contactShadowLength > 0.0f)
+        {
+            for (const LightProxy& light : snapshot.lights)
+            {
+                if (light.type == LightProxyType::Directional && light.castShadows && glm::length(light.direction) > 0.0f)
+                {
+                    m_ContactDirection = -glm::normalize(light.direction);
+                    break;
+                }
+            }
+        }
+        rawPass->customUniforms["contactDirection"] = glm::mat3(view) * m_ContactDirection;
+        rawPass->customUniforms["contactLength"] = environment.contactShadowLength;
     }
 
     void SSAOManager::BindSSAOTexture(std::shared_ptr<Material> material)

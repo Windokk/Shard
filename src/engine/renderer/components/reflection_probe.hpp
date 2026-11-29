@@ -16,7 +16,7 @@ namespace Shard::Engine::Rendering
 
 namespace Shard::Engine::Objects::Components
 {
-    // Baked panorama that glossy surfaces inside the box reflect. One probe per frame, the nearest to the camera (no texture unit left for a second).
+    // Baked panorama that glossy surfaces inside the box reflect. Up to four per frame, the nearest to the camera, blended smallest first.
     class CLASS() ReflectionProbe : public Volume{
         public:
             ReflectionProbe(std::shared_ptr<Actor> parent, uint32_t local_id);

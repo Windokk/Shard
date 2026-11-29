@@ -161,6 +161,9 @@ namespace Shard::Engine::Serialization{
                 if(rendering.contains("msaaSamples") && rendering["msaaSamples"].is_number_unsigned())
                     renderingSettings.msaaSamples = std::clamp<uint32_t>(rendering["msaaSamples"], 1u, 16u);
 
+                if(rendering.contains("taa") && rendering["taa"].is_boolean())
+                    renderingSettings.taa = rendering["taa"];
+
                 if(rendering.contains("ssao") && rendering["ssao"].is_boolean())
                     renderingSettings.ssao = rendering["ssao"];
 
@@ -343,6 +346,7 @@ namespace Shard::Engine::Serialization{
 
         data["rendering"]["occlusionCulling"] = pro->GetRenderingSettings()->occlusionCulling;
         data["rendering"]["msaaSamples"] = pro->GetRenderingSettings()->msaaSamples;
+        data["rendering"]["taa"] = pro->GetRenderingSettings()->taa;
         data["rendering"]["renderPipeline"] = pro->GetRenderingSettings()->renderPipeline;
         data["rendering"]["ssao"] = pro->GetRenderingSettings()->ssao;
         data["rendering"]["ssr"] = pro->GetRenderingSettings()->ssr;

@@ -215,7 +215,7 @@ namespace Shard::Editor::Core {
 
         const json& appearance = Section(data, "appearance");
         int theme = static_cast<int>(p.appearance.theme);
-        Read(appearance, "theme", theme, 0, static_cast<int>(EditorTheme::Classic));
+        Read(appearance, "theme", theme, 0, static_cast<int>(EditorTheme::Unity));
         p.appearance.theme = static_cast<EditorTheme>(theme);
         Read(appearance, AppearancePreferences_uiScale_info, p.appearance.uiScale);
 

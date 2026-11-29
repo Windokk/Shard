@@ -28,6 +28,7 @@ layout(location = 0) out vec4 gAlbedo;
 layout(location = 1) out vec4 gNormals;
 layout(location = 2) out vec4 gMaterial;
 layout(location = 3) out vec4 gBaked;
+layout(location = 4) out vec4 gExtra;
 #else
 out vec4 fragColor;
 #endif
@@ -114,6 +115,7 @@ layout(binding = 0) uniform GBUFFER_SAMPLER gAlbedoTex;
 layout(binding = 1) uniform GBUFFER_SAMPLER gNormalsTex;
 layout(binding = 2) uniform GBUFFER_SAMPLER gMaterialTex;
 layout(binding = 3) uniform GBUFFER_SAMPLER gBakedTex;
+layout(binding = 15) uniform GBUFFER_SAMPLER gExtraTex;
 #ifdef SHARD_GBUFFER_SPLIT
 // 1 where the samples of the pixel do not all show the same surface.
 layout(binding = 11) uniform sampler2D gEdgeMaskTex;
@@ -123,6 +125,20 @@ layout(binding = 0) uniform sampler2D albedo;
 layout(binding = 1) uniform sampler2D metallicMap;
 layout(binding = 2) uniform sampler2D roughnessMap;
 layout(binding = 3) uniform sampler2D normalMap;
+layout(binding = 11) uniform sampler2D aoMap;
+layout(binding = 15) uniform sampler2D opacityMask;
+uniform float opacity;
+uniform float alphaCutoff;
+uniform float clearcoat;
+uniform float clearcoatRoughness;
+uniform float transmission;
+uniform float ior;
+uniform float thickness;
+uniform vec3 attenuationColor;
+uniform float attenuationDistance;
+uniform uvec2 transmissionHandle;
+uniform mat4 transmissionViewProjection;
+uniform float transmissionMaxLod;
 #endif
 
 layout(binding = 4) uniform samplerCube ibl_irradianceMap;
@@ -142,14 +158,19 @@ uniform uvec2 ddgi_distanceAtlasHandle[MAX_PROBE_VOLUMES];
 //   6     the reflection probe
 //   7-9   the shadow maps : one array per kind of light, a light's map is a layer of it
 //   10    the emission map (forward) or the G-buffer's depth (deferred lighting)
-//   11    the edge mask of the multisampled G-buffer (deferred lighting, SHARD_GBUFFER_SPLIT)
+//   11    the occlusion map (forward) or the edge mask of the multisampled G-buffer (deferred lighting, SHARD_GBUFFER_SPLIT)
+//   15    the G-buffer's occlusion and clear coat (deferred lighting)
 
-layout(binding = 6) uniform samplerCube rp_prefilter;
-uniform bool rp_enabled;
-uniform vec3 rp_center;
-uniform vec3 rp_halfExtent;
-uniform int rp_shape;
-uniform vec3 rp_params;
+#define MAX_REFLECTION_PROBES 4
+layout(binding = 6) uniform samplerCube rp_prefilter0;
+layout(binding = 12) uniform samplerCube rp_prefilter1;
+layout(binding = 13) uniform samplerCube rp_prefilter2;
+layout(binding = 14) uniform samplerCube rp_prefilter3;
+uniform int rp_count;
+uniform vec3 rp_center[MAX_REFLECTION_PROBES];
+uniform vec3 rp_halfExtent[MAX_REFLECTION_PROBES];
+uniform int rp_shape[MAX_REFLECTION_PROBES];
+uniform vec3 rp_params[MAX_REFLECTION_PROBES];
 
 uniform bool ddgi_enabled;
 uniform int  ddgi_volumeCount;
@@ -170,7 +191,7 @@ vec4 DDGI_ProbeState(int v, int probeIndex) {
 }
 
 // Layers: sun k cascade c is layer k * dirCascadeCount + c of the first array, spot s is layer s of the second, point p is cube p of the third.
-layout(binding = 7) uniform sampler2DArrayShadow dirShadowMapArray;
+layout(binding = 7) uniform sampler2DArray dirShadowMapArray;
 layout(binding = 8) uniform sampler2DArray spotShadowMapArray;
 layout(binding = 9) uniform samplerCubeArray pointShadowMapArray;
 
@@ -181,9 +202,14 @@ layout(binding = 10) uniform sampler2D emissiveMap;
 #endif
 
 const float PI = 3.141592653589793;
+float diffuseShare = 1.0;
+#include "../common/pbr_direct.glsl"
+#include "../common/area_light.glsl"
+uniform uvec2 brdfLutHandle;
 uniform float metallic;
 uniform float roughness;
 uniform vec3 ambientColor;
+uniform float skyIntensity;
 
 // glTF-style emissiveMap.rgb * emissive. Default map is white, so a map alone shows nothing. Reset to 0 before every draw by GLRendererAPI::BindLevelState or it leaks between materials.
 uniform vec3 emissive;
@@ -192,13 +218,50 @@ uniform bool ssaoEnabled;
 uniform float ssaoIntensity;
 uniform uvec2 ssaoTextureHandle;
 
-vec3 SampleSSAO(vec3 ambient) {
-    if (!ssaoEnabled || ssaoTextureHandle == uvec2(0))
-        return ambient;
+uniform int noiseFrame;
+uniform vec3 contactDirection;
+
+float materialAO = 1.0;
+float coatAmount = 0.0;
+float coatRoughness = 0.1;
+vec3 coatN;
+
+float CoatFresnel(float cosTheta) {
+    return 0.04 + 0.96 * pow(1.0 - clamp(cosTheta, 0.0, 1.0), 5.0);
+}
+
+float ContactVisibility(vec3 L) {
+    if (!ssaoEnabled || ssaoTextureHandle == uvec2(0) || dot(contactDirection, L) < 0.999)
+        return 1.0;
+    return texture(sampler2D(ssaoTextureHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssaoTextureHandle), 0))).g;
+}
+
+float Occlusion(bool screenSpace) {
+    if (!screenSpace || !ssaoEnabled || ssaoTextureHandle == uvec2(0))
+        return materialAO;
 
     // Build sampler2D(handle) at the read, never store it in a variable. The Vulkan build (shaderc) turns it into a bindless array read.
     float ao = texture(sampler2D(ssaoTextureHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssaoTextureHandle), 0))).r;
-    return ambient * clamp(mix(1.0, ao, ssaoIntensity), 0.0, 1.0);
+    return min(materialAO, clamp(mix(1.0, ao, ssaoIntensity), 0.0, 1.0));
+}
+
+float SpecularOcclusion(float NdotV, float roughnessValue, bool screenSpace) {
+    float ao = Occlusion(screenSpace);
+    if (ao >= 1.0)
+        return 1.0;
+    return clamp(pow(NdotV + ao, exp2(-16.0 * roughnessValue - 1.0)) - 1.0 + ao, 0.0, 1.0);
+}
+
+vec3 OccludeDiffuse(vec3 ambient, vec3 albedoColor, bool screenSpace) {
+    float ao = Occlusion(screenSpace);
+    if (ao >= 1.0)
+        return ambient;
+
+    // Light bounces inside the crevice, more on bright surfaces (Jimenez et al. 2016).
+    vec3 a = 2.0404 * albedoColor - 0.3324;
+    vec3 b = -4.7951 * albedoColor + 0.6417;
+    vec3 c = 2.7552 * albedoColor + 0.6903;
+    return ambient * max(vec3(ao), ((ao * a + b) * ao + c) * ao);
 }
 
 uniform bool ssrEnabled;
@@ -208,6 +271,7 @@ uniform float ssrRoughnessBlur;
 uniform float ssrMaxLod;
 uniform uvec2 ssrHitHandle;
 uniform uvec2 ssrColorHandle;
+uniform bool ssrResolved;
 
 vec4 SampleSSR(float roughnessValue)
 {
@@ -221,6 +285,13 @@ vec4 SampleSSR(float roughnessValue)
     vec4 hit = textureLod(sampler2D(ssrHitHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssrHitHandle), 0)), 0.0);
     if (hit.w <= 0.0)
         return vec4(0.0);
+
+    if (ssrResolved)
+    {
+        if (hit.a <= 0.001)
+            return vec4(0.0);
+        return vec4(hit.rgb / hit.a, hit.a * roughnessFade * clamp(ssrIntensity, 0.0, 1.0));
+    }
 
     float lobePixels = 2.0 * hit.z * roughnessValue * roughnessValue * ssrRoughnessBlur;
     float lod = clamp(log2(max(lobePixels, 1.0)), 0.0, ssrMaxLod);
@@ -264,8 +335,21 @@ int selectCascade(int lightIndex){
     return base + dirCascadeCount - 1;
 }
 
+float DirShadowTap(vec2 uv, int layer, float compareDepth) {
+    vec2 mapSize = vec2(textureSize(dirShadowMapArray, 0).xy);
+    vec2 f = fract(uv * mapSize - 0.5);
+    vec4 lit = step(vec4(compareDepth), textureGather(dirShadowMapArray, vec3(uv, float(layer))));
+    return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
+}
+
+vec2 VogelDisk(int i, int count, float rotation) {
+    float r = sqrt((float(i) + 0.5) / float(count));
+    float theta = float(i) * 2.39996323 + rotation;
+    return r * vec2(cos(theta), sin(theta));
+}
+
 // worldNormal must be the geometric normal. A normal-mapped one makes the bias flicker per texel of the cloth.
-float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, vec3 worldPos, vec3 worldNormal){
+float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, vec3 worldPos, vec3 worldNormal, float sourceAngle){
     mat3 M = mat3(lightSpaceMatrix);
     float scaleX = length(vec3(M[0][0], M[1][0], M[2][0]));
     float scaleZ = length(vec3(M[0][2], M[1][2], M[2][2]));
@@ -302,17 +386,55 @@ float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, ve
 
     float visibility = 0.0;
 
+    // PCSS: the penumbra widens with the distance to the occluder, from the angular radius of the sun.
+    if (sourceAngle > 0.0) {
+        float uvPerWorld = 0.5 * scaleX;
+        float slope = tan(radians(min(sourceAngle, 20.0)));
+        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(noiseFrame), vec2(0.06711056, 0.00583715))));
+        float rotation = noise * 6.2831853;
+
+        float searchRadius = clamp(slope * 10.0 * uvPerWorld, 2.0 * texelSize.x, 48.0 * texelSize.x);
+        float blockerSum = 0.0;
+        int blockers = 0;
+        for (int i = 0; i < 16; ++i) {
+            vec2 offset = VogelDisk(i, 16, rotation) * searchRadius;
+            float planeDepth = dot(depthSlope, offset);
+            float d = textureLod(dirShadowMapArray, vec3(proj.xy + offset, float(cascade)), 0.0).r - planeDepth;
+            if (d < proj.z - constBias) {
+                blockerSum += d;
+                blockers++;
+            }
+        }
+        if (blockers == 0)
+            return 1.0;
+
+        float blockerDistance = max(proj.z - blockerSum / float(blockers), 0.0) / zPerWorld;
+        float filterRadius = clamp(slope * blockerDistance * uvPerWorld, texelSize.x * dirShadowFilterSpread, 48.0 * texelSize.x);
+        for (int i = 0; i < 24; ++i) {
+            vec2 offset = VogelDisk(i, 24, rotation) * filterRadius;
+            visibility += DirShadowTap(proj.xy + offset, cascade, proj.z + dot(depthSlope, offset) - constBias);
+        }
+        return visibility / 24.0;
+    }
+
     int radius = clamp(dirShadowFilterRadius, 0, 4);
     for (int x = -radius; x <= radius; ++x) {
         for (int y = -radius; y <= radius; ++y) {
             vec2 offset = vec2(x, y) * texelSize * dirShadowFilterSpread;
             float planeDepth = dot(depthSlope, offset);
-            visibility += texture(dirShadowMapArray, vec4(proj.xy + offset, float(cascade), proj.z + planeDepth - constBias));
+            visibility += DirShadowTap(proj.xy + offset, cascade, proj.z + planeDepth - constBias);
         }
     }
 
     float taps = float(2 * radius + 1);
     return visibility / (taps * taps);
+}
+
+float SpotShadowTap(vec2 uv, int slot, float compareDepth) {
+    vec2 mapSize = vec2(textureSize(spotShadowMapArray, 0).xy);
+    vec2 f = fract(uv * mapSize - 0.5);
+    vec4 lit = step(vec4(compareDepth), textureGather(spotShadowMapArray, vec3(uv, float(slot))));
+    return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 
 float ShadowCalculationSpot(int slot, vec3 lightDir, mat4 lightSpaceMatrix, vec3 worldNormal) {
@@ -333,8 +455,7 @@ float ShadowCalculationSpot(int slot, vec3 lightDir, mat4 lightSpaceMatrix, vec3
     int radius = clamp(spotShadowFilterRadius, 0, 4);
     for (int x = -radius; x <= radius; ++x) {
         for (int y = -radius; y <= radius; ++y) {
-            float closestDepth = texture(spotShadowMapArray, vec3(projCoords.xy + vec2(x, y) * texelSize * spotShadowFilterSpread, float(slot))).r;
-            shadow += (projCoords.z - bias) < closestDepth ? 1.0 : 0.0;
+            shadow += SpotShadowTap(projCoords.xy + vec2(x, y) * texelSize * spotShadowFilterSpread, slot, projCoords.z - bias);
         }
     }
 
@@ -356,7 +477,11 @@ uint GetClusterIndex(vec3 fragWorldPos){
 }
 
 float ShadowCalculationPoint(int index,vec3 lightPos,vec3 fragPos,float farPlane,vec3 worldNormal){
-    vec3 fragToLight = fragPos - lightPos;
+    vec3 n = normalize(worldNormal);
+    if (dot(n, lightPos - fragPos) < 0.0)
+        n = -n;
+    float texelWorld = 2.0 * length(fragPos - lightPos) / float(textureSize(pointShadowMapArray, 0).x);
+    vec3 fragToLight = fragPos + n * (2.0 * texelWorld) - lightPos;
     float currentDepth = length(fragToLight);
 
     float shadow = 0.0;
@@ -367,9 +492,14 @@ float ShadowCalculationPoint(int index,vec3 lightPos,vec3 fragPos,float farPlane
     for(int i = 0; i < samples; ++i)
     {
         vec3 tapOffset = samples > 1 ? sampleOffsetDirections[i] * diskRadius : vec3(0.0);
-        float closestDepth = texture(pointShadowMapArray, vec4(fragToLight + tapOffset, index)).r;
+        vec3 tapDir = fragToLight + tapOffset;
+        float closestDepth = texture(pointShadowMapArray, vec4(tapDir, index)).r;
         closestDepth *= farPlane;
-        if(currentDepth - bias > closestDepth)
+        // Depth of the receiver's plane along this tap : comparing every tap to the centre's depth self-shadows slanted surfaces.
+        float facing = dot(normalize(tapDir), n);
+        float planeDepth = facing < -1e-3 ? dot(fragToLight, n) / facing : currentDepth;
+        float receiverDepth = clamp(planeDepth, currentDepth - 4.0 * diskRadius, currentDepth + 4.0 * diskRadius);
+        if(receiverDepth - bias > closestDepth)
             shadow += 1.0;
     }
     shadow /= float(samples);
@@ -381,7 +511,7 @@ vec3 IBL_Diffuse(vec3 N, vec3 albedo, float metallic) {
     vec3 kS = mix(vec3(0.04), albedo, metallic);
     vec3 kD = (1.0 - kS) * (1.0 - metallic);
 
-    vec3 irradiance = texture(ibl_irradianceMap, N).rgb;
+    vec3 irradiance = texture(ibl_irradianceMap, N).rgb * skyIntensity;
     return irradiance * albedo * kD;
 }
 
@@ -499,13 +629,19 @@ vec3 DDGI_Diffuse(vec3 irradiance, vec3 albedo, float metallic) {
     return irradiance * albedo * kD;
 }
 
-vec3 EnvBRDFApprox(vec3 F0, float roughness, float NdotV) {
-    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-    vec4 r = roughness * c0 + c1;
-    float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
-    vec2 AB = vec2(-1.04, 1.04) * a004 + r.zw;
-    return F0 * AB.x + AB.y;
+vec3 EnvSpecular(vec3 F0, float roughness, float NdotV) {
+    vec2 AB;
+    if (brdfLutHandle != uvec2(0)) {
+        AB = textureLod(sampler2D(brdfLutHandle), clamp(vec2(NdotV, roughness), vec2(0.002), vec2(0.998)), 0.0).rg;
+    } else {
+        const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+        const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+        vec4 r = roughness * c0 + c1;
+        float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+        AB = vec2(-1.04, 1.04) * a004 + r.zw;
+        AB *= GGXDirectionalAlbedo(NdotV, roughness) / max(AB.x + AB.y, 1e-3);
+    }
+    return (F0 * AB.x + AB.y) * EnergyCompensation(F0, AB.x + AB.y);
 }
 
 
@@ -519,62 +655,80 @@ vec3 DDGI_SpecularDirection(vec3 N, vec3 V, float roughness) {
 
 vec3 DDGI_Specular(vec3 radiance, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness) {
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    return radiance * EnvBRDFApprox(F0, roughness, max(dot(N, V), 0.0));
+    return radiance * EnvSpecular(F0, roughness, max(dot(N, V), 0.0));
 }
 
 vec3 LightmapSpecular(vec3 irradiance, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness) {
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    return irradiance * EnvBRDFApprox(F0, roughness, max(dot(N, V), 0.0));
+    return irradiance * EnvSpecular(F0, roughness, max(dot(N, V), 0.0));
 }
 
-float RP_Weight(vec3 P) {
-    vec3 d = P - rp_center;
-    vec3 inside = rp_halfExtent - abs(d);
+float RP_Weight(int i, vec3 P) {
+    vec3 halfExtent = rp_halfExtent[i];
+    int shape = rp_shape[i];
+    vec3 d = P - rp_center[i];
+    vec3 inside = halfExtent - abs(d);
     float depth = min(inside.x, min(inside.y, inside.z));
-    float minXZ = min(rp_halfExtent.x, rp_halfExtent.z);
+    float minXZ = min(halfExtent.x, halfExtent.z);
 
-    if (rp_shape == 1) {
-        depth = (1.0 - length(d / rp_halfExtent)) * min(minXZ, rp_halfExtent.y);
-    } else if (rp_shape == 2) {
-        depth = min((1.0 - length(d.xz / rp_halfExtent.xz)) * minXZ, inside.y);
-    } else if (rp_shape >= 3) {
-        float narrow = 1.0 - (d.y + rp_halfExtent.y) / (2.0 * rp_halfExtent.y);
-        float radial = rp_shape == 3 ? length(d.xz / rp_halfExtent.xz) : max(abs(d.x) / rp_halfExtent.x, abs(d.z) / rp_halfExtent.z);
+    if (shape == 1) {
+        depth = (1.0 - length(d / halfExtent)) * min(minXZ, halfExtent.y);
+    } else if (shape == 2) {
+        depth = min((1.0 - length(d.xz / halfExtent.xz)) * minXZ, inside.y);
+    } else if (shape >= 3) {
+        float narrow = 1.0 - (d.y + halfExtent.y) / (2.0 * halfExtent.y);
+        float radial = shape == 3 ? length(d.xz / halfExtent.xz) : max(abs(d.x) / halfExtent.x, abs(d.z) / halfExtent.z);
         depth = min((narrow - radial) * minXZ, inside.y);
     }
-    return clamp(depth / max(rp_params.y, 1e-3), 0.0, 1.0);
+    return clamp(depth / max(rp_params[i].y, 1e-3), 0.0, 1.0);
 }
 
-vec3 RP_BoxProject(vec3 P, vec3 R) {
-    if (rp_shape == 1) {
-        vec3 o = (P - rp_center) / rp_halfExtent;
-        vec3 r = R / rp_halfExtent;
+vec3 RP_BoxProject(int i, vec3 P, vec3 R) {
+    if (rp_shape[i] == 1) {
+        vec3 o = (P - rp_center[i]) / rp_halfExtent[i];
+        vec3 r = R / rp_halfExtent[i];
         float a = dot(r, r);
         float b = dot(o, r);
         float disc = max(b * b - a * (dot(o, o) - 1.0), 0.0);
         float t = (-b + sqrt(disc)) / max(a, 1e-8);
-        return normalize(P + R * max(t, 0.0) - rp_center);
+        return normalize(P + R * max(t, 0.0) - rp_center[i]);
     }
     vec3 safeR = mix(R, vec3(1e-5), lessThan(abs(R), vec3(1e-5)));
-    vec3 toMax = (rp_center + rp_halfExtent - P) / safeR;
-    vec3 toMin = (rp_center - rp_halfExtent - P) / safeR;
+    vec3 toMax = (rp_center[i] + rp_halfExtent[i] - P) / safeR;
+    vec3 toMin = (rp_center[i] - rp_halfExtent[i] - P) / safeR;
     float t = min(min(max(toMax.x, toMin.x), max(toMax.y, toMin.y)), max(toMax.z, toMin.z));
-    return normalize(P + R * max(t, 0.0) - rp_center);
+    return normalize(P + R * max(t, 0.0) - rp_center[i]);
 }
 
+vec3 RP_Prefiltered(int i, vec3 dir, float lod) {
+    if (i == 0) return textureLod(rp_prefilter0, dir, lod).rgb;
+    if (i == 1) return textureLod(rp_prefilter1, dir, lod).rgb;
+    if (i == 2) return textureLod(rp_prefilter2, dir, lod).rgb;
+    return textureLod(rp_prefilter3, dir, lod).rgb;
+}
+
+// Probes come smallest first : each one takes what the smaller ones left.
 vec3 RP_Specular(vec3 P, vec3 N, vec3 V, vec3 albedo, float metallic, float roughness, out float weight) {
-    weight = RP_Weight(P);
+    const float MAX_REFLECTION_LOD = 5.0;
+    vec3 R = reflect(-V, N);
+    vec3 radiance = vec3(0.0);
+    weight = 0.0;
+
+    for (int i = 0; i < rp_count && weight < 1.0; i++) {
+        float share = RP_Weight(i, P) * (1.0 - weight);
+        if (share <= 0.0)
+            continue;
+
+        vec3 dir = rp_params[i].z > 0.5 ? RP_BoxProject(i, P, R) : R;
+        radiance += RP_Prefiltered(i, dir, roughness * MAX_REFLECTION_LOD) * rp_params[i].x * share;
+        weight += share;
+    }
+
     if (weight <= 0.0)
         return vec3(0.0);
 
-    vec3 R = reflect(-V, N);
-    vec3 dir = rp_params.z > 0.5 ? RP_BoxProject(P, R) : R;
-
-    const float MAX_REFLECTION_LOD = 5.0;
-    vec3 prefiltered = textureLod(rp_prefilter, dir, roughness * MAX_REFLECTION_LOD).rgb * rp_params.x;
-
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    return prefiltered * EnvBRDFApprox(F0, roughness, max(dot(N, V), 0.0));
+    return radiance / weight * EnvSpecular(F0, roughness, max(dot(N, V), 0.0));
 }
 
 vec3 IBL_Specular(vec3 N, vec3 V, vec3 albedo, float metallic, float roughness){
@@ -584,9 +738,9 @@ vec3 IBL_Specular(vec3 N, vec3 V, vec3 albedo, float metallic, float roughness){
     float NdotV = max(dot(N, V), 0.0);
 
     const float MAX_REFLECTION_LOD = 5.0;
-    vec3 prefilteredColor = textureLod(ibl_prefilteredEnvMap, R, roughness * MAX_REFLECTION_LOD).rgb;
+    vec3 prefilteredColor = textureLod(ibl_prefilteredEnvMap, R, roughness * MAX_REFLECTION_LOD).rgb * skyIntensity;
 
-    return prefilteredColor * EnvBRDFApprox(F0, roughness, NdotV);
+    return prefilteredColor * EnvSpecular(F0, roughness, NdotV);
 }
 
 vec3 ComputeLightDisney(Light light, vec3 L, vec3 V, vec3 N, vec3 baseColor, float roughness, float metallic, float visibility, float attenuation) {
@@ -609,24 +763,27 @@ vec3 ComputeLightDisney(Light light, vec3 L, vec3 V, vec3 N, vec3 baseColor, flo
     float denom = (NdotH * NdotH) * (a2 - 1.0) + 1.0;
     float D = a2 / (PI * denom * denom);
 
-    float k = (roughness + 1.0);
-    k = (k * k) / 8.0;
-    float G_V = NdotV / (NdotV * (1.0 - k) + k);
-    float G_L = NdotL / (NdotL * (1.0 - k) + k);
-    float G = G_V * G_L;
-
     vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
 
-    vec3 numerator = D * G * F;
-    float denominator = 4.0 * NdotV * NdotL + 0.001;
-    vec3 specular = numerator / denominator;
+    vec3 specular = D * VisibilitySmithGGX(NdotV, NdotL, roughness) * F * EnergyCompensation(F0, GGXDirectionalAlbedo(NdotV, roughness));
 
     vec3 kS = F;
     vec3 kD = vec3(1.0) - kS;
     kD *= 1.0 - metallic;
-    vec3 diffuse = kD * baseColor / 3.14159265359;
+    vec3 diffuse = kD * baseColor / 3.14159265359 * diffuseShare;
 
-    vec3 Lo = (diffuse + specular) * NdotL * light.color.xyz * light.intensity * visibility * attenuation;
+    vec3 reflected = (diffuse + specular) * NdotL;
+
+    if (coatAmount > 0.0) {
+        float coatNdotL = max(dot(coatN, Ln), 0.0);
+        float coatNdotV = max(dot(coatN, Vn), 1e-4);
+        float coatRough = max(coatRoughness, 0.045);
+        float Fc = CoatFresnel(VdotH);
+        float coat = DistributionGGX(coatN, H, coatRough) * VisibilitySmithGGX(coatNdotV, coatNdotL, coatRough) * Fc;
+        reflected = reflected * (1.0 - coatAmount * Fc) + vec3(coatAmount * coat * coatNdotL);
+    }
+
+    vec3 Lo = reflected * light.color.xyz * light.intensity * visibility * attenuation;
 
     return Lo;
 }
@@ -641,9 +798,45 @@ vec3 TerminatorNormal(vec3 geoNormal, vec3 mappedNormal, vec3 L){
     return normalize(mix(normalize(geoNormal), mappedNormal, t));
 }
 
+float SkyVisibility(vec3 irradiance, vec3 direction) {
+    float localLum = dot(irradiance, vec3(0.2126, 0.7152, 0.0722));
+    float skyLum = dot(texture(ibl_irradianceMap, direction).rgb, vec3(0.2126, 0.7152, 0.0722)) * skyIntensity;
+    float visibility = clamp(localLum / max(skyLum, 1e-3), 0.0, 1.0);
+    return visibility * visibility;
+}
+
+float transmissionAmount = 0.0;
+// The material's own roughness : the specular anti-aliasing would blur what is seen through curved glass.
+float transmissionRoughness = 0.0;
+
+#ifndef SHARD_DEFERRED_LIGHTING
+// Light seen through the surface : the scene behind it, bent over `thickness` (0 : a thin wall, nothing bends), blurred by roughness and tinted.
+vec3 TransmittedLight(vec3 albedoColor, float metallicValue, float roughnessValue, vec3 shadingNormal, vec3 V) {
+    float index = max(ior, 1.0);
+    vec3 inside = refract(-V, shadingNormal, 1.0 / index);
+    vec2 size = vec2(textureSize(sampler2D(transmissionHandle), 0));
+    vec2 uv = gl_FragCoord.xy / size;
+    if (thickness > 0.0) {
+        vec4 clip = transmissionViewProjection * vec4(worldPos + inside * thickness, 1.0);
+        if (clip.w > 0.0)
+            uv = clip.xy / clip.w * 0.5 + 0.5;
+    }
+    float lod = log2(size.x) * roughnessValue * clamp(index * 2.0 - 2.0, 0.0, 1.0);
+    vec3 behind = textureLod(sampler2D(transmissionHandle), uv, min(lod, transmissionMaxLod)).rgb;
+
+    if (attenuationDistance > 0.0 && thickness > 0.0)
+        behind *= pow(max(attenuationColor, vec3(1e-4)), vec3(thickness / attenuationDistance));
+
+    float f0 = (index - 1.0) / (index + 1.0);
+    vec3 reflected = EnvSpecular(vec3(f0 * f0), roughnessValue, max(dot(shadingNormal, V), 0.0));
+    return behind * albedoColor * (1.0 - reflected) * (1.0 - metallicValue) * transmissionAmount;
+}
+#endif
+
 vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec3 worldNormal, bool hasLightmap, vec3 bakedIrradiance, vec3 emission, vec3 V)
 {
     vec3 result = vec3(0.0);
+    coatN = normalize(N);
 
     if (viewMode == 10) {
         for (int i = 0; i < lightNB; ++i) {
@@ -653,7 +846,7 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             int cascadeIdx = selectCascade(l.shadowIndex);
             vec3 L = -normalize(l.direction.xyz);
-            float visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N));
+            float visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N), l.sourceSize);
 
             vec4 ls = dirLightSpaceMatrices[cascadeIdx] * vec4(worldPos, 1.0);
             vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
@@ -684,7 +877,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
         if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0) {
             int cascadeIdx = selectCascade(l.shadowIndex);
-            visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N));
+            visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N), l.sourceSize);
+            visibility = min(visibility, ContactVisibility(L));
         }
 
         result += ComputeLightDisney(l, L, V, TerminatorNormal(N, worldNormal, L), baseColor.rgb, roughnessValue, metallicValue, visibility * TerminatorSoften(N, L), 1.0);
@@ -705,6 +899,18 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         float attenuation = 1.0;
         vec3 L = vec3(0.0);
 
+        if (l.type >= LIGHT_TYPE_RECT) {
+            if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0)
+                visibility = ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal);
+            vec3 areaLight = ShadeAreaLight(l, worldPos, worldNormal, V, baseColor.rgb, roughnessValue, metallicValue);
+            if (coatAmount > 0.0) {
+                areaLight = areaLight * (1.0 - coatAmount * CoatFresnel(dot(coatN, V)))
+                          + coatAmount * ShadeAreaLight(l, worldPos, coatN, V, vec3(0.0), coatRoughness, 0.0);
+            }
+            result += areaLight * visibility;
+            continue;
+        }
+
         if (l.type == 1) {
             vec3 toLight = l.position.xyz - worldPos;
 
@@ -712,10 +918,7 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             L = normalize(toLight);
 
-            attenuation = 1.0 / (dist * dist);
-
-            float falloff = clamp(1.0 - dist / l.radius, 0.0, 1.0);
-            attenuation *= falloff * falloff;
+            attenuation = LightRangeFalloff(l.radius, dist) / max(dist * dist, 1e-4);
 
             if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0){
                 visibility = ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal);
@@ -728,10 +931,7 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             L = normalize(l.position.xyz - worldPos);
 
-            attenuation = 1.0 / (dist * dist);
-
-            float falloff = clamp(1.0 - dist / l.radius, 0.0, 1.0);
-            attenuation *= falloff * falloff;
+            attenuation = LightRangeFalloff(l.radius, dist) / max(dist * dist, 1e-4);
 
             float cosTheta = dot(L, normalize(-l.direction.xyz));
 
@@ -755,12 +955,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
     vec3 specularIBL = vec3(0.0);
 
     float skySpecularOcclusion = 1.0;
-    if (hasLightmap && useEnvReflections) {
-        float bakedLum = dot(bakedIrradiance, vec3(0.2126, 0.7152, 0.0722));
-        float skyLum = dot(texture(ibl_irradianceMap, giNormal).rgb, vec3(0.2126, 0.7152, 0.0722));
-        skySpecularOcclusion = clamp(bakedLum / max(skyLum, 1e-3), 0.0, 1.0);
-        skySpecularOcclusion *= skySpecularOcclusion;
-    }
+    if (hasLightmap && useEnvReflections)
+        skySpecularOcclusion = SkyVisibility(bakedIrradiance, giNormal);
 
     int ddgiVolume = ddgi_enabled ? DDGI_PickVolume(worldPos) : -1;
 
@@ -772,6 +968,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
                           probeIrradiance, probeRadiance);
 
         ambientDiffuse = DDGI_Diffuse(hasLightmap ? bakedIrradiance : probeIrradiance, baseColor.rgb, metallicValue);
+        if (!hasLightmap && useEnvReflections)
+            skySpecularOcclusion = SkyVisibility(probeIrradiance, giNormal);
 
         vec3 probeSpecular = DDGI_Specular(probeRadiance, giNormal, V, baseColor.rgb, metallicValue, roughnessValue);
         if (useEnvReflections)
@@ -789,22 +987,24 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         specularIBL = LightmapSpecular(bakedIrradiance, giNormal, V, baseColor.rgb, metallicValue, roughnessValue);
     }
 
-    if (useEnvReflections && rp_enabled) {
+    if (useEnvReflections && rp_count > 0) {
         float rpWeight;
         vec3 rpSpecular = RP_Specular(worldPos, giNormal, V, baseColor.rgb, metallicValue, roughnessValue, rpWeight);
         specularIBL = mix(specularIBL, rpSpecular, rpWeight);
     }
 
-    if (useEnvReflections && ssrEnabled) {
+    // The reflections of the second pass are those of what lies behind the glass, not of the glass.
+    if (useEnvReflections && ssrEnabled && !(transmissionAmount > 0.0 && ssrResolved)) {
         vec4 ssr = SampleSSR(roughnessValue);
         if (ssr.a > 0.0) {
             vec3 ssrF0 = mix(vec3(0.04), baseColor.rgb, metallicValue);
-            vec3 ssrSpecular = ssr.rgb * EnvBRDFApprox(ssrF0, roughnessValue, max(dot(giNormal, V), 0.0));
+            vec3 ssrSpecular = ssr.rgb * EnvSpecular(ssrF0, roughnessValue, max(dot(giNormal, V), 0.0));
             specularIBL = mix(specularIBL, ssrSpecular, ssr.a);
         }
     }
 
     ambientDiffuse += baseColor.rgb * ambientColor;
+    ambientDiffuse *= diffuseShare;
 
     if (viewMode == 7) {
         return vec4(ambientDiffuse + specularIBL, 1.0);
@@ -817,8 +1017,26 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         }
         return vec4(vec3(ao), 1.0);
     }
-    if (!hasLightmap)
-        ambientDiffuse = SampleSSAO(ambientDiffuse);
+    ambientDiffuse = OccludeDiffuse(ambientDiffuse, baseColor.rgb, !hasLightmap);
+    specularIBL *= SpecularOcclusion(max(dot(giNormal, V), 0.0), roughnessValue, !hasLightmap);
+
+    if (coatAmount > 0.0) {
+        float coatNdotV = max(dot(coatN, V), 0.0);
+        vec3 coatSpecular = vec3(0.0);
+        if (useEnvReflections)
+            coatSpecular = IBL_Specular(coatN, V, vec3(0.0), 0.0, coatRoughness) * skySpecularOcclusion;
+        else if (hasLightmap)
+            coatSpecular = LightmapSpecular(bakedIrradiance, coatN, V, vec3(0.0), 0.0, coatRoughness);
+        if (useEnvReflections && rp_count > 0) {
+            float coatWeight;
+            vec3 rpCoat = RP_Specular(worldPos, coatN, V, vec3(0.0), 0.0, coatRoughness, coatWeight);
+            coatSpecular = mix(coatSpecular, rpCoat, coatWeight);
+        }
+        float through = 1.0 - coatAmount * CoatFresnel(coatNdotV);
+        ambientDiffuse *= through;
+        specularIBL = specularIBL * through + coatAmount * coatSpecular * SpecularOcclusion(coatNdotV, coatRoughness, !hasLightmap);
+        emission *= through;
+    }
 
     if ((excludedLightingTerms & LIGHTING_TERM_DIRECT) != 0)
         result = vec3(0.0);
@@ -830,13 +1048,27 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         emission = vec3(0.0);
 
     vec3 lighting = result + ambientDiffuse + specularIBL + emission;
+    float outAlpha = baseColor.a;
+#ifndef SHARD_DEFERRED_LIGHTING
+    if (transmissionAmount > 0.0) {
+        if (transmissionHandle != uvec2(0)) {
+            vec3 through = TransmittedLight(baseColor.rgb, metallicValue, transmissionRoughness, worldNormal, V);
+            if (coatAmount > 0.0)
+                through *= 1.0 - coatAmount * CoatFresnel(dot(coatN, V));
+            lighting += through;
+            outAlpha = 1.0;
+        } else {
+            outAlpha *= 1.0 - 0.9 * transmissionAmount;
+        }
+    }
+#endif
     // Drop non-finite or huge samples here, while the pixel is a single sample, so the multisample resolve does not spread them.
     lighting = clamp(lighting, vec3(0.0), vec3(60000.0));
     if (any(isnan(lighting)))
         lighting = vec3(0.0);
     if (outputDisplayColors)
         lighting = DisplayTransform(lighting, TONEMAP_ACES, 1.0);
-    return vec4(lighting, baseColor.a);
+    return vec4(lighting, outAlpha);
 }
 
 bool IsVertexDebugView() {
@@ -894,9 +1126,14 @@ void main() {
     worldPos = world.xyz / world.w;
 
     vec4 albedoRaw = GBUFFER_FETCH(gAlbedoTex, pixel);
+    albedoRaw.rgb = SRGBToLinear(albedoRaw.rgb);
     vec4 normals = GBUFFER_FETCH(gNormalsTex, pixel);
     vec4 material = GBUFFER_FETCH(gMaterialTex, pixel);
     vec4 baked = GBUFFER_FETCH(gBakedTex, pixel);
+    vec4 extra = GBUFFER_FETCH(gExtraTex, pixel);
+    materialAO = extra.r;
+    coatAmount = extra.g;
+    coatRoughness = extra.b;
 
     int flags = int(albedoRaw.a * 3.0 + 0.5);
     useEnvReflections = (flags & 2) != 0;
@@ -933,7 +1170,9 @@ void main() {
 
     vec4 baseColor = texture(albedo, texCoord);
 
-    if (masked && baseColor.a < 0.5)
+    baseColor.a *= texture(opacityMask, texCoord).r * opacity;
+
+    if (masked && baseColor.a < alphaCutoff)
         discard;
 
     float metallicValue = texture(metallicMap, texCoord).r * metallic;
@@ -941,8 +1180,16 @@ void main() {
 
     vec3 normalFromMap = DecodeTangentNormal(texture(normalMap, texCoord));
 
-    mat3 TBN = mat3(T, B, N);
+    float handedness = TangentHandedness(B, dFdx(worldPos), dFdy(worldPos), dFdx(texCoord), dFdy(texCoord));
+    mat3 TBN = mat3(T, B * handedness, N);
     vec3 worldNormal = normalize(TBN * normalFromMap);
+
+    vec3 normalDx = dFdx(worldNormal);
+    vec3 normalDy = dFdy(worldNormal);
+    float normalVariance = min(0.5 * (dot(normalDx, normalDx) + dot(normalDy, normalDy)), 0.18);
+    transmissionRoughness = roughnessValue;
+    float alpha = roughnessValue * roughnessValue;
+    roughnessValue = sqrt(sqrt(clamp(alpha * alpha + normalVariance, 0.0, 1.0)));
 
     vec3 V = normalize(camPos - worldPos);
 
@@ -955,13 +1202,21 @@ void main() {
 
     vec3 emission = texture(emissiveMap, texCoord).rgb * emissive;
 
+    materialAO = texture(aoMap, texCoord).r;
+    coatAmount = clamp(clearcoat, 0.0, 1.0);
+    coatRoughness = clamp(clearcoatRoughness, 0.045, 1.0);
+    transmissionAmount = clamp(transmission, 0.0, 1.0);
+    diffuseShare = 1.0 - transmissionAmount;
+
 #ifdef SHARD_GBUFFER
+    gExtra = vec4(materialAO, coatAmount, coatRoughness, 0.0);
     gAlbedo = vec4(baseColor.rgb, ((hasLightmap ? 1.0 : 0.0) + (useEnvReflections ? 2.0 : 0.0)) / 3.0);
     gNormals = vec4(OctEncode(worldNormal), OctEncode(N));
     gMaterial = vec4(emission, metallicValue);
     gBaked = vec4(bakedIrradiance, roughnessValue);
     if (IsVertexDebugView())
         gAlbedo.rgb = VertexDebugColor(hasLightmap);
+    gAlbedo.rgb = LinearToSRGB(gAlbedo.rgb);
     return;
 #else
     if (IsVertexDebugView()) {

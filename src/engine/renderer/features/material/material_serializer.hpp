@@ -12,5 +12,6 @@ namespace Shard::Engine::Rendering{
 namespace Shard::Engine::Serialization{
 
     std::shared_ptr<Rendering::Material> DeserializeMaterial(const Filesystem::Path path);
+    std::shared_ptr<Rendering::Material> DeserializeMaterialSource(const std::string& source);
 
 }

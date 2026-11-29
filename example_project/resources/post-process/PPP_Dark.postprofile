@@ -22,14 +22,14 @@
   },
   "colorAdjustments": {
     "postExposure": 0.0,
-    "contrast": 10.0,
+    "contrast": 1.0,
     "colorFilter": [
       1.0,
       1.0,
       1.0
     ],
     "hueShift": 0.0,
-    "saturation": 2.0,
+    "saturation": 100.0,
     "enabled": false
   },
   "whiteBalance": {
@@ -38,22 +38,22 @@
     "tint": 0.0
   },
   "channelMixer": {
-    "enabled": false,
     "red": [
-      1.0,
-      0.0,
-      0.0
+      0.5,
+      0.5,
+      0.5
     ],
     "green": [
-      0.0,
-      1.0,
-      0.0
+      0.5,
+      0.5,
+      0.5
     ],
     "blue": [
-      0.0,
-      0.0,
-      1.0
-    ]
+      0.5,
+      0.5,
+      0.5
+    ],
+    "enabled": false
   },
   "splitToning": {
     "enabled": false,
@@ -146,7 +146,7 @@
     "enabled": false
   },
   "sharpen": {
-    "intensity": 0.0,
+    "intensity": 1.0,
     "enabled": false
   },
   "depthOfField": {
@@ -157,7 +157,7 @@
     "enabled": false
   },
   "motionBlur": {
-    "intensity": 0.1,
+    "intensity": 1.0,
     "samples": 12.0,
     "enabled": false
   },

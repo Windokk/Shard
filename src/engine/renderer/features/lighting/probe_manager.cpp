@@ -742,15 +742,16 @@ namespace Shard::Engine::Rendering {
             // Bounce source is the published atlas, one hop per frame. Units 40/41 must match probe_trace.comp.
             slot.publishedAtlas->Bind(40);
             slot.publishedDistanceAtlas->Bind(41);
-            if (m_SkyIrradiance)
-                m_SkyIrradiance->Bind(46);
+            if (m_SkyRadiance)
+                m_SkyRadiance->Bind(46);
 
             m_TraceShader->SetInt("uProbeCount", (int)slot.probeCount);
             m_TraceShader->SetInt("uTileSize", (int)slot.tileSize);
             m_TraceShader->SetInt("uAtlasProbesPerRow", (int)slot.atlasProbesPerRow);
             m_TraceShader->SetInt("uAtlasSize", (int)slot.atlasSize);
             m_TraceShader->SetInt("uLightCount", (int)m_FlatLights.size());
-            m_TraceShader->SetBool("uHasSky", m_SkyIrradiance != nullptr);
+            m_TraceShader->SetBool("uHasSky", m_SkyRadiance != nullptr);
+            m_TraceShader->SetFloat("uSkyIntensity", m_SkyIntensity);
             m_TraceShader->SetVec3("uGridOrigin", gridOrigin);
             m_TraceShader->SetVec3("uGridSpacing", gridSpacing);
             m_TraceShader->SetVec3("uProbeCounts", glm::vec3(probeCounts));
@@ -947,9 +948,10 @@ namespace Shard::Engine::Rendering {
             m_LightBuffer->SetData(m_FlatLights.data(), neededSize);
         }
 
-        m_SkyIrradiance = nullptr;
+        m_SkyRadiance = nullptr;
+        m_SkyIntensity = renderer->GetSnapshot().environment.skyIntensity;
         if (const auto& sky = renderer->GetSnapshot().environment.skybox)
-            m_SkyIrradiance = sky->GetIrradiance();
+            m_SkyRadiance = sky->GetPrefilter();
 
         if (m_Bake.active)
             StepBake(renderer);

@@ -488,6 +488,8 @@ namespace Shard::Engine::Plugins {
             locked.insert(id);
             const PluginRecord* r = nullptr;
             for (const auto& rec : m_Records) if (rec->manifest.id == id) r = rec.get();
+            if (!r && std::any_of(m_Rejections.begin(), m_Rejections.end(), [&](const Rejection& x) { return x.id == id && x.kind == Rejection::Kind::WrongHost; }))
+                continue;
             if (!r || !r->IsLive()) { problems.push_back("'" + id + "' is locked but was not loaded"); continue; }
             const std::string version = e.value("version", std::string());
             if (version != r->manifest.version.ToString()) {

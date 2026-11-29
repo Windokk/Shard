@@ -75,7 +75,7 @@ namespace Shard::Engine::Rendering{
         texSpecs.wrapT = TextureWrap::ClampEdge;
         texSpecs.wrapR = TextureWrap::ClampEdge;
         texSpecs.generateMips = false;
-        texSpecs.internalFormat = TextureInternalFormat::RG;
+        texSpecs.internalFormat = TextureInternalFormat::RG16F;
         texSpecs.width = 512;
         texSpecs.height = 512;
 

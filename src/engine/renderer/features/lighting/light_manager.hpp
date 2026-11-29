@@ -14,7 +14,9 @@ namespace Shard::Engine::Rendering {
     enum LightType : uint8_t{
         Directional = 0,
         Point = 1,
-        Spot = 2
+        Spot = 2,
+        Rect = 3,
+        Disc = 4
     };
 
     // Dynamic: real time only. Stationary: real time plus baked bounce. Static: fully baked, a lightmapped surface skips it in real time.

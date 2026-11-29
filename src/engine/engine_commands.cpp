@@ -506,6 +506,16 @@ namespace Shard::Engine::Core {
                 return CommandResult{true, std::string("render.msaa = ") + (on ? "on" : "off")};
             });
 
+        registry.RegisterCommand("render.taa", "render.taa on|off : temporal anti-aliasing of the viewport",
+            [this](const std::vector<std::string>& args) {
+                if (!m_Context.renderer)
+                    return CommandResult{false, "no renderer"};
+                bool on = true;
+                if (args.empty() || !ParseSwitch(args[0], on)) return CommandResult{false, "usage: render.taa on|off"};
+                m_Context.renderer->SetTaaEnabled(on);
+                return CommandResult{true, std::string("render.taa = ") + (on ? "on" : "off")};
+            });
+
         registry.RegisterCommand("memory.report", "memory.report : what the engine's allocators still hold (needs memory.track)",
             [](const std::vector<std::string>&) {
                 const MemoryTracker& tracker = MemoryTracker::Get();

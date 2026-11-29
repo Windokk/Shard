@@ -11,6 +11,8 @@ static EnumDescriptor LightType_descriptor = {
         { 0, "Directional" },
         { 1, "Point" },
         { 2, "Spot" },
+        { 3, "Rect" },
+        { 4, "Disc" },
     },
     sizeof(Rendering::LightType)
 };
@@ -21,7 +23,7 @@ inline FieldInfo Light_lightType_info = {
     offsetof(Shard::Engine::Objects::Components::Light, lightType),
     Editable,
     0, 0,
-    "Directional, point or spot",
+    "Directional, point, spot, or a rectangle or disc area light facing forward",
     nullptr,
     &LightType_descriptor,
     &CopyConstruct<Rendering::LightType>,
@@ -52,6 +54,36 @@ inline FieldInfo Light_radius_info = {
     Editable,
     0, 0,
     "Distance at which the light stops having an effect, point and spot lights",
+    nullptr,
+    nullptr,
+    &CopyConstruct<float>,
+    &Assign<float>,
+    &Destroy<float>,
+    &Equals<float>
+};
+
+inline FieldInfo Light_width_info = {
+    "width",
+    TypeID::Float,
+    offsetof(Shard::Engine::Objects::Components::Light, width),
+    Editable,
+    0.01f, 100.0f,
+    "Width of a rectangle area light, diameter of a disc one",
+    nullptr,
+    nullptr,
+    &CopyConstruct<float>,
+    &Assign<float>,
+    &Destroy<float>,
+    &Equals<float>
+};
+
+inline FieldInfo Light_height_info = {
+    "height",
+    TypeID::Float,
+    offsetof(Shard::Engine::Objects::Components::Light, height),
+    Editable,
+    0.01f, 100.0f,
+    "Height of a rectangle area light",
     nullptr,
     nullptr,
     &CopyConstruct<float>,
@@ -166,6 +198,8 @@ inline ClassDescriptor Shard::Engine::Objects::Components::Light::descriptor = {
         &Light_lightType_info,
         &Light_intensity_info,
         &Light_radius_info,
+        &Light_width_info,
+        &Light_height_info,
         &Light_color_info,
         &Light_outerCutoff_info,
         &Light_innerCutoff_info,

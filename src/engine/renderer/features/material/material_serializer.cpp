@@ -27,8 +27,11 @@ namespace Shard::Engine::Serialization{
             return nullptr; 
         }
 
-        std::string src = path.ReadFile();
+        return DeserializeMaterialSource(path.ReadFile());
+    }
 
+    std::shared_ptr<Material> DeserializeMaterialSource(const std::string& src)
+    {
         try {
             json data = json::parse(src);
 
@@ -66,6 +69,11 @@ namespace Shard::Engine::Serialization{
             PipelineSpecifications pipelineSpecs{shader};
             if(doubleSided)
                 pipelineSpecs.cullMode = CullMode::None;
+            if(renderMode == Opacity::Translucent){
+                pipelineSpecs.blending = true;
+                pipelineSpecs.srcBlend = BlendFactor::SrcAlpha;
+                pipelineSpecs.dstBlend = BlendFactor::OneMinusSrcAlpha;
+            }
 
             std::shared_ptr<Material> mat = Material::Create(shader, Core::GetEngine().GetRenderContext()->GetOrAddPipeline(pipelineSpecs), data["recievesShadows"], renderMode);
             if(!mat)
@@ -128,7 +136,7 @@ namespace Shard::Engine::Serialization{
 
             return mat;
 
-        } catch (const json::parse_error& e) {
+        } catch (const json::exception& e) {
             DEBUG_ERROR("JSON parse error: " + (std::string)e.what());
             return nullptr;
         }

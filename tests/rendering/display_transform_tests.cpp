@@ -34,7 +34,7 @@ TEST(DisplayTransform, SRGBCurveClamps) {
 }
 
 TEST(DisplayTransform, TonemappersAreMonotonicAndBounded) {
-    for (Tonemapper t : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard })
+    for (Tonemapper t : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard, Tonemapper::AgX })
     {
         float previous = -1.0f;
         for (float x = 0.0f; x <= 64.0f; x += 0.05f)
@@ -52,7 +52,7 @@ TEST(DisplayTransform, TonemappersAreMonotonicAndBounded) {
 }
 
 TEST(DisplayTransform, BlackStaysBlack) {
-    for (Tonemapper t : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard })
+    for (Tonemapper t : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard, Tonemapper::AgX })
     {
         const glm::vec3 black = DisplayTransform(glm::vec3(0.0f), DisplaySettings{ t, 0.0f });
         EXPECT_LT(black.x + black.y + black.z, 0.01f) << TonemapperName(t);
@@ -107,7 +107,7 @@ TEST(DisplayTransform, AcesMapsMidGrey) {
 }
 
 TEST(DisplayTransform, TonemapperNamesRoundTrip) {
-    for (Tonemapper t : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard })
+    for (Tonemapper t : { Tonemapper::None, Tonemapper::ACES, Tonemapper::Neutral, Tonemapper::Reinhard, Tonemapper::AgX })
     {
         Tonemapper parsed = Tonemapper::None;
         ASSERT_TRUE(ParseTonemapper(TonemapperName(t), parsed));

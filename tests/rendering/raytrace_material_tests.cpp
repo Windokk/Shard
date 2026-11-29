@@ -17,6 +17,8 @@ namespace {
     class FakeMaterial : public Material
     {
         public:
+            explicit FakeMaterial(Opacity opacity = Opacity::Opaque) { m_Opacity = opacity; }
+
             void SetScalarParameter(const std::string& name, const NumericValue& value) override { scalars[name] = value; }
             void SetTextureParameter(const std::string& name, uint64_t texture) override { textures[name] = texture; }
 
@@ -49,9 +51,11 @@ TEST(RaytraceMaterial, StrideMatchesStd430)
 
 TEST(RaytraceMaterial, FlagsMatchShader)
 {
-    // raytracing_types.glsl: uvec2 emissiveTex at 80, uint flags at 88, the last 8 bytes before the stride.
+    // raytracing_types.glsl: uvec2 emissiveTex at 80, uint flags at 88, then the two vec4 of the transmission.
     EXPECT_EQ(offsetof(GPUMaterial, flags), 88u);
-    EXPECT_EQ(sizeof(GPUMaterial), 96u);
+    EXPECT_EQ(offsetof(GPUMaterial, glass), 96u);
+    EXPECT_EQ(offsetof(GPUMaterial, attenuation), 112u);
+    EXPECT_EQ(sizeof(GPUMaterial), 128u);
 }
 
 TEST(RaytraceMaterial, DoubleSidedMaterialIsFlagged)
@@ -126,4 +130,22 @@ TEST(RaytraceMaterial, EmissiveBitIndependent)
     EXPECT_EQ(withEmissive.textureFlags, withoutEmissive.textureFlags | GPUMaterialTexEmissive);
     EXPECT_EQ(withEmissive.emissiveTex, glm::uvec2(5, 0));
     EXPECT_EQ(withEmissive.normalTex, glm::uvec2(4, 0));
+}
+
+TEST(RaytraceMaterial, OnlyTranslucentMaterialsTransmit)
+{
+    auto glass = std::make_shared<FakeMaterial>(Opacity::Translucent);
+    glass->SetScalarParameter("transmission", 1.0f);
+    glass->SetScalarParameter("thickness", 0.5f);
+    glass->SetScalarParameter("ior", 1.33f);
+    EXPECT_TRUE(glass->IsTransmissive());
+
+    const GPUMaterial gm = ExtractMaterial(glass);
+    EXPECT_EQ(gm.glass, glm::vec4(1.0f, 0.5f, 0.0f, 0.0f));
+    EXPECT_FLOAT_EQ(gm.ior, 1.33f);
+
+    auto opaque = std::make_shared<FakeMaterial>();
+    opaque->SetScalarParameter("transmission", 1.0f);
+    EXPECT_FALSE(opaque->IsTransmissive());
+    EXPECT_EQ(ExtractMaterial(opaque).glass.x, 0.0f);
 }

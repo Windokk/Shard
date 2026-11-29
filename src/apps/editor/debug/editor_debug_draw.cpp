@@ -17,6 +17,7 @@
 #include "engine/physics/physics_body.hpp"
 #include "engine/physics/physics_manager.hpp"
 #include "engine/renderer/components/probe_volume.hpp"
+#include "engine/renderer/components/light_component.hpp"
 #include "engine/renderer/components/reflection_probe.hpp"
 #include "engine/renderer/components/volume.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
@@ -382,13 +383,19 @@ namespace Shard::Editor::Debug{
         entry.submitted = false;
     }
 
-    void EditorDebugDraw::VisitActor(Engine::Objects::Actor& actor)
+    void EditorDebugDraw::VisitActor(Engine::Objects::Actor& actor, const std::unordered_set<int>& selectedActors)
     {
-        if(actor.transform)
+        const bool selected = selectedActors.count(actor.GetID().GetAsInt()) > 0;
+        // The collision highlight compares one actor with all the others, whose shapes it therefore needs.
+        const bool highlighting = !CollisionDebugState::Get().highlight.expired();
+
+        if(actor.transform && (selected || highlighting))
         {
             for(const std::shared_ptr<Components::Component>& comp : actor.GetComponents())
             {
                 if(!comp || !comp->Active())
+                    continue;
+                if(!selected && !std::dynamic_pointer_cast<Components::PhysicsBody>(comp))
                     continue;
 
                 const uint32_t ownerID = (uint32_t)actor.GetComponentIDInWorld(comp->GetLocalId());
@@ -454,6 +461,27 @@ namespace Shard::Editor::Debug{
                         const glm::mat4 localOffset = glm::translate(glm::mat4(1.0f), body->GetShapeOffset(i)) * glm::mat4_cast(body->GetShapeRotation(i));
 
                         Show(DebugLayer::Physics, ownerID, (uint32_t)i, objectID, spec, world * localOffset);
+                    }
+                }
+                else if(auto light = std::dynamic_pointer_cast<Components::Light>(comp))
+                {
+                    const bool disc = light->lightType == Engine::Rendering::LightType::Disc;
+                    if(disc || light->lightType == Engine::Rendering::LightType::Rect)
+                    {
+                        ShapeSpec outline;
+                        glm::mat4 model = glm::translate(glm::mat4(1.0f), actor.transform->GetWorldPosition()) * glm::mat4_cast(actor.transform->GetWorldRotationQuat());
+                        if(disc)
+                        {
+                            outline.kind = ShapeKind::VolumeCylinder;
+                            outline.halfExtent = glm::vec3(light->width * 0.5f, 0.005f, light->width * 0.5f);
+                            model = glm::rotate(model, glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+                        }
+                        else
+                        {
+                            outline.kind = ShapeKind::Box;
+                            outline.halfExtent = glm::vec3(light->width * 0.5f, light->height * 0.5f, 0.005f);
+                        }
+                        Show(DebugLayer::Volumes, ownerID, kVolumeBoxSlot, objectID, outline, model);
                     }
                 }
                 else if(std::dynamic_pointer_cast<Components::GravityField>(comp))
@@ -563,11 +591,11 @@ namespace Shard::Editor::Debug{
         for(Engine::Core::ObjectID childID : actor.GetChildrenID(false))
         {
             if(auto child = std::dynamic_pointer_cast<Engine::Objects::Actor>(actor.GetChild(childID)))
-                VisitActor(*child);
+                VisitActor(*child, selectedActors);
         }
     }
 
-    void EditorDebugDraw::Update()
+    void EditorDebugDraw::Update(const std::unordered_set<int>& selectedActors)
     {
         if(!m_Material)
             return;
@@ -585,7 +613,7 @@ namespace Shard::Editor::Debug{
             for(auto& [id, root] : world->GetRootActors())
             {
                 if(root)
-                    VisitActor(*root);
+                    VisitActor(*root, selectedActors);
             }
         }
 

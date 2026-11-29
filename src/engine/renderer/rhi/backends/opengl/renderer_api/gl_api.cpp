@@ -416,6 +416,11 @@ namespace Shard::Engine::Rendering{
                 }
             }
 
+            const bool alphaTest = pass->alphaTestMasked && !command.fullscreenTri && command.material && command.material->GetOpacity() == Opacity::Masked;
+            if(alphaTest)
+                if(std::shared_ptr<Pipeline> tested = pipeline->GetVariant("ALPHA_TEST"))
+                    pipeline = tested;
+
             // A posed skinned mesh : the variant of the shader that skins the vertices from the bone palette
             if(command.skin)
                 if(std::shared_ptr<Pipeline> skinned = pipeline->GetVariant("SKINNED"))
@@ -428,7 +433,7 @@ namespace Shard::Engine::Rendering{
             std::shared_ptr<GLShader> glShader = std::static_pointer_cast<GLShader>(pipeline->GetSpecifications().shader);
             GLuint program = glShader->GetProgram();
 
-            const Material* drawMaterial = pass->overridePipeline ? nullptr : command.material.get();
+            const Material* drawMaterial = pass->overridePipeline && !alphaTest ? nullptr : command.material.get();
             const bool sameAsLastDraw = !command.fullscreenTri
                 && m_LastDraw.pass == pass.get()
                 && m_LastDraw.pipeline == pipeline.get()
@@ -468,6 +473,13 @@ namespace Shard::Engine::Rendering{
             if(command.skin)
                 pipeline->GetSpecifications().shader->SetInt("uBoneOffset", int(command.skin->gpuOffset));
 
+            if(pass->motionVectors && !command.fullscreenTri)
+            {
+                pipeline->GetSpecifications().shader->SetMat4("previousModel", command.hasPreviousModel ? command.previousModelMatrix : command.modelMatrix);
+                if(command.skin)
+                    pipeline->GetSpecifications().shader->SetInt("uPrevBoneOffset", int(command.skin->previousGpuOffset));
+            }
+
             if(command.bindCameraState && GLStateCache::NeedsPassGlobalsUpdate(program, GLStateCache::PassGlobalsKind::Camera)){
                 RenderView currentView;
                 if (m_Scene->GetCurrentView(currentView)) {
@@ -481,6 +493,8 @@ namespace Shard::Engine::Rendering{
             }
             else if(pass->overridePipeline){
                 BindPassData(pass, pipeline);
+                if(alphaTest)
+                    BindMaterial(command.material, pipeline->GetSpecifications().shader);
             }
             else{
                 m_Scene->BindMaterialScene(command.material);
@@ -575,6 +589,12 @@ namespace Shard::Engine::Rendering{
     {
         if (GLAD_GL_VERSION_4_3 || GLAD_GL_KHR_debug)
             glPopDebugGroup();
+    }
+
+    void GLRendererAPI::WaitForGPU()
+    {
+        SHARD_ASSERT_GRAPHICS_THREAD();
+        glFinish();
     }
 
     void GLRendererAPI::MemoryBarrier(MemoryBarrierBit barriers)

@@ -50,7 +50,7 @@ namespace Shard::Editor::Core {
         bool plugins = false;
     };
 
-    enum class EditorTheme : int { Shard = 0, Dark = 1, Light = 2, Classic = 3 };
+    enum class EditorTheme : int { Shard = 0, Dark = 1, Light = 2, Classic = 3, Unreal = 4, Unity = 5 };
 
     struct STRUCT() AppearancePreferences{
         EditorTheme theme = EditorTheme::Shard;

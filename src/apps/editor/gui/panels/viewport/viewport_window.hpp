@@ -49,6 +49,7 @@ namespace Shard::Editor::GUI {
             void DrawObjectGizmo();
             void DrawCollisionOverlay(bool gameView);
             void DrawConstraintGizmos();
+            void DrawCameraGizmos();
             void HandleAssetDrop();
             void ShowFrameStats();
             void ShowCamSettings();

@@ -25,6 +25,7 @@
 #include <functional>
 #include <tuple>
 #include <string>
+#include <optional>
 
 #include "engine/audio/audio_source.hpp"
 #include "engine/audio/audio_listener.hpp"
@@ -495,7 +496,7 @@ namespace Shard::Editor::GUI{
         return changed;
     }
 
-    static bool DrawAssetField(const std::string& id, Filesystem::AssetID& value, AssetBrowser* browser, const char* onlyExtension = nullptr);
+    static bool DrawAssetField(const std::string& id, Filesystem::AssetID& value, AssetBrowser* browser, std::optional<Filesystem::Type> expected, const char* extensions = nullptr);
 
     template<class Row>
     static bool DrawMeshShapeFields(PhysicsBody& body, size_t index, Row&& row)
@@ -506,7 +507,7 @@ namespace Shard::Editor::GUI{
         Physics::PhysicsManager* physics = Engine::Core::GetEngine().GetPhysicsManager();
 
         row("Mesh");
-        changed |= DrawAssetField("##MeshAsset", p.mesh, nullptr, ".fbx");
+        changed |= DrawAssetField("##MeshAsset", p.mesh, nullptr, Filesystem::Type::T_MODEL);
         if (p.mesh.GetAsInt() == 0)
         {
             ImGui::TableNextRow();
@@ -1463,7 +1464,22 @@ namespace Shard::Editor::GUI{
         return removeRequested;
     }
 
-    static bool DrawAssetField(const std::string& id, Filesystem::AssetID& value, AssetBrowser* browser, const char* onlyExtension)
+    static std::optional<Filesystem::Type> ExpectedAssetType(const FieldInfo* field, const std::shared_ptr<Component>& comp)
+    {
+        const std::string_view name = field->name;
+        if (std::dynamic_pointer_cast<Engine::Objects::Components::Model>(comp))
+        {
+            if (name == "mesh")
+                return Filesystem::Type::T_MODEL;
+            if (name == "materials")
+                return Filesystem::Type::T_MATERIAL;
+        }
+        if (std::dynamic_pointer_cast<Engine::Objects::Components::AudioSource>(comp) && name == "assetID")
+            return Filesystem::Type::T_SOUND;
+        return std::nullopt;
+    }
+
+    static bool DrawAssetField(const std::string& id, Filesystem::AssetID& value, AssetBrowser* browser, std::optional<Filesystem::Type> expected, const char* extensions)
     {
         auto* manager = Engine::Core::GetEngine().GetAssetIDManager();
         if (!manager)
@@ -1471,6 +1487,15 @@ namespace Shard::Editor::GUI{
 
         std::shared_ptr<Filesystem::AssetInfos> current = manager->GetAssetFromID(value);
         const std::string currentName = current ? current->baseInfos.nameInProject : std::string();
+        if (!expected && current)
+            expected = current->baseInfos.type;
+
+        auto accepts = [&](const Filesystem::AssetInfos& info)
+        {
+            if (expected && info.baseInfos.type != *expected)
+                return false;
+            return !extensions || !extensions[0] || MatchesAssetFilter(info.baseInfos.nameInProject, extensions);
+        };
 
         auto resolve = [&](const std::string& name) -> std::shared_ptr<Filesystem::AssetInfos>
         {
@@ -1479,9 +1504,7 @@ namespace Shard::Editor::GUI{
             auto info = manager->GetAssetFromID(manager->GetIDFromNameInProject(name));
             if (!info || info->baseInfos.nameInProject != name || info->baseInfos.isDirectory)
                 return nullptr;
-            if (current && info->baseInfos.type != current->baseInfos.type)
-                return nullptr;
-            if (onlyExtension && !HasExtension(info->baseInfos.nameInProject, onlyExtension))
+            if (!accepts(*info))
                 return nullptr;
             return info;
         };
@@ -1558,9 +1581,7 @@ namespace Shard::Editor::GUI{
                 {
                     if (!info || info->baseInfos.isDirectory || info->baseInfos.nameInProject.empty())
                         continue;
-                    if (current && info->baseInfos.type != current->baseInfos.type)
-                        continue;
-                    if (onlyExtension && !HasExtension(info->baseInfos.nameInProject, onlyExtension))
+                    if (!accepts(*info))
                         continue;
 
                     int score = 0;
@@ -1808,7 +1829,7 @@ namespace Shard::Editor::GUI{
             case TypeID::Asset:
             {
                 Filesystem::AssetID* asset = static_cast<Filesystem::AssetID*>(value);
-                if (asset && DrawAssetField(id, *asset, assetBrowser))
+                if (asset && DrawAssetField(id, *asset, assetBrowser, ExpectedAssetType(field, comp), field->assetFilter))
                 {
                     FieldChangedEvent evt{ field };
                     comp->OnFieldChanged(evt); MarkWorldDirty();

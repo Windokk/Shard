@@ -18,7 +18,14 @@ bool IntersectAABB(vec3 ro, vec3 invRd, vec3 boundsMin, vec3 boundsMax, float ma
 
 bool CulledFace(uint triIdx, float det)
 {
-    return det < 0.0 && (materials[uint(triAttrib[triIdx].uvMatID.w)].flags & MAT_DOUBLE_SIDED_BIT) == 0u;
+    #ifdef SHARD_HIT_BACKFACES
+    return false;
+#endif
+    if (det >= 0.0)
+        return false;
+    uint material = uint(triAttrib[triIdx].uvMatID.w);
+    // A solid transmissive body needs its far side : rays inside it have to leave through it.
+    return (materials[material].flags & MAT_DOUBLE_SIDED_BIT) == 0u && materials[material].glass.x * materials[material].glass.y <= 0.0;
 }
 
 bool IntersectTriangle(vec3 ro, vec3 rd, uint triIdx, inout float closestT, out vec2 outBary)
@@ -74,7 +81,7 @@ bool IntersectTriangleAny(vec3 ro, vec3 rd, uint triIdx, float maxT)
 
     // Both faces block a shadow ray: the sun's shadow maps draw both sides (Double-sided Casters).
     float t = dot(e2, q) * invDet;
-    return t > 1e-4 && t < maxT;
+    return t > 1e-4 && t < maxT && materials[uint(triAttrib[triIdx].uvMatID.w)].glass.x < 0.5;
 }
 
 // Fixed stack. Writing past a local array is UB and was seen hanging the driver, so pushes and iterations are capped as a safety net.

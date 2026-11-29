@@ -99,6 +99,7 @@ namespace Shard::Engine::Rendering {
 
                 std::vector<LightData> lights;
                 std::shared_ptr<Cubemap> sky;
+                float skyIntensity = 1.0f;
 
                 std::future<Raytracing::RaytraceScene> sceneFuture;
 

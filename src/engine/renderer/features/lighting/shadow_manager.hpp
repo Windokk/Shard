@@ -65,7 +65,7 @@ namespace Shard::Engine::Rendering {
 
         void UnregisterLight(int lightIndex);
 
-        void BindShadowMaps(std::shared_ptr<Shard::Engine::Rendering::Material> material);
+        void BindShadowMaps(std::shared_ptr<Shard::Engine::Rendering::Material> material, bool pointLights = true);
 
         std::vector<std::string> GetAllShadowPasses() {
             std::vector<std::string> passes;
