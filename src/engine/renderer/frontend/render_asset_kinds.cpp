@@ -3,6 +3,10 @@
 #include "engine/assets/resources_manager.hpp"
 #include "engine/assets/serialization/material/material_asset_refs.hpp"
 #include "engine/core/diagnostics/logger.hpp"
+#include "engine/platform/filesystem/io_scheduler.hpp"
+
+#include "engine/renderer/features/streaming/asset_streamer.hpp"
+#include "engine/renderer/features/streaming/streaming_policy.hpp"
 
 #include "engine/renderer/features/material/material_serializer.hpp"
 
@@ -40,19 +44,80 @@ namespace Shard::Engine::Rendering{
             // A skinned model brings its joints and weights to the GPU, which skins it (AddGpuSkin)
             mesh->CreateFromData(AddGpuSkin(data));
             mesh->SetSkin(data.skin);
+            if(AssetStreamer::MeshesEnabled())
+                AssetStreamer::Get().RegisterMesh(mesh, path.GetNativePath());
 
             return mesh;
         }
 
-        std::shared_ptr<Texture2D> LoadTexture(const Filesystem::Path &path, bool srgb)
+        struct PreparedTexture
         {
-            const TextureImportSettings settings = LoadTextureSettings(path);
+            TextureDecodeResult data;
+            std::string streamFile;
+            TextureCache::FileLayout layout;
+            uint32_t residentMip = 0;
+        };
 
-            TextureSpecifications specs = {};
+        bool FindStreamSource(const Filesystem::Path &path, bool srgb, PreparedTexture &out)
+        {
+            out.streamFile = FindStreamFile(path, srgb);
+            return !out.streamFile.empty() && TextureCache::ReadLayout(out.streamFile, out.layout) &&
+                   std::max(out.layout.width, out.layout.height) >= AssetStreamer::MinStreamedSide() && out.layout.mipSizes.size() > 1;
+        }
+
+        PreparedTexture PrepareTexture(const Filesystem::Path &path, const TextureImportSettings &settings, bool srgb, unsigned threads, bool stream)
+        {
+            PreparedTexture prepared;
+            TextureSpecifications specs;
+            ApplyTextureSettings(settings, specs);
+            stream = stream && specs.generateMips && AssetStreamer::TexturesEnabled();
+
+            if(stream && FindStreamSource(path, srgb, prepared))
+            {
+                const uint32_t tail = std::max(Streaming::MipForSide(prepared.layout.width, prepared.layout.height, AssetStreamer::ResidentTailSide()),
+                                               MipsToSkip(prepared.layout.width, prepared.layout.height));
+                const uint32_t mip = std::min<uint32_t>(tail, uint32_t(prepared.layout.mipSizes.size()) - 1);
+                const Core::Platform::IOResult read = Core::Platform::ReadFileRange(prepared.streamFile, prepared.layout.mipOffsets[mip], 0);
+                auto image = std::make_shared<CompressedImage>();
+                if(read.ok && TextureCache::DeserializeTail(read.data.data(), read.data.size(), prepared.layout, mip, *image))
+                {
+                    prepared.data.success = true;
+                    prepared.data.width = int(image->width);
+                    prepared.data.height = int(image->height);
+                    prepared.data.compressed = std::move(image);
+                    prepared.residentMip = mip;
+                    return prepared;
+                }
+            }
+
+            prepared.data = DecodeTextureFileForUpload(path, settings, threads, srgb);
+            if(stream && prepared.data.success && prepared.data.compressed && FindStreamSource(path, srgb, prepared))
+                prepared.residentMip = MipsToSkip(prepared.layout.width, prepared.layout.height);
+            else
+                prepared.streamFile.clear();
+            return prepared;
+        }
+
+        std::shared_ptr<Texture2D> FinishTexture(const PreparedTexture &prepared, const TextureImportSettings &settings, bool srgb)
+        {
+            TextureSpecifications specs;
+            specs.internalFormat = prepared.data.format;
+            specs.width = prepared.data.width;
+            specs.height = prepared.data.height;
             specs.srgb = srgb;
             ApplyTextureSettings(settings, specs);
-            TextureDecodeResult decoded = DecodeTextureFileForUpload(path, settings, std::max(1u, std::thread::hardware_concurrency() / 2), srgb);
-            return Texture2D::Create(specs, decoded);
+
+            std::shared_ptr<Texture2D> texture = Texture2D::Create(specs, prepared.data);
+            if(texture && !prepared.streamFile.empty())
+                AssetStreamer::Get().RegisterTexture(texture, prepared.streamFile, prepared.layout, prepared.residentMip);
+            return texture;
+        }
+
+        std::shared_ptr<Texture2D> LoadTexture(const Filesystem::Path &path, bool srgb, bool stream)
+        {
+            const TextureImportSettings settings = LoadTextureSettings(path);
+            const PreparedTexture prepared = PrepareTexture(path, settings, srgb, std::max(1u, std::thread::hardware_concurrency() / 2), stream);
+            return FinishTexture(prepared, settings, srgb);
         }
 
         std::shared_ptr<EnvironmentMap> LoadEnvMap(const Filesystem::Path &path)
@@ -102,10 +167,12 @@ namespace Shard::Engine::Rendering{
                 if(!data->success)
                     return nullptr;
 
-                return [&resources, pathInProject, data](){
+                return [&resources, pathInProject, data, source = file.GetNativePath()](){
                     std::shared_ptr<Mesh> mesh = Mesh::Create();
                     mesh->CreateFromData(AddGpuSkin(*data));
                     mesh->SetSkin(data->skin);
+                    if(AssetStreamer::MeshesEnabled())
+                        AssetStreamer::Get().RegisterMesh(mesh, source);
                     resources.Adopt(AssetKind::Mesh, pathInProject, mesh);
                 };
             };
@@ -118,30 +185,23 @@ namespace Shard::Engine::Rendering{
             const AssetKind kind = srgb ? AssetKind::ColorTexture : AssetKind::Texture;
 
             AssetKindInfo info;
-            info.load = [srgb](const std::string&, const Filesystem::AssetInfos& infos) -> std::shared_ptr<void> { return LoadTexture(infos.baseInfos.path, srgb); };
+            info.load = [srgb](const std::string&, const Filesystem::AssetInfos& infos) -> std::shared_ptr<void> { return LoadTexture(infos.baseInfos.path, srgb, true); };
             info.setAssetID = AssetIDSetter<Texture2D>();
             info.reload = [srgb](void* existing, const std::string&, const Filesystem::AssetInfos& infos) -> bool {
-                std::shared_ptr<Texture2D> fresh = LoadTexture(infos.baseInfos.path, srgb);
+                std::shared_ptr<Texture2D> fresh = LoadTexture(infos.baseInfos.path, srgb, false);
                 if(!fresh)
                     return false;
+                AssetStreamer::Get().Forget(static_cast<Texture2D*>(existing));
                 return OnGraphicsThread([&]() -> bool { return static_cast<Texture2D*>(existing)->SwapContents(*fresh); });
             };
             info.prefetch = [kind, srgb](ResourcesManager& resources, const std::string& pathInProject, const Filesystem::Path& file) -> std::function<void()> {
                 const TextureImportSettings settings = LoadTextureSettings(file);
-                auto data = std::make_shared<TextureDecodeResult>(DecodeTextureFileForUpload(file, settings, 1, srgb));
-                if(!data->success)
+                auto prepared = std::make_shared<PreparedTexture>(PrepareTexture(file, settings, srgb, 1, true));
+                if(!prepared->data.success)
                     return nullptr;
 
-                return [&resources, kind, srgb, pathInProject, data, settings](){
-                    TextureSpecifications specs;
-                    specs.internalFormat = data->format;
-                    specs.width = data->width;
-                    specs.height = data->height;
-                    specs.srgb = srgb;
-                    ApplyTextureSettings(settings, specs);
-
-                    std::shared_ptr<Texture2D> texture = Texture2D::Create(specs, *data);
-                    resources.Adopt(kind, pathInProject, texture);
+                return [&resources, kind, srgb, pathInProject, prepared, settings](){
+                    resources.Adopt(kind, pathInProject, FinishTexture(*prepared, settings, srgb));
                 };
             };
             resources.RegisterKind(kind, std::move(info));

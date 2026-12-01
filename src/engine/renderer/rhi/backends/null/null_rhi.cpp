@@ -116,6 +116,8 @@ namespace Shard::Engine::Rendering::Null {
 
     bool NullMesh::ReadBackCPUData(MeshCPUCopy& out)
     {
+        if (!IsResident())
+            return false;
         out.vertices = m_StoredVertices;
         out.indices = m_StoredIndices;
         return true;

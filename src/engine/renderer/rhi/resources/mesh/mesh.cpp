@@ -1,5 +1,6 @@
 #include "mesh.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh_cooked.hpp"
+#include "engine/renderer/rhi/render_thread.hpp"
 
 #include "engine/renderer/rhi/resources/mesh/lightmap_uv.hpp"
 #include "engine/renderer/rhi/backends/opengl/mesh/gl_mesh.hpp"
@@ -751,12 +752,77 @@ namespace Shard::Engine::Rendering{
         return BuildFromInstances(instances, scene->settings.unit_meters, scene, vertexColor);
     }
 
+    void ComputeUVDensities(MeshCPUData& data)
+    {
+        const uint32_t stride = data.layout.GetStride();
+        size_t positionOffset = 0, uvOffset = 0;
+        bool hasPosition = false, hasUV = false;
+        for (const VertexElement& element : data.layout.GetElements())
+        {
+            if (element.name == "aPos") { positionOffset = element.offset; hasPosition = true; }
+            if (element.name == "aTexCoord") { uvOffset = element.offset; hasUV = true; }
+        }
+        if (!hasPosition || !hasUV || stride == 0)
+            return;
+
+        const size_t vertexCount = data.vertices.size() / stride;
+        for (SubMesh& submesh : data.submeshes)
+        {
+            double area = 0.0, uvArea = 0.0;
+            const size_t end = std::min(data.indices.size(), submesh.indexOffset + submesh.indexCount);
+            for (size_t i = submesh.indexOffset; i + 2 < end; i += 3)
+            {
+                glm::vec3 p[3];
+                glm::vec2 t[3];
+                bool valid = true;
+                for (int k = 0; k < 3; k++)
+                {
+                    const uint32_t index = data.indices[i + k];
+                    if (index >= vertexCount) { valid = false; break; }
+                    std::memcpy(&p[k], data.vertices.data() + index * stride + positionOffset, sizeof(glm::vec3));
+                    std::memcpy(&t[k], data.vertices.data() + index * stride + uvOffset, sizeof(glm::vec2));
+                }
+                if (!valid)
+                    continue;
+                area += glm::length(glm::cross(p[1] - p[0], p[2] - p[0]));
+                const glm::vec2 a = t[1] - t[0], b = t[2] - t[0];
+                uvArea += std::abs(a.x * b.y - a.y * b.x);
+            }
+            submesh.uvDensity = area > 0.0 && uvArea > 0.0 ? float(std::sqrt(uvArea / area)) : 0.0f;
+        }
+    }
+
+    MeshCPUData DecodeMeshBytes(const std::vector<uint8_t>& bytes, bool cooked)
+    {
+        MeshCPUData result;
+        if (cooked)
+        {
+            if (!DeserializeMeshData(bytes.data(), bytes.size(), result))
+                return MeshCPUData();
+        }
+        else
+        {
+            ufbx_load_opts opts = { 0 };
+            ufbx_error error;
+            ufbx_scene* scene = ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error);
+            if (!scene)
+                return result;
+            result = BuildMeshCPUDataFromScene(scene);
+            ufbx_free_scene(scene);
+        }
+        ComputeUVDensities(result);
+        return result;
+    }
+
     MeshCPUData DecodeMeshFile(const Filesystem::Path &path)
     {
         MeshCPUData result;
 
         if (LoadCookedMesh(path.GetNativePath(), result))
+        {
+            ComputeUVDensities(result);
             return result;
+        }
         result = MeshCPUData();
 
         ufbx_load_opts opts = { 0 };
@@ -775,8 +841,37 @@ namespace Shard::Engine::Rendering{
             DEBUG_ERROR("No mesh in " + path.full);
 
         ufbx_free_scene(scene);
+        ComputeUVDensities(result);
 
         return result;
+    }
+
+    bool Mesh::Evict()
+    {
+        return OnGraphicsThread([&]() -> bool {
+            if (!IsResident() || m_Skin)
+                return false;
+            m_Resident.store(false, std::memory_order_release);
+            ReleaseBuffers();
+            s_ResidencyRevision.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        });
+    }
+
+    bool Mesh::Restore(const MeshCPUData& data)
+    {
+        if (!data.success || data.layout.GetStride() != m_VertexLayout.GetStride() ||
+            data.vertices.size() != m_VertexCount * m_VertexLayout.GetStride() || data.indices.size() != m_IndexCount)
+            return false;
+
+        return OnGraphicsThread([&]() -> bool {
+            if (IsResident())
+                return true;
+            UploadBuffers(data.vertices, data.indices);
+            m_Resident.store(true, std::memory_order_release);
+            s_ResidencyRevision.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        });
     }
 
     namespace {

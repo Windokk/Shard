@@ -114,6 +114,36 @@ namespace Shard::Engine::Rendering{
         return renderer ? reinterpret_cast<const char*>(renderer) : "Unknown";
     }
 
+    GpuMemory::Status GLRendererAPI::QueryGpuMemory()
+    {
+        SHARD_ASSERT_GRAPHICS_THREAD();
+
+        constexpr GLenum kNumExtensions = 0x821D;
+        constexpr GLenum kTotalAvailableNVX = 0x9048;
+        constexpr GLenum kCurrentAvailableNVX = 0x9049;
+        GLint count = 0;
+        glGetIntegerv(kNumExtensions, &count);
+        GpuMemory::Status status;
+        for (GLint i = 0; i < count; i++)
+        {
+            const GLubyte* name = glGetStringi(GL_EXTENSIONS, GLuint(i));
+            if (name && std::string(reinterpret_cast<const char*>(name)) == "GL_NVX_gpu_memory_info")
+            {
+                GLint total = 0, available = 0;
+                glGetIntegerv(kTotalAvailableNVX, &total);
+                glGetIntegerv(kCurrentAvailableNVX, &available);
+                if (total > 0)
+                {
+                    status.budgetBytes = uint64_t(total) * 1024;
+                    status.usedBytes = uint64_t(total > available ? total - available : 0) * 1024;
+                }
+                break;
+            }
+        }
+        while (glGetError() != GL_NO_ERROR) {}
+        return status;
+    }
+
     uint64_t GLRendererAPI::GetDedicatedVideoMemoryMB()
     {
         SHARD_ASSERT_GRAPHICS_THREAD();
@@ -321,6 +351,9 @@ namespace Shard::Engine::Rendering{
 
     void GLRendererAPI::ExecuteDepthOnlyDraw(const DrawCommand& command)
     {
+        if (command.mesh && !command.mesh->IsResident())
+            return;
+
         {
             SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::StateBinding);
 
@@ -386,6 +419,8 @@ namespace Shard::Engine::Rendering{
     void GLRendererAPI::ExecuteDrawCommand(const DrawCommand &command, const std::shared_ptr<RenderPass> pass)
     {
         SHARD_ASSERT_GRAPHICS_THREAD();
+        if (!command.fullscreenTri && command.mesh && !command.mesh->IsResident())
+            return;
         if (m_Sweep == DepthSweep::Prepass)
         {
             ExecuteDepthOnlyDraw(command);

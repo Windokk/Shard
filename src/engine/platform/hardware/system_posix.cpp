@@ -82,7 +82,7 @@ namespace Shard::Engine::Core::Platform {
     uint64_t QueryDedicatedVideoMemoryMB(const std::string&)
     {
         // The amdgpu driver tells the size of its video memory ; the others have no such file, and the caller falls back on what the graphics API reports.
-        for (int card = 0; card < 4; card++)
+        for (int card = 0; card < 8; card++)
         {
             std::ifstream file("/sys/class/drm/card" + std::to_string(card) + "/device/mem_info_vram_total");
             uint64_t bytes = 0;
@@ -94,20 +94,14 @@ namespace Shard::Engine::Core::Platform {
 
     uint64_t ProcessGpuMemoryUsage()
     {
-        std::ifstream vendorFile("/sys/class/drm/card0/device/vendor");
-        if (!vendorFile.good())
-            return 0;
-
-        std::string vendorHex;
-        vendorFile >> vendorHex;
-        if (vendorHex != "0x1002")
-            return 0;
-
-        uint64_t used = 0;
-        std::ifstream file("/sys/class/drm/card0/device/mem_info_vram_used");
-        if (file.good())
-            file >> used;
-        return used;
+        for (int card = 0; card < 8; card++)
+        {
+            std::ifstream file("/sys/class/drm/card" + std::to_string(card) + "/device/mem_info_vram_used");
+            uint64_t used = 0;
+            if (file.good() && (file >> used) && used > 0)
+                return used;
+        }
+        return 0;
     }
 }
 

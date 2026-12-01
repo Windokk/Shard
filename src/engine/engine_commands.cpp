@@ -13,6 +13,9 @@
 #include "engine/core/diagnostics/profiler.hpp"
 #include "engine/core/jobs/job_system.hpp"
 #include "engine/core/memory/memory_tracker.hpp"
+#include "engine/core/memory/memory_budget.hpp"
+#include "engine/platform/filesystem/io_scheduler.hpp"
+#include "engine/renderer/features/streaming/asset_streamer.hpp"
 #include "engine/renderer/components/camera_manager.hpp"
 #include "engine/renderer/components/render_world_data.hpp"
 #include "engine/renderer/components/probe_volume.hpp"
@@ -471,10 +474,30 @@ namespace Shard::Engine::Core {
             });
 
         registry.RegisterCommand("render.memory", "render.memory : what the engine holds on the GPU (textures, render targets, meshes, buffers) and what the process holds in RAM and video memory",
-            [](const std::vector<std::string>&) {
+            [this](const std::vector<std::string>&) {
                 const double mb = 1024.0 * 1024.0;
+                const Rendering::GpuMemory::Status gpu = m_Context.renderer ? m_Context.renderer->GetGpuMemoryStatus() : Rendering::GpuMemory::Status{Platform::ProcessGpuMemoryUsage(), 0};
                 return CommandResult{true, "GPU, allocated by the engine : " + Rendering::GpuMemory::Report() + "\nProcess : " +
-                                           Fixed(Platform::ProcessMemoryUsage() / mb, 0) + " MB of RAM, " + Fixed(Platform::ProcessGpuMemoryUsage() / mb, 0) + " MB of video memory"};
+                                           Fixed(Platform::ProcessMemoryUsage() / mb, 0) + " MB of RAM, " + Fixed(gpu.usedBytes / mb, 0) + " MB of video memory" +
+                                           (gpu.budgetBytes ? " (the driver's budget : " + Fixed(gpu.budgetBytes / mb, 0) + " MB)" : std::string())};
+            });
+
+        registry.RegisterCommand("streaming.stats", "streaming.stats : the streaming budgets, what is streamed and the state of the IO queues",
+            [this](const std::vector<std::string>&) {
+                const double mb = 1024.0 * 1024.0;
+                const Rendering::AssetStreamer::Stats stats = Rendering::AssetStreamer::Get().GetStats();
+                const Platform::IOSchedulerStats io = Platform::IOScheduler::Get().Stats();
+                uint32_t queued = 0;
+                for (uint32_t count : io.queued) queued += count;
+                const Rendering::GpuMemory::Status gpu = m_Context.renderer ? m_Context.renderer->GetGpuMemoryStatus() : Rendering::GpuMemory::Status{};
+                return CommandResult{true, MemoryBudgets::Report() +
+                    "\nVideo memory : " + (gpu.usedBytes ? Fixed(gpu.usedBytes / mb, 0) + " MB used" : std::string("unknown")) + (gpu.budgetBytes ? " of " + Fixed(gpu.budgetBytes / mb, 0) + " MB" : std::string()) +
+                    "\nTextures : " + std::to_string(stats.textures) + " streamed, " + Fixed(stats.textureBytes / mb, 1) + " MB resident, " +
+                    Fixed(stats.textureWantedBytes / mb, 1) + " MB wanted, " + std::to_string(stats.textureUploads) + " uploads" +
+                    "\nMeshes : " + std::to_string(stats.meshes) + " streamed, " + std::to_string(stats.evictedMeshes) + " out of memory, " +
+                    std::to_string(stats.meshEvictions) + " evictions, " + std::to_string(stats.meshRestores) + " restores" +
+                    "\nIO : " + std::to_string(queued) + " queued, " + std::to_string(io.reading) + " reading, " + std::to_string(io.completed) + " done, " +
+                    std::to_string(io.cancelled) + " cancelled, " + std::to_string(io.failed + stats.failures) + " failed, " + Fixed(io.bytesRead / mb, 1) + " MB read"};
             });
 
         registry.RegisterCommand("thumbnail.test", "thumbnail.test <mesh or material in the project> : renders its asset browser thumbnail now (what the browser does for a visible asset)",

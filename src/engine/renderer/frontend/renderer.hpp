@@ -24,6 +24,7 @@
 #include "engine/renderer/features/sprites/sprite_renderer.hpp"
 #include "engine/assets/project/project.hpp"
 
+#include "engine/renderer/rhi/gpu_memory.hpp"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -181,6 +182,8 @@ bool GetCurrentView(RenderView& out) override;
             std::string GetDriverVersion();
             // 0 : unknown
             uint64_t GetDedicatedVideoMemoryMB();
+            // What the driver says is in use on the GPU (the whole device on OpenGL, this process on Vulkan), refreshed about twice a second ; falls back on the operating system's figure
+            GpuMemory::Status GetGpuMemoryStatus();
             uint32_t GetPassesCount() const { return m_PublishedPassCount; }
             uint32_t GetDrawCallsCount() const { return m_DrawCallsCount; }
             uint32_t GetPrimitivesCount() const { return m_PrimitivesCount; }
@@ -367,5 +370,8 @@ bool GetCurrentView(RenderView& out) override;
             std::atomic<uint32_t> m_VerticesCount{0};
             std::unordered_map<uint64_t, uint32_t> m_CommandRefCount;
             std::atomic<uint64_t> m_ContentEpoch{ 0 };
+            std::atomic<uint64_t> m_GpuMemoryUsed{0};
+            std::atomic<uint64_t> m_GpuMemoryBudget{0};
+            std::atomic<int64_t> m_GpuMemoryStamp{0};
     };
 }

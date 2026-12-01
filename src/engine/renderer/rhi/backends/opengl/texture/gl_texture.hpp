@@ -43,6 +43,7 @@ namespace Shard::Engine::Rendering{
             bool UpdateRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* pixels, uint32_t rowPitchBytes = 0) override;
 
             bool SwapContents(Texture2D& other) override;
+            bool CanReplaceContents() const override { return !HasBindlessHandle(ID); }
 
             uint32_t GetHandle() const override { return ID; }
 

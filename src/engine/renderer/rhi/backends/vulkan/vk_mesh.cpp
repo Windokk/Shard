@@ -79,6 +79,21 @@ namespace Shard::Engine::Rendering {
         CreateBuffers();
     }
 
+    void VKMesh::ReleaseBuffers()
+    {
+        m_Vertex.Destroy();
+        m_Index.Destroy();
+        GpuMemory::Add(GpuMemory::Kind::Mesh, -m_GpuBytes);
+        m_GpuBytes = 0;
+    }
+
+    void VKMesh::UploadBuffers(std::vector<uint8_t> vertices, std::vector<uint32_t> indices)
+    {
+        m_Vertices = std::move(vertices);
+        m_Indices = std::move(indices);
+        CreateBuffers();
+    }
+
     void VKMesh::CreateBuffers()
     {
         SHARD_FORWARD_TO_GRAPHICS_THREAD(CreateBuffers())

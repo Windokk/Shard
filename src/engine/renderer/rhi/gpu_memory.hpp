@@ -23,6 +23,11 @@ namespace Shard::Engine::Rendering {
             }
         }
 
+        struct Status {
+            uint64_t usedBytes = 0;
+            uint64_t budgetBytes = 0;
+        };
+
         inline std::array<std::atomic<int64_t>, size_t(Kind::COUNT)>& Counters()
         {
             static std::array<std::atomic<int64_t>, size_t(Kind::COUNT)> counters{};

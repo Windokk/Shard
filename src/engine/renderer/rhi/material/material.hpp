@@ -5,6 +5,9 @@
 #include <stdexcept>
 #include <memory>
 #include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -27,7 +30,21 @@ namespace Shard::Engine::Rendering {
     class Material {
         public:
 
-            virtual ~Material() = default;
+            Material();
+            Material(const Material& other);
+            virtual ~Material();
+
+            // Every live material that samples `from` samples `to` instead. Main thread, with the graphics thread not drawing (OnGraphicsThread).
+            static void RemapTexture(uint32_t from, uint32_t to);
+
+            std::vector<uint32_t> GetSamplerHandles() const
+            {
+                std::vector<uint32_t> handles;
+                handles.reserve(m_SamplersParameters.size());
+                for (const auto& [name, handle] : m_SamplersParameters)
+                    handles.push_back(handle);
+                return handles;
+            }
 
             virtual void SetScalarParameter(
                 const std::string& name,

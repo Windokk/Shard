@@ -26,6 +26,11 @@ namespace Shard::Engine::Rendering {
 
             bool ReadBackCPUData(MeshCPUCopy& out) override;
 
+        protected:
+
+            void ReleaseBuffers() override;
+            void UploadBuffers(std::vector<uint8_t> vertices, std::vector<uint32_t> indices) override;
+
         private:
 
             void CreateBuffers();

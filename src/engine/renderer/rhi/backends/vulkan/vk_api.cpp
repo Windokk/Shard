@@ -197,6 +197,28 @@ namespace Shard::Engine::Rendering {
         return uint64_t(largest) / (1024 * 1024);
     }
 
+    GpuMemory::Status VKRendererAPI::QueryGpuMemory()
+    {
+        VK::Context& context = VK::Context::Get();
+        if (!context.GetCaps().memoryBudget)
+            return {};
+
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 memory{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        memory.pNext = &budget;
+        vkGetPhysicalDeviceMemoryProperties2(context.GetPhysicalDevice(), &memory);
+
+        GpuMemory::Status status;
+        for (uint32_t i = 0; i < memory.memoryProperties.memoryHeapCount; i++)
+        {
+            if (!(memory.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+                continue;
+            status.usedBytes += budget.heapUsage[i];
+            status.budgetBytes += budget.heapBudget[i];
+        }
+        return status;
+    }
+
     GpuProfiler* VKRendererAPI::GetGpuProfiler()
     {
         if (!m_GpuProfiler && VK::Context::Get().GetCaps().timestamps)

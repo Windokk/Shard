@@ -95,7 +95,7 @@ namespace Shard::Engine::Rendering {
 
     void ProbeManager::RebuildScene(const RenderSnapshot& scene)
     {
-        Raytracing::RaytraceSceneSnapshot snapshot = Raytracing::SceneBuilder::CaptureSnapshot(scene, /*excludeMasked=*/true);
+        Raytracing::RaytraceSceneSnapshot snapshot = Raytracing::SceneBuilder::CaptureSnapshot(scene);
 
         // std::async futures block in their destructor, so park the old build instead of reassigning.
         if (m_PendingSceneBuild.valid())

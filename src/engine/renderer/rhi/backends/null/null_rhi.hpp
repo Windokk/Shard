@@ -149,6 +149,8 @@ namespace Shard::Engine::Rendering::Null {
 
     protected:
         bool ReadBackCPUData(MeshCPUCopy& out) override;
+        void ReleaseBuffers() override { m_StoredVertices.clear(); m_StoredIndices.clear(); }
+        void UploadBuffers(std::vector<uint8_t> vertices, std::vector<uint32_t> indices) override { m_StoredVertices = std::move(vertices); m_StoredIndices = std::move(indices); }
 
     private:
         std::vector<uint8_t> m_StoredVertices;

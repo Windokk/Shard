@@ -64,6 +64,7 @@ nav:
       - Prefabs: concepts/prefabs.md
     - Rendering:
       - Renderer: concepts/renderer.md
+      - Streaming: concepts/streaming.md
       - Display and tonemapping: concepts/display.md
       - Baked lighting: concepts/lightmaps.md
     - World and simulation:

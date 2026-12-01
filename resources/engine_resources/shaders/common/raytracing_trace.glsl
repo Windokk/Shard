@@ -28,6 +28,46 @@ bool CulledFace(uint triIdx, float det)
     return (materials[material].flags & MAT_DOUBLE_SIDED_BIT) == 0u && materials[material].glass.x * materials[material].glass.y <= 0.0;
 }
 
+#ifdef SHARD_ALPHA_TEST
+float AlphaNoise(vec3 ro, vec3 rd, uint triIdx)
+{
+    uvec4 v = uvec4(floatBitsToUint(ro.x) ^ floatBitsToUint(rd.y), floatBitsToUint(ro.y) ^ floatBitsToUint(rd.z), floatBitsToUint(ro.z) ^ floatBitsToUint(rd.x), triIdx);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> 16u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return float(v.x >> 8u) * (1.0 / 16777216.0);
+}
+
+// Masked materials cut at their threshold; translucent ones are stochastic, so the temporal blend converges to the correct attenuation.
+bool PassesAlpha(uint triIdx, vec2 bary, vec3 ro, vec3 rd)
+{
+    TriangleAttrib attrib = triAttrib[triIdx];
+    GPUMaterial mat = materials[uint(attrib.uvMatID.w)];
+    if ((mat.flags & MAT_ALPHA_TESTED_BIT) == 0u)
+        return true;
+
+    float alpha = mat.albedo.a * mat.opacity;
+    if ((mat.textureFlags & (TEX_ALBEDO_BIT | TEX_OPACITY_BIT)) != 0u)
+    {
+        float w0 = 1.0 - bary.x - bary.y;
+        vec2 uv = vec2(attrib.n0.w, attrib.uvMatID.x) * w0
+                + vec2(attrib.n1.w, attrib.uvMatID.y) * bary.x
+                + vec2(attrib.n2.w, attrib.uvMatID.z) * bary.y;
+
+        if ((mat.textureFlags & TEX_ALBEDO_BIT) != 0u)
+            alpha *= textureLod(sampler2D(mat.albedoTex), uv, 0.0).a;
+        if ((mat.textureFlags & TEX_OPACITY_BIT) != 0u)
+            alpha *= textureLod(sampler2D(mat.opacityTex), uv, 0.0).r;
+    }
+
+    if ((mat.flags & MAT_MASKED_BIT) != 0u)
+        return alpha >= mat.alphaCutoff;
+
+    return alpha >= AlphaNoise(ro, rd, triIdx);
+}
+#endif
+
 bool IntersectTriangle(vec3 ro, vec3 rd, uint triIdx, inout float closestT, out vec2 outBary)
 {
     TrianglePos tri = triPos[triIdx];
@@ -52,6 +92,10 @@ bool IntersectTriangle(vec3 ro, vec3 rd, uint triIdx, inout float closestT, out 
     float t = dot(e2, q) * invDet;
     if (t < 1e-4 || t > closestT || CulledFace(triIdx, det))
         return false;
+#ifdef SHARD_ALPHA_TEST
+    if (!PassesAlpha(triIdx, vec2(u, v), ro, rd))
+        return false;
+#endif
 
     closestT = t;
     outBary = vec2(u, v);
@@ -81,7 +125,13 @@ bool IntersectTriangleAny(vec3 ro, vec3 rd, uint triIdx, float maxT)
 
     // Both faces block a shadow ray: the sun's shadow maps draw both sides (Double-sided Casters).
     float t = dot(e2, q) * invDet;
-    return t > 1e-4 && t < maxT && materials[uint(triAttrib[triIdx].uvMatID.w)].glass.x < 0.5;
+    if (t <= 1e-4 || t >= maxT || materials[uint(triAttrib[triIdx].uvMatID.w)].glass.x >= 0.5)
+        return false;
+#ifdef SHARD_ALPHA_TEST
+    return PassesAlpha(triIdx, vec2(u, v), ro, rd);
+#else
+    return true;
+#endif
 }
 
 // Fixed stack. Writing past a local array is UB and was seen hanging the driver, so pushes and iterations are capped as a safety net.

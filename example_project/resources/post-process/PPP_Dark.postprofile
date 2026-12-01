@@ -1,6 +1,6 @@
 {
   "bloom": {
-    "intensity": 0.8,
+    "intensity": 0.05,
     "threshold": 1.0,
     "knee": 0.5,
     "radius": 1.0,
@@ -9,8 +9,7 @@
       1.0,
       1.0
     ],
-    "mips": 5.0,
-    "enabled": false
+    "mips": 5.0
   },
   "autoExposure": {
     "strength": 1.0,
@@ -33,9 +32,9 @@
     "enabled": false
   },
   "whiteBalance": {
-    "enabled": false,
     "temperature": 0.0,
-    "tint": 0.0
+    "tint": 0.0,
+    "enabled": false
   },
   "channelMixer": {
     "red": [
@@ -56,7 +55,6 @@
     "enabled": false
   },
   "splitToning": {
-    "enabled": false,
     "shadows": [
       0.44999998807907104,
       0.550000011920929,
@@ -67,10 +65,10 @@
       0.6000000238418579,
       0.44999998807907104
     ],
-    "balance": 0.0
+    "balance": 0.0,
+    "enabled": false
   },
   "shadowsMidtonesHighlights": {
-    "enabled": false,
     "shadows": [
       1.0,
       1.0,
@@ -89,10 +87,10 @@
     "shadowsStart": 0.0,
     "shadowsEnd": 0.30000001192092896,
     "highlightsStart": 0.550000011920929,
-    "highlightsEnd": 1.0
+    "highlightsEnd": 1.0,
+    "enabled": false
   },
   "liftGammaGain": {
-    "enabled": false,
     "lift": [
       0.0,
       0.0,
@@ -107,10 +105,11 @@
       1.0,
       1.0,
       1.0
-    ]
+    ],
+    "enabled": false
   },
   "vignette": {
-    "intensity": 0.58,
+    "intensity": 0.392,
     "smoothness": 1.0,
     "roundness": 0.5,
     "rounded": 0.0,
@@ -122,8 +121,7 @@
     "center": [
       0.5,
       0.5
-    ],
-    "enabled": false
+    ]
   },
   "chromaticAberration": {
     "intensity": 0.75,
@@ -153,8 +151,7 @@
     "strength": 1.0,
     "focusDistance": 0.35,
     "focusRange": 1.76,
-    "maxBlur": 5.0,
-    "enabled": false
+    "maxBlur": 5.0
   },
   "motionBlur": {
     "intensity": 1.0,

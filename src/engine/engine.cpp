@@ -56,6 +56,7 @@
 #include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/rhi/capture/renderdoc.hpp"
 #include "engine/renderer/rhi/render_thread.hpp"
+#include "engine/renderer/features/streaming/asset_streamer.hpp"
 #include "engine/audio/audio_world_data.hpp"
 #include "engine/physics/physics_world_data.hpp"
 #include "engine/renderer/components/render_world_data.hpp"
@@ -514,9 +515,9 @@ namespace Shard::Engine{
                 stats.actors = world ? world->transforms.size() : 0;
             });
 
-            m_Context.profiler->AddStatsProvider([](Debugging::MinimalStatistics& stats)
+            m_Context.profiler->AddStatsProvider([this](Debugging::MinimalStatistics& stats)
             {
-                stats.gpuMemoryMB = Platform::ProcessGpuMemoryUsage() / (1024.0f * 1024.0f);
+                stats.gpuMemoryMB = (m_Context.renderer ? m_Context.renderer->GetGpuMemoryStatus().usedBytes : Platform::ProcessGpuMemoryUsage()) / (1024.0f * 1024.0f);
                 stats.ramUsageMB = Platform::ProcessMemoryUsage() / (1024.0f * 1024.0f);
             });
 
@@ -597,6 +598,7 @@ namespace Shard::Engine{
                 }
 
                 extractor->Extract(*m_Context.renderer, *m_Context.worldManager, *m_Context.cameraManager, m_Context.jobSystem, c.frame);
+                Rendering::AssetStreamer::Get().Update(m_Context.renderer->GetSnapshotBuffer().Latest(), m_Context.jobSystem);
             }, true);
             CVarRegistry::Global().RegisterCommand("render.snapshot", "render.snapshot : what the last Extract stage copied out of the simulation for the renderer",
                 [this, extractor](const std::vector<std::string>&) {
@@ -878,6 +880,7 @@ namespace Shard::Engine{
                 Plugins::PluginManager::Get().Extensions().Unlisten(gAssetImporterListener);
                 gAssetImporterListener = 0;
             }
+            Rendering::AssetStreamer::Get().Shutdown();
             m_Context.renderer->Shutdown();
             m_Context.platform->GetWindow()->Destroy();
 

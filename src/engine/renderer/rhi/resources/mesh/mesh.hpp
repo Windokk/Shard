@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 #include <memory>
@@ -33,6 +34,8 @@ namespace Shard::Engine::Rendering {
         uint32_t materialIndex = 0;
         glm::vec3 boundsMin = glm::vec3(0);
         glm::vec3 boundsMax = glm::vec3(0);
+        // UV units per meter of surface, 0 when unknown. Texture streaming picks mips from it. Not stored in cooked files.
+        float uvDensity = 0.0f;
     };
 
     inline constexpr size_t kMaxSubMeshTriangles = 32768;
@@ -165,6 +168,9 @@ namespace Shard::Engine::Rendering {
     MeshCPUData BuildMeshCPUDataFromScene(const ufbx_scene* scene, COL_RGBA vertexColor = COL_RGBA(0.99f,0.06f,0.75f,1.0f));
 
     MeshCPUData DecodeMeshFile(const Filesystem::Path& path);
+    MeshCPUData DecodeMeshBytes(const std::vector<uint8_t>& bytes, bool cooked);
+
+    void ComputeUVDensities(MeshCPUData& data);
 
     struct MeshCPUCopy
     {
@@ -229,6 +235,13 @@ namespace Shard::Engine::Rendering {
 
             const VertexLayout& GetVertexLayout() const { return m_VertexLayout; }
 
+            // A mesh without its buffers keeps its bounds, submeshes and counts, and is not drawn
+            bool IsResident() const { return m_Resident.load(std::memory_order_acquire); }
+            size_t GetGpuByteSize() const { return m_VertexCount * m_VertexLayout.GetStride() + m_IndexCount * sizeof(uint32_t); }
+            bool Evict();
+            bool Restore(const MeshCPUData& data);
+            static uint64_t GetResidencyRevision() { return s_ResidencyRevision.load(std::memory_order_relaxed); }
+
             // The skeleton and weights an FBX brought, null when the mesh is not skinned. The mesh is drawn in its bind pose either way.
             void SetSkin(std::shared_ptr<const MeshSkin> skin) { m_Skin = std::move(skin); }
             const std::shared_ptr<const MeshSkin>& GetSkin() const { return m_Skin; }
@@ -248,6 +261,12 @@ namespace Shard::Engine::Rendering {
             void FinishCPUData();
 
             virtual bool ReadBackCPUData(MeshCPUCopy& out) { (void)out; return false; }
+
+            virtual void ReleaseBuffers() {}
+            virtual void UploadBuffers(std::vector<uint8_t> vertices, std::vector<uint32_t> indices) { (void)vertices; (void)indices; }
+
+            std::atomic<bool> m_Resident{true};
+            static inline std::atomic<uint64_t> s_ResidencyRevision{0};
             
             VertexLayout m_VertexLayout;
 

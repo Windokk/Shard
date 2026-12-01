@@ -696,6 +696,72 @@ namespace Shard::Engine::Rendering {
             return true;
         }
 
+        bool ReadLayout(const std::string& path, FileLayout& out)
+        {
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            if (!file)
+                return false;
+            const uint64_t length = uint64_t(file.tellg());
+            file.seekg(0);
+
+            uint8_t header[kHeaderBytes];
+            if (!file.read(reinterpret_cast<char*>(header), kHeaderBytes) || std::memcmp(header, "STXC", 4) != 0)
+                return false;
+
+            uint32_t version = 0, mipCount = 0;
+            FileLayout layout;
+            std::memcpy(&version, header + 4, 4);
+            std::memcpy(&layout.width, header + 8, 4);
+            std::memcpy(&layout.height, header + 12, 4);
+            const uint8_t format = header[16];
+            std::memcpy(&mipCount, header + 20, 4);
+            if (version != kVersion || layout.width == 0 || layout.height == 0 || format < 1 || format > 3 ||
+                mipCount != MipCount(layout.width, layout.height))
+                return false;
+            layout.format = BlockFormat(format);
+
+            uint64_t position = kHeaderBytes;
+            uint32_t w = layout.width, h = layout.height;
+            for (uint32_t i = 0; i < mipCount; i++)
+            {
+                const uint64_t size = MipBytes(layout.format, w, h);
+                position += 8;
+                layout.mipOffsets.push_back(position);
+                layout.mipSizes.push_back(size);
+                position += size;
+                w = std::max(1u, w / 2);
+                h = std::max(1u, h / 2);
+            }
+            if (position != length)
+                return false;
+
+            out = std::move(layout);
+            return true;
+        }
+
+        bool DeserializeTail(const uint8_t* data, size_t size, const FileLayout& layout, uint32_t firstMip, CompressedImage& out)
+        {
+            if (firstMip >= layout.mipSizes.size())
+                return false;
+
+            CompressedImage image;
+            image.width = std::max(1u, layout.width >> firstMip);
+            image.height = std::max(1u, layout.height >> firstMip);
+            image.format = layout.format;
+
+            const uint64_t base = layout.mipOffsets[firstMip];
+            for (size_t i = firstMip; i < layout.mipSizes.size(); i++)
+            {
+                const uint64_t at = layout.mipOffsets[i] - base;
+                if (at + layout.mipSizes[i] > size)
+                    return false;
+                image.mips.emplace_back(data + at, data + at + layout.mipSizes[i]);
+            }
+
+            out = std::move(image);
+            return true;
+        }
+
         bool Load(const std::string& key, CompressedImage& out)
         {
             if (key.empty())

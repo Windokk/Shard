@@ -394,7 +394,7 @@ int main(int argc, char* argv[]) {
         std::cout << "[BENCH] graphics calls from the wrong thread : " << Engine::Rendering::RenderThread::Get().WrongThreadCount() << std::endl;
         std::cout << "[BENCH] gpu memory (engine) " << Engine::Rendering::GpuMemory::Report() << std::endl;
         std::cout << "[BENCH] ram " << Engine::Core::Platform::ProcessMemoryUsage() / (1024.0 * 1024.0) << " MB, vram "
-                  << Engine::Core::Platform::ProcessGpuMemoryUsage() / (1024.0 * 1024.0) << " MB" << std::endl;
+                  << Engine::Core::GetEngine().GetRenderer()->GetGpuMemoryStatus().usedBytes / (1024.0 * 1024.0) << " MB" << std::endl;
     }
 
     Engine::Core::GetEngine().Destroy();

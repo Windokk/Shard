@@ -37,15 +37,21 @@ struct GPUMaterial
     uint clearcoat;
     vec4 glass;
     vec4 attenuation;
+    uvec2 opacityTex;
+    float opacity;
+    float alphaCutoff;
 };
 
 const uint MAT_DOUBLE_SIDED_BIT = 1u;
+const uint MAT_MASKED_BIT       = 2u;
+const uint MAT_ALPHA_TESTED_BIT = 4u;
 
 const uint TEX_ALBEDO_BIT    = 1u;
 const uint TEX_METALLIC_BIT  = 2u;
 const uint TEX_ROUGHNESS_BIT = 4u;
 const uint TEX_NORMAL_BIT    = 8u;
 const uint TEX_EMISSIVE_BIT  = 16u;
+const uint TEX_OPACITY_BIT   = 32u;
 
 struct EmissiveTriangle
 {

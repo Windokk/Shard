@@ -217,6 +217,7 @@ namespace Shard::Engine::Rendering::VK {
         m_Caps.nullDescriptor = physical.enable_extension_features_if_present(robustness);
 
         m_Caps.conservativeRaster = physical.enable_extension_if_present(VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
+        m_Caps.memoryBudget = physical.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
         if (!m_Caps.depthClipControl)
         {

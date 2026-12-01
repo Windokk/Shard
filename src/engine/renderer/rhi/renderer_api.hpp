@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/renderer/rhi/gpu_memory.hpp"
 #include <functional>
 #include <memory>
 #include <string>
@@ -268,6 +269,7 @@ namespace Shard::Engine::Rendering {
             virtual std::string GetDriverVersion() = 0;
             // Dedicated video memory in MB, 0 when the API cannot tell (or the memory is shared with the system)
             virtual uint64_t GetDedicatedVideoMemoryMB() { return 0; }
+            virtual GpuMemory::Status QueryGpuMemory() { return {}; }
 
         protected:
             API api = API::OpenGL;

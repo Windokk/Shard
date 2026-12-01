@@ -63,6 +63,19 @@ namespace Shard::Engine::Rendering {
 
         constexpr uint32_t kVersion = 2;
 
+        struct FileLayout {
+            uint32_t width = 0;
+            uint32_t height = 0;
+            BlockFormat format = BlockFormat::BC7;
+            std::vector<uint64_t> mipOffsets;
+            std::vector<uint64_t> mipSizes;
+        };
+        constexpr size_t kHeaderBytes = 24;
+
+        bool ReadLayout(const std::string& path, FileLayout& out);
+        // `data` is the file from the start of level `firstMip` to the end. The result starts at that level.
+        bool DeserializeTail(const uint8_t* data, size_t size, const FileLayout& layout, uint32_t firstMip, CompressedImage& out);
+
         std::vector<uint8_t> Serialize(const CompressedImage& image);
         bool Deserialize(const uint8_t* data, size_t size, CompressedImage& out);
     }

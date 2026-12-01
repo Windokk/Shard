@@ -50,6 +50,9 @@ namespace Shard::Engine::Rendering::Raytracing {
         uint32_t clearcoat      = 0;
         glm::vec4 glass       = glm::vec4(0.0f);
         glm::vec4 attenuation = glm::vec4(1.0f);
+        glm::uvec2 opacityTex   = glm::uvec2(0);
+        float opacity           = 1.0f;
+        float alphaCutoff       = 0.5f;
     };
 
     // Materials SSBO is a raw memcpy of this struct. A size not a multiple of 16 skews every later material.
@@ -62,12 +65,15 @@ namespace Shard::Engine::Rendering::Raytracing {
         GPUMaterialTexRoughness = 1u << 2,
         GPUMaterialTexNormal    = 1u << 3,
         GPUMaterialTexEmissive  = 1u << 4,
+        GPUMaterialTexOpacity   = 1u << 5,
     };
 
     enum GPUMaterialFlagBit : uint32_t
     {
         // Camera and bounce rays pass through back faces, like the raster cull. Shadow rays hit both faces, as shadow maps draw both.
         GPUMaterialDoubleSided = 1u << 0,
+        GPUMaterialMasked      = 1u << 1,
+        GPUMaterialAlphaTested = 1u << 2,
     };
 
     // Emitter list is the CDF of power, so a binary search on a random number picks one proportionally (NEE).
@@ -121,7 +127,7 @@ namespace Shard::Engine::Rendering::Raytracing {
 
             static RaytraceScene Build(const RenderSnapshot& scene);
 
-            // Main thread only (resolves bindless handles). excludeMasked drops alpha-cutout submeshes: probe rays treat foliage cards as solid and flicker.
+            // Main thread only (resolves bindless handles). excludeMasked drops alpha-cutout submeshes.
             static RaytraceSceneSnapshot CaptureSnapshot(const RenderSnapshot& scene, bool excludeMasked = false);
 
             // Pure CPU, safe on any thread.

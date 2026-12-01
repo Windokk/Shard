@@ -11,6 +11,7 @@
 #include <stb/stb_image.h>
 
 #include "engine/renderer/rhi/renderer_api.hpp"
+#include "engine/renderer/rhi/material/material.hpp"
 
 #include "engine/core/diagnostics/logger.hpp"
 #include "engine/core/config/cvar.hpp"
@@ -176,6 +177,33 @@ namespace Shard::Engine::Rendering{
         result.width = int(width);
         result.height = int(height);
         return result;
+    }
+
+    std::string FindStreamFile(const Filesystem::Path& filepath, bool srgb)
+    {
+        TextureCache::FileLayout layout;
+        for (const bool wantSrgb : { srgb, !srgb })
+        {
+            const std::string cooked = TextureCache::CookedPath(filepath.GetNativePath(), wantSrgb);
+            if (TextureCache::ReadLayout(cooked, layout))
+                return cooked;
+        }
+
+        const TextureImportSettings settings = LoadTextureSettings(filepath);
+        if (!cvTextureCompress.Get() || !settings.compress)
+            return "";
+        const std::string key = TextureCache::MakeKey(filepath.full, srgb, SettingsVariant(settings));
+        return !key.empty() && TextureCache::ReadLayout(key, layout) ? key : std::string();
+    }
+
+    bool Texture2D::ReplaceContents(Texture2D& other)
+    {
+        const uint32_t before = GetHandle();
+        if (!SwapContents(other))
+            return false;
+        if (GetHandle() != before)
+            Material::RemapTexture(before, GetHandle());
+        return true;
     }
 
     TextureDecodeResult DecodeTextureFileForUpload(const Filesystem::Path& filepath, unsigned threads, bool srgb)

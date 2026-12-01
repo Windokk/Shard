@@ -148,6 +148,26 @@ namespace Shard::Engine::Rendering::Raytracing {
                     gm.attenuation = glm::vec4(*color, 1.0f);
         }
 
+        const bool masked = IsMasked(mat) || mat->GetOpacity() == Opacity::Masked;
+        const bool translucent = mat->GetOpacity() == Opacity::Translucent && !mat->IsTransmissive();
+        if (masked)
+            gm.flags |= GPUMaterialMasked;
+        if (masked || translucent)
+            gm.flags |= GPUMaterialAlphaTested;
+
+        if (auto v = mat->GetScalarParameter("opacity"))
+            if (auto* f = std::get_if<float>(&*v))
+                gm.opacity = glm::clamp(*f, 0.0f, 1.0f);
+        if (auto v = mat->GetScalarParameter("alphaCutoff"))
+            if (auto* f = std::get_if<float>(&*v))
+                gm.alphaCutoff = *f;
+
+        if (uint64_t h = mat->GetTextureParameter("opacityMask"))
+        {
+            gm.opacityTex = PackBindlessHandle(h);
+            gm.textureFlags |= GPUMaterialTexOpacity;
+        }
+
         if (uint64_t h = mat->GetTextureParameter("albedo"))
         {
             gm.albedoTex = PackBindlessHandle(h);

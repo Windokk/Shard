@@ -56,6 +56,7 @@ namespace Shard::Engine::Rendering{
             std::string GetRendererName() override;
             std::string GetDriverVersion() override;
             uint64_t GetDedicatedVideoMemoryMB() override;
+            GpuMemory::Status QueryGpuMemory() override;
 
         private:
 

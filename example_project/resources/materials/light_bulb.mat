@@ -1,12 +1,27 @@
 {
-    "recievesShadows":true,
+    "doubleSided": false,
+    "recievesShadows": false,
     "renderMode": "opaque",
-    "shader":"shaders/mesh/lit",
-    "uniforms":[
-        {"albedo":"textures/white.png"},
-        {"metallic":0.0},
-        {"roughness":0.4},
-        {"useEnvReflections":false},
-        {"ambientColor":[4.0, 4.0, 4.0]}
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "albedo": "textures/white.png"
+        },
+        {
+            "metallic": 0.0
+        },
+        {
+            "roughness": 0.4000000059604645
+        },
+        {
+            "useEnvReflections": true
+        },
+        {
+            "emissive": [
+                1000.0,
+                200.0,
+                0.0
+            ]
+        }
     ]
 }

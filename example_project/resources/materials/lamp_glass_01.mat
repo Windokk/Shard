@@ -1,7 +1,7 @@
 {
     "doubleSided": false,
     "recievesShadows": true,
-    "renderMode": "opaque",
+    "renderMode": "translucent",
     "shader": "shaders/mesh/lit",
     "uniforms": [
         {
@@ -14,7 +14,10 @@
             "roughness": 0.0
         },
         {
-            "useEnvReflections": false
+            "useEnvReflections": true
+        },
+        {
+            "opacity": 0.6230000257492065
         }
     ]
 }

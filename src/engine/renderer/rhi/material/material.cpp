@@ -1,5 +1,8 @@
 #include "material.hpp"
 
+#include <mutex>
+#include <unordered_set>
+
 #include "engine/world/engine.hpp"
 
 #include "engine/renderer/rhi/renderer_api.hpp"
@@ -12,6 +15,60 @@
 #include "engine/renderer/rhi/pipelines/pipeline.hpp"
 
 namespace Shard::Engine::Rendering{
+
+    namespace {
+        struct MaterialRegistry {
+            std::mutex mutex;
+            std::unordered_set<Material*> materials;
+        };
+
+        MaterialRegistry& Registry()
+        {
+            static MaterialRegistry* registry = new MaterialRegistry();
+            return *registry;
+        }
+
+        void Register(Material* material)
+        {
+            std::lock_guard<std::mutex> lock(Registry().mutex);
+            Registry().materials.insert(material);
+        }
+    }
+
+    Material::Material()
+    {
+        Register(this);
+    }
+
+    Material::Material(const Material& other)
+        : m_Revision(other.m_Revision), m_Shader(other.m_Shader), m_Pipeline(other.m_Pipeline), m_ReceivesShadows(other.m_ReceivesShadows),
+          m_Opacity(other.m_Opacity), m_DoubleSided(other.m_DoubleSided), m_ScalarParameters(other.m_ScalarParameters),
+          m_SamplersParameters(other.m_SamplersParameters), m_AssetID(other.m_AssetID)
+    {
+        Register(this);
+    }
+
+    Material::~Material()
+    {
+        std::lock_guard<std::mutex> lock(Registry().mutex);
+        Registry().materials.erase(this);
+    }
+
+    void Material::RemapTexture(uint32_t from, uint32_t to)
+    {
+        std::lock_guard<std::mutex> lock(Registry().mutex);
+        for (Material* material : Registry().materials)
+        {
+            for (auto& [name, handle] : material->m_SamplersParameters)
+            {
+                if (handle == from)
+                {
+                    handle = to;
+                    ++material->m_Revision;
+                }
+            }
+        }
+    }
 
     void Material::PreloadDefaultTextures()
     {

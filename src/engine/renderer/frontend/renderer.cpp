@@ -1,3 +1,4 @@
+#include <chrono>
 #include "renderer.hpp"
 #include "engine/plugins/manager.hpp"
 #include "engine/renderer/rhi/gpu_profiler.hpp"
@@ -69,6 +70,7 @@ namespace Shard::Engine::Rendering{
         {
             uint64_t h = 1469598103934665603ULL;
             h = HashValue(h, list.size());
+            h = HashValue(h, Mesh::GetResidencyRevision());
 
             for (const DrawCommand& cmd : list)
             {
@@ -1176,6 +1178,22 @@ namespace Shard::Engine::Rendering{
             const uint64_t reported = m_RendererAPI->GetDedicatedVideoMemoryMB();
             return reported ? reported : Core::Platform::QueryDedicatedVideoMemoryMB(m_RendererAPI->GetRendererName());
         });
+    }
+
+    GpuMemory::Status Renderer::GetGpuMemoryStatus()
+    {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        int64_t stamp = m_GpuMemoryStamp.load(std::memory_order_relaxed);
+        if (now - stamp > 500 && m_GpuMemoryStamp.compare_exchange_strong(stamp, now))
+        {
+            const GpuMemory::Status status = OnGraphicsThread([this] { return m_RendererAPI->QueryGpuMemory(); });
+            m_GpuMemoryUsed.store(status.usedBytes, std::memory_order_relaxed);
+            m_GpuMemoryBudget.store(status.budgetBytes, std::memory_order_relaxed);
+        }
+        GpuMemory::Status status{m_GpuMemoryUsed.load(std::memory_order_relaxed), m_GpuMemoryBudget.load(std::memory_order_relaxed)};
+        if (status.usedBytes == 0)
+            status.usedBytes = Core::Platform::ProcessGpuMemoryUsage();
+        return status;
     }
 
     namespace {

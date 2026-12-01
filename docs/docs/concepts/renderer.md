@@ -268,12 +268,14 @@ The preset overrides the values it covers **while the engine runs** and never re
 | Occlusion culling | on | on | on | on | on |
 | Sun shadows : map size × cascades | 512 × 2 | 1024 × 2 | 1024 × 3 | 2048 × 3 | 4096 × 4 |
 | Sun shadows : filter radius | 0 | 1 | 1 | 2 | 3 |
-| Sun casters | single-sided | single-sided | single-sided | double-sided | double-sided |
+| Sun casters | double-sided | double-sided | double-sided | double-sided | double-sided |
 | Conservative rasterization | off | off | off | off | on (if the GPU has it) |
 | Spot shadow map / filter radius | 512 / 0 | 512 / 1 | 1024 / 1 | 1024 / 2 | 2048 / 3 |
 | Point shadow map / filter samples | 512 / 4 | 512 / 8 | 1024 / 12 | 1024 / 20 | 2048 / 20 |
 | Physics time step | project's × 2 | × 1.5 | × 1 | × 1 | × 0.5 |
 | Velocity / position iterations, collision steps | 4 / 1, 1 | 6 / 1, 1 | 8 / 2, 1 | 10 / 2, 1 | 14 / 3, 1 |
+
+Every preset draws both faces into the sun's maps : with back faces only, sunlight leaks along the edges of single-surface roofs and walls. The figures below date from when Ultra Low, Low and Medium drew one face.
 
 What a preset does not cover keeps the project's value : the render pipeline, the biases, the shadow distance, the cascade splits when the project already has as many cascades as the preset asks for, the gravity.
 
@@ -316,7 +318,7 @@ The memory is a crude measure of a GPU's speed, and the name lists are short on 
 | SSAO (prepass, raw, blur) | off | 1.5 | 1.6 | 1.6 |
 
 - High to Low saves 7.2 ms : about 2.8 in the lighting (no samples to light at the edges), 1.6 for the SSAO (with SSAO and SSR off, the prepass that redraws the scene is skipped), 1.4 in the cascades (one less, and 1024 instead of 2048), 1.0 in the G-buffer and 0.15 in the MSAA resolve. Before the presets, switching MSAA off alone had taken this scene from 80 to 97 fps.
-- Medium keeps 2x MSAA and the SSAO, and drops SSR, the second face of the sun casters, the cascade size and a ring of the filter : the "combo" measured before the presets, with 2x samples left.
+- Medium keeps 2x MSAA and the SSAO, and drops SSR, the cascade size and a ring of the filter : the "combo" measured before the presets, with 2x samples left.
 - Ultra High costs more than twice High : 8x samples, a fourth cascade and the conservative rasterization (which tripled each cascade on this level). It is for a GPU that has time to spare : `auto` never picks it on this one.
 - The video memory of the process went from 2.5 GB (Ultra Low) to 2.9 GB (High) and 3.5 GB (Ultra High) : the render targets and the shadow maps, the textures and the meshes are the same.
 - The physics changes are not in these figures : the scene has few bodies, and the physics took 6 ms of CPU time per frame, in parallel with the GPU.

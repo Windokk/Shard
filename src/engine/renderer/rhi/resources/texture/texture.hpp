@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "engine/core/color.hpp"
@@ -134,6 +135,8 @@ namespace Shard::Engine::Rendering {
 
     uint32_t MipsToSkip(uint32_t width, uint32_t height);
 
+    std::string FindStreamFile(const Filesystem::Path& filepath, bool srgb);
+
     class Texture2D
     {
         public:
@@ -165,6 +168,10 @@ namespace Shard::Engine::Rendering {
             }
 
             virtual bool SwapContents(Texture2D& other) { (void)other; return false; }
+
+            // SwapContents, then points the materials at the new handle where the backend's handle changed. `other` holds the old content : keep it alive a few frames.
+            bool ReplaceContents(Texture2D& other);
+            virtual bool CanReplaceContents() const { return true; }
 
             const TextureSpecifications& GetSpecifications() const { return m_Specifications; };
 

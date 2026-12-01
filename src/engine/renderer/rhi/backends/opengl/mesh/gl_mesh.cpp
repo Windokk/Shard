@@ -104,6 +104,25 @@ namespace Shard::Engine::Rendering{
         });
     }
 
+    void GLMesh::ReleaseBuffers()
+    {
+        GLStateCache::BindVertexArray(0);
+        glDeleteVertexArrays(1, &m_VAO);
+        glDeleteBuffers(1, &m_VBO);
+        glDeleteBuffers(1, &m_EBO);
+        m_VAO = m_VBO = m_EBO = 0;
+        GpuMemory::Add(GpuMemory::Kind::Mesh, -m_GpuBytes);
+        m_GpuBytes = 0;
+    }
+
+    void GLMesh::UploadBuffers(std::vector<uint8_t> vertices, std::vector<uint32_t> indices)
+    {
+        m_Vertices = std::move(vertices);
+        m_Indices = std::move(indices);
+        GLStateCache::BindVertexArray(0);
+        GenerateGLBuffers();
+    }
+
     void GLMesh::GenerateGLBuffers()
     {
         SHARD_FORWARD_TO_GRAPHICS_THREAD(GenerateGLBuffers())

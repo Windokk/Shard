@@ -66,7 +66,6 @@ namespace Shard::Engine::Projects{
                     q.directionalResolution = 512;
                     q.cascades = 2;
                     q.directionalFilterRadius = 0;
-                    q.directionalDoubleSided = false;
                     q.spotResolution = 512;
                     q.spotFilterRadius = 0;
                     q.pointResolution = 512;
@@ -77,7 +76,7 @@ namespace Shard::Engine::Projects{
                     q.collisionSteps = 1;
                 }
 
-                // Low : no MSAA (the biggest single saving : the measured frame rate went from 80 to 97 fps on Sponza at 1080p), single-sided casters.
+                // Low : no MSAA (the biggest single saving : the measured frame rate went from 80 to 97 fps on Sponza at 1080p).
                 {
                     QualityPreset& q = p[size_t(QualityLevel::Low)];
                     q.level = QualityLevel::Low;
@@ -88,7 +87,6 @@ namespace Shard::Engine::Projects{
                     q.directionalResolution = 1024;
                     q.cascades = 2;
                     q.directionalFilterRadius = 1;
-                    q.directionalDoubleSided = false;
                     q.spotResolution = 512;
                     q.spotFilterRadius = 1;
                     q.pointResolution = 512;
@@ -99,7 +97,7 @@ namespace Shard::Engine::Projects{
                     q.collisionSteps = 1;
                 }
 
-                // Medium : the "combo" measured on Sponza at 1080p (single-sided casters, 1024 cascades, a 3x3 filter), 2x MSAA instead of none.
+                // Medium : the "combo" measured on Sponza at 1080p (1024 cascades, a 3x3 filter), 2x MSAA instead of none.
                 {
                     QualityPreset& q = p[size_t(QualityLevel::Medium)];
                     q.level = QualityLevel::Medium;
@@ -109,7 +107,6 @@ namespace Shard::Engine::Projects{
                     q.directionalResolution = 1024;
                     q.cascades = 3;
                     q.directionalFilterRadius = 1;
-                    q.directionalDoubleSided = false;
                     q.spotResolution = 1024;
                     q.spotFilterRadius = 1;
                     q.pointResolution = 1024;
