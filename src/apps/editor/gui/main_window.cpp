@@ -650,6 +650,7 @@ namespace Shard::Editor::Core{
         assetBrowser->NavigateTo(Engine::Core::GetEngine().GetCurrentProject()->GetProjectResourcesPath().full);
         assetBrowser->SetParentWindow(this);
         materialEditorPanel = new GUI::MaterialEditorPanel();
+        materialEditorPanel->SetAssetBrowser(assetBrowser);
         GUI::AssetEditorRegistry::Instance().Register(Engine::Filesystem::Type::T_MATERIAL, materialEditorPanel);
         physicsMaterialEditorPanel = new GUI::PhysicsMaterialEditorPanel();
         GUI::AssetEditorRegistry::Instance().Register(Engine::Filesystem::Type::T_PHYSICS_MATERIAL, physicsMaterialEditorPanel);

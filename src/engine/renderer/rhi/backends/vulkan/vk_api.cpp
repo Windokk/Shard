@@ -736,6 +736,15 @@ namespace Shard::Engine::Rendering {
         {
             shader->SetUVec2("lightmapHandle", uint32_t(command.lightmapHandle & 0xFFFFFFFFu), uint32_t(command.lightmapHandle >> 32));
             shader->SetVec4("lightmapScaleOffset", command.lightmapScaleOffset);
+
+            const LightmapTileHandles& tiles = command.lightmapTileHandles;
+            shader->SetBool("lightmapTiled", tiles[0] != 0);
+            if (tiles[0] != 0)
+            {
+                shader->SetUVec2("lightmapHandle1", uint32_t(tiles[0] & 0xFFFFFFFFu), uint32_t(tiles[0] >> 32));
+                shader->SetUVec2("lightmapHandle2", uint32_t(tiles[1] & 0xFFFFFFFFu), uint32_t(tiles[1] >> 32));
+                shader->SetUVec2("lightmapHandle3", uint32_t(tiles[2] & 0xFFFFFFFFu), uint32_t(tiles[2] >> 32));
+            }
         }
     }
 
@@ -832,7 +841,7 @@ namespace Shard::Engine::Rendering {
                     shader->SetMat4("model", command.modelMatrix);
                 if (command.objectID != m_LastDraw.objectID)
                     shader->SetInt("objID", command.objectID);
-                if (command.lightmapHandle != m_LastDraw.lightmapHandle || command.lightmapScaleOffset != m_LastDraw.lightmapScaleOffset)
+                if (command.lightmapHandle != m_LastDraw.lightmapHandle || command.lightmapScaleOffset != m_LastDraw.lightmapScaleOffset || command.lightmapTileHandles != m_LastDraw.lightmapTileHandles)
                     BindLightmap(command, shader);
             }
             else
@@ -848,6 +857,7 @@ namespace Shard::Engine::Rendering {
             m_LastDraw.objectID = command.objectID;
             m_LastDraw.lightmapHandle = command.lightmapHandle;
             m_LastDraw.lightmapScaleOffset = command.lightmapScaleOffset;
+            m_LastDraw.lightmapTileHandles = command.lightmapTileHandles;
         }
         else
         {

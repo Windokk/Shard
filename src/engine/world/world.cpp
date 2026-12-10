@@ -499,6 +499,26 @@ namespace Shard::Engine::Worlds{
         dirty = false;
     }
 
+    void World::RefreshLiveDependencies()
+    {
+        auto info = Core::GetEngine().GetAssetIDManager()->GetAssetFromID(assetID);
+        if(!info)
+            return;
+
+        std::vector<Core::Resources::ResourceKey> refs;
+        for(auto& actorPtr : GetRootActorsOrdered())
+            CollectActorAssetRefs(json::parse(SerializeActorToJson(actorPtr).dump()), refs);
+
+        ordered_json settings;
+        for(auto& [type, extension] : extensions)
+            extension->SerializeSettings(*this, settings);
+        json plainSettings = json::parse(settings.dump());
+        for(auto& collect : GetWorldSettingsAssetRefs())
+            collect(plainSettings, refs);
+
+        Core::GetEngine().GetResourcesManager()->RefreshDependencies(info->baseInfos.nameInProject, refs);
+    }
+
     int World::ResolveAssetID()
     {
         if(resolvedAssetID >= 0 && resolvedAssetPath == path.full)

@@ -15,6 +15,8 @@
 
 namespace Shard::Editor::GUI{
 
+    class AssetBrowser;
+
     enum class MatParamKind{
         Bool,
         Int,
@@ -43,6 +45,7 @@ namespace Shard::Editor::GUI{
     class MaterialEditorPanel : public IAssetEditor
     {
         public:
+            void SetAssetBrowser(AssetBrowser* browser) { assetBrowser = browser; }
             void Open(const Engine::Filesystem::Path& path) override;
             void Draw() override;
             bool IsOpen() const override { return isOpen; }
@@ -61,6 +64,7 @@ namespace Shard::Editor::GUI{
             MatParam* FindParam(const std::string& name);
             bool HasOpacitySettings() const;
 
+            AssetBrowser* assetBrowser = nullptr;
             bool isOpen = false;
             bool focusRequested = false;
             bool dirty = false;

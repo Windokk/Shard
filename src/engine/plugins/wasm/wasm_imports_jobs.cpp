@@ -184,7 +184,7 @@ namespace Shard::Engine::Plugins::Wasm {
         });
 
         imports.AddManual("jobs.parallel_for", [&s](Instance&, const uint64_t* a, uint64_t* r) {
-            if (!CAbi::OnScriptThread()) { r[0] = uint32_t(SHARD_E_WRONG_THREAD); return true; }
+            if (!CAbi::OnFrameThread()) { r[0] = uint32_t(SHARD_E_WRONG_THREAD); return true; }
             const uint32_t count = uint32_t(a[1]), grain = uint32_t(a[2]), fn = uint32_t(a[3]), user = uint32_t(a[4]);
             if (fn == 0) { r[0] = uint32_t(SHARD_E_INVALID_ARG); return true; }
             if (count > 0) RunSlices(s, fn, user, count, grain);
@@ -204,7 +204,7 @@ namespace Shard::Engine::Plugins::Wasm {
         });
 
         imports.AddManual("jobs.wait", [&s](Instance&, const uint64_t* a, uint64_t* r) {
-            if (!CAbi::OnScriptThread()) { r[0] = uint32_t(SHARD_E_WRONG_THREAD); return true; }
+            if (!CAbi::OnFrameThread()) { r[0] = uint32_t(SHARD_E_WRONG_THREAD); return true; }
             const uint64_t handle = a[1];
             if (!handle) { r[0] = uint32_t(SHARD_OK); return true; }
             WasmJobs* jobs = FindJobs(s);

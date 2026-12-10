@@ -105,6 +105,7 @@ namespace Shard::Engine::Rendering {
         entry = MeshEntry();
         entry.mesh = mesh;
         entry.cooked = hasCooked;
+        entry.lightmapDensities = LoadLightmapDensities(file);
         entry.file = hasCooked ? cooked : file;
         entry.lastWantedFrame = m_Frame;
     }
@@ -510,8 +511,8 @@ namespace Shard::Engine::Rendering {
             if (!loaded.mesh && loaded.io.ok)
             {
                 auto data = std::make_shared<MeshCPUData>();
-                auto decode = [inbox = m_Inbox, data, bytes = std::move(loaded.io.data), cooked = entry.cooked, meshKey = loaded.key, id = loaded.requestId] {
-                    try { *data = DecodeMeshBytes(bytes, cooked); }
+                auto decode = [inbox = m_Inbox, data, bytes = std::move(loaded.io.data), cooked = entry.cooked, densities = entry.lightmapDensities, meshKey = loaded.key, id = loaded.requestId] {
+                    try { *data = DecodeMeshBytes(bytes, cooked, densities); }
                     catch (...) {}
                     Loaded done;
                     done.key = meshKey;

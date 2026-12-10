@@ -17,6 +17,9 @@
             "normalMap": "textures/sponza/curtain_fabric_Normal.png"
         },
         {
+            "normalStrength": 0.3
+        },
+        {
             "metallic": 0.0
         },
         {

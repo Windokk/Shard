@@ -1017,6 +1017,7 @@ namespace {
     struct Undoable {
         std::string label;
         std::function<void()> undo, redo;
+        bool changesWorld = false;
     };
     std::vector<Undoable>& Undos()
     {
@@ -1030,7 +1031,7 @@ TEST_F(GamePhysicsTest, EditorKeepsPluginAdditions)
     Undos().clear();
     static const EditorUiBackend backend = [] {
         EditorUiBackend b = *EditorFakes::Backend();
-        b.pushUndo = [](const std::string& label, std::function<void()> undo, std::function<void()> redo) { Undos().push_back({ label, std::move(undo), std::move(redo) }); };
+        b.pushUndo = [](const std::string& label, std::function<void()> undo, std::function<void()> redo, bool changesWorld) { Undos().push_back({ label, std::move(undo), std::move(redo), changesWorld }); };
         return b;
     }();
     SetEditorUiBackend(&backend);
@@ -1055,6 +1056,29 @@ TEST_F(GamePhysicsTest, EditorKeepsPluginAdditions)
     EXPECT_EQ(stat("undoPushed"), 1.0);
     ASSERT_EQ(Undos().size(), 1u);
     EXPECT_EQ(Undos()[0].label, "probe edit");
+    EXPECT_TRUE(Undos()[0].changesWorld);
+
+    const auto documents = pm().Extensions().Get<EditorAssetEditorItem>("editor.asseteditor");
+    ASSERT_EQ(documents.size(), 1u);
+    documents[0]->onOpen("docs/a.probedoc");
+    ASSERT_EQ(Undos().size(), 2u);
+    EXPECT_EQ(Undos()[1].label, "document edit");
+    EXPECT_FALSE(Undos()[1].changesWorld);
+
+    // The panels give the object id of the actor under the drop, the plugin gets a handle
+    const auto drops = pm().Extensions().Get<EditorDropHandlerItem>("editor.drophandler");
+    ASSERT_EQ(drops.size(), 1u);
+    EditorDropEvent drop;
+    drop.slot = 1;
+    drop.targetObject = actor->GetID().GetAsInt();
+    drop.assets = { "a.probedrop" };
+    EXPECT_TRUE(drops[0]->handle(drop));
+    EXPECT_EQ(stat("dropHasTarget"), 1.0);
+    EXPECT_EQ(stat("dropOnProbe"), 1.0);
+    drop.targetObject = 0;
+    EXPECT_TRUE(drops[0]->handle(drop));
+    EXPECT_EQ(stat("dropHasTarget"), 0.0);
+
     Undos()[0].undo();
     EXPECT_EQ(stat("undone"), 1.0);
     Undos()[0].redo();
@@ -1242,4 +1266,100 @@ TEST_F(GamePhysicsTest, CollisionInterfacePollsEventsExplainsAndQueriesAsAProfil
 
     ASSERT_EQ(api->unsubscribe(ctx, sub), SHARD_OK);
     EXPECT_EQ(api->unsubscribe(ctx, sub), SHARD_E_NOT_FOUND);
+}
+
+TEST_F(GamePhysicsTest, RagdollFallsHoldsTogetherAndIsFoundByQueries)
+{
+    Start();
+    auto ground = Body("Ground", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f), JPH::EMotionType::Static);
+    auto owner = NewActor("Owner");
+    actors.push_back(owner);
+
+    const ShardHostApi* host = GetCHostApi();
+    const void* table = nullptr;
+    ASSERT_EQ(host->query_interface(ShardStr{ SHARD_IFACE_RAGDOLL, std::strlen(SHARD_IFACE_RAGDOLL) }, 1, 0, &table), SHARD_OK);
+    const auto* api = static_cast<const ShardRagdollApi*>(table);
+    ASSERT_EQ(host->query_interface(ShardStr{ SHARD_IFACE_PHYSICS, std::strlen(SHARD_IFACE_PHYSICS) }, 1, 0, &table), SHARD_OK);
+    const auto* physicsApi = static_cast<const ShardPhysicsApi*>(table);
+    const ShardPluginCtx ctx = ShardPluginCtx(Rec()->owner);
+
+    ShardRagdollPart parts[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        parts[i].structSize = sizeof(ShardRagdollPart);
+        parts[i].shape = SHARD_RAGDOLL_CAPSULE;
+        parts[i].parent = i - 1;
+        parts[i].mass = 5.0f;
+        parts[i].size[0] = 0.3f;
+        parts[i].size[1] = 0.1f;
+        parts[i].rotation[3] = 1.0f;
+        parts[i].position[1] = 3.0 + i * 0.8;
+    }
+    parts[1].joint[1] = 3.4;
+    parts[1].twistAxis[1] = 1.0f;
+    parts[1].planeAxis[0] = 1.0f;
+    parts[1].swingNormal = parts[1].swingPlane = 0.5f;
+    ShardRagdollDesc desc{};
+    desc.structSize = sizeof(ShardRagdollDesc);
+    desc.parts = parts;
+    desc.partCount = 2;
+    desc.owner = CAbi::ActorHandle(owner);
+    desc.userData = 42;
+    desc.friction = 0.5f;
+
+    ShardRagdoll doll = 0;
+    parts[1].parent = 1;
+    EXPECT_EQ(api->create(ctx, &desc, &doll), SHARD_E_INVALID_ARG);
+    parts[1].parent = 0;
+    desc.profile = ShardStr{ "Nobody", 6 };
+    EXPECT_EQ(api->create(ctx, &desc, &doll), SHARD_E_NOT_FOUND);
+    desc.profile = ShardStr{ nullptr, 0 };
+    ASSERT_EQ(api->create(ctx, &desc, &doll), SHARD_OK);
+
+    const float origin[3] = { -5.0f, 3.8f, 0.0f }, along[3] = { 1.0f, 0.0f, 0.0f };
+    ShardRayHit hit{};
+    hit.structSize = sizeof(ShardRayHit);
+    ASSERT_EQ(physicsApi->raycast(origin, along, 20.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+    EXPECT_EQ(hit.collider, doll);
+    EXPECT_EQ(hit.box, 1u);
+    EXPECT_EQ(hit.userData, 42u);
+    EXPECT_EQ(hit.actor, desc.owner);
+    EXPECT_EQ(physicsApi->raycast(origin, along, 20.0f, SHARD_LAYER_ALL, desc.owner, &hit), SHARD_E_NOT_FOUND);
+
+    const float push[3] = { 5.0f, 0.0f, 0.0f };
+    ASSERT_EQ(api->add_impulse(ctx, doll, 1, push, nullptr), SHARD_OK);
+    EXPECT_EQ(api->add_impulse(ctx, doll, 2, push, nullptr), SHARD_E_INVALID_ARG);
+    for (int step = 0; step < 240; ++step) physics.StepSimulation(1.0f / 60.0f, false);
+
+    ShardRagdollPose poses[2];
+    uint32_t count = 0;
+    ASSERT_EQ(api->get_pose(ctx, doll, poses, 2, &count), SHARD_OK);
+    ASSERT_EQ(count, 2u);
+    EXPECT_LT(poses[0].position[1], 0.8);
+    EXPECT_GT(poses[0].position[1], 0.0);
+    EXPECT_LT(poses[1].position[1], 1.2);
+    const double dx = poses[1].position[0] - poses[0].position[0], dy = poses[1].position[1] - poses[0].position[1], dz = poses[1].position[2] - poses[0].position[2];
+    EXPECT_LT(std::sqrt(dx * dx + dy * dy + dz * dz), 0.85);
+
+    EXPECT_EQ(api->drive_kinematic(ctx, doll, poses, 2, 1.0f / 60.0f), SHARD_E_INVALID_ARG);
+    ASSERT_EQ(api->set_mode(ctx, doll, SHARD_RAGDOLL_KINEMATIC), SHARD_OK);
+    poses[0].position[1] += 2.0;
+    poses[1].position[1] += 2.0;
+    ASSERT_EQ(api->drive_kinematic(ctx, doll, poses, 2, 1.0f / 60.0f), SHARD_OK);
+    physics.StepSimulation(1.0f / 60.0f, false);
+    ShardRagdollPose moved[2];
+    ASSERT_EQ(api->get_pose(ctx, doll, moved, 2, &count), SHARD_OK);
+    EXPECT_NEAR(moved[0].position[1], poses[0].position[1], 1e-3);
+
+    EXPECT_EQ(api->destroy(ctx, doll), SHARD_OK);
+    EXPECT_EQ(api->destroy(ctx, doll), SHARD_E_STALE_HANDLE);
+    EXPECT_EQ(api->get_pose(ctx, doll, poses, 2, &count), SHARD_E_STALE_HANDLE);
+
+    ASSERT_EQ(api->create(ctx, &desc, &doll), SHARD_OK);
+    actors.pop_back();
+    owner->Destroy();
+    owner.reset();
+    CAbi::RagdollBeginFrame();
+    EXPECT_EQ(api->get_pose(ctx, doll, poses, 2, &count), SHARD_E_STALE_HANDLE);
+
+    EXPECT_EQ(Export<int (*)()>("game_ragdoll_rig")(), 0);
 }

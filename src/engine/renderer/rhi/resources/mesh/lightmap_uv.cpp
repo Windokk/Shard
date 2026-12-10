@@ -14,6 +14,8 @@
 #include <type_traits>
 #include <unordered_map>
 
+#include <nlohmann/json.hpp>
+
 #include "engine/core/math/rect_packer.hpp"
 
 namespace Shard::Engine::Rendering {
@@ -709,12 +711,18 @@ namespace Shard::Engine::Rendering {
                 return layout;
 
             ParallelFor(charts.size(), 256, [&](size_t i) {
+                const float density = std::clamp(groups[charts[i].group].density, 0.1f, 8.0f);
+                charts[i].axisU *= density;
+                charts[i].axisV *= density;
                 FlattenChart(charts[i], groups[charts[i].group], geometries[charts[i].group]);
             });
 
             double chartArea = 0.0;
             for (const Chart& chart : charts)
                 chartArea += double(chart.width) * double(chart.height);
+
+            const uint32_t tiles = std::clamp(settings.tiles, 1u, kMaxLightmapTiles);
+            const float tileSize = 1.0f / float(tiles);
 
             std::vector<Core::PackRect> rects(charts.size());
             auto fits = [&](float scale, float padding) {
@@ -723,10 +731,12 @@ namespace Shard::Engine::Rendering {
                     rects[i].w = charts[i].width * scale + padding;
                     rects[i].h = charts[i].height * scale + padding;
                 }
-                return Core::PackRectsShelf(rects, 1.0f, 1.0f, 1) == 1;
+                const int bins = Core::PackRectsShelf(rects, tileSize, tileSize, int(tiles * tiles));
+                return bins >= 1 && bins <= int(tiles * tiles);
             };
 
-            float padding = std::max(settings.padding, 0.0f);
+            constexpr double kMaxPaddingArea = 0.02;
+            float padding = std::min(std::max(settings.padding, 0.0f), float(std::sqrt(kMaxPaddingArea / double(charts.size()))));
             const float scaleLimit = float(1.0 / std::sqrt(std::max(chartArea, 1e-30)));
 
             for (int attempt = 0; attempt < 14 && !fits(scaleLimit * 1e-4f, padding); attempt++)
@@ -756,7 +766,9 @@ namespace Shard::Engine::Rendering {
                 placement.cosTurn = charts[i].cosTurn;
                 placement.sinTurn = charts[i].sinTurn;
                 placement.minCorner = charts[i].minCorner;
-                placement.offset = glm::vec2(rects[i].x + padding * 0.5f, rects[i].y + padding * 0.5f);
+                const uint32_t bin = uint32_t(rects[i].bin);
+                const glm::vec2 corner = glm::vec2(float(bin % tiles), float(bin / tiles)) * tileSize;
+                placement.offset = corner + glm::vec2(rects[i].x + padding * 0.5f, rects[i].y + padding * 0.5f);
             }
             return layout;
         }
@@ -820,7 +832,7 @@ namespace Shard::Engine::Rendering {
         }
 
         // Bump when the algorithm would give another layout for the same mesh.
-        constexpr uint32_t kAlgorithmVersion = 2;
+        constexpr uint32_t kAlgorithmVersion = 3;
 
         std::mutex& CacheMutex()
         {
@@ -862,11 +874,15 @@ namespace Shard::Engine::Rendering {
             hash = HashWords(hash, &settings.padding, sizeof(float));
             hash = HashWords(hash, &settings.minChartArea, sizeof(float));
             hash = HashWords(hash, &settings.maxMergeAngleDegrees, sizeof(float));
+            if (settings.tiles > 1)
+                hash = HashWords(hash, &settings.tiles, sizeof(settings.tiles));
 
             for (const LightmapUnwrapGroup& group : groups)
             {
                 hash = HashWords(hash, &group.vertexCount, sizeof(group.vertexCount));
                 hash = HashWords(hash, &group.indexCount, sizeof(group.indexCount));
+                if (group.density != 1.0f)
+                    hash = HashWords(hash, &group.density, sizeof(group.density));
                 if (group.positions)
                     hash = HashWords(hash, group.positions, group.vertexCount * sizeof(glm::vec3));
                 if (group.indices)
@@ -1000,6 +1016,31 @@ namespace Shard::Engine::Rendering {
                 std::filesystem::remove(temporary, ec);
             }
         }
+    }
+
+    LightmapDensities LoadLightmapDensities(const std::string& meshFile)
+    {
+        LightmapDensities densities;
+
+        std::ifstream in(std::filesystem::u8path(meshFile + kMeshSettingsExtension));
+        if (!in.is_open())
+            return densities;
+
+        const nlohmann::json data = nlohmann::json::parse(in, nullptr, false);
+        if (!data.is_object())
+            return densities;
+
+        if (data.contains("lightmapTiles") && data["lightmapTiles"].is_number_integer())
+            densities.tiles = uint32_t(std::clamp<int64_t>(data["lightmapTiles"].get<int64_t>(), 1, kMaxLightmapTiles));
+
+        if (!data.contains("lightmapDensity") || !data["lightmapDensity"].is_object())
+            return densities;
+
+        for (const auto& [key, value] : data["lightmapDensity"].items())
+            if (value.is_number() && !key.empty() && key.size() < 9 && key.find_first_not_of("0123456789") == std::string::npos)
+                densities[uint32_t(std::stoul(key))] = value.get<float>();
+
+        return densities;
     }
 
     void SetLightmapUnwrapCacheDirectory(const std::string& directory)

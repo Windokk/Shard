@@ -13,6 +13,7 @@
 #include <shard/shard_input.h>
 
 #include "apps/editor/commands/command_stack.hpp"
+#include "apps/editor/commands/plugin_command.hpp"
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/main_window.hpp"
 #include "apps/editor/gui/notifications.hpp"
@@ -347,20 +348,9 @@ namespace Shard::Editor::GUI {
         bool BeginWindow(const char* title, bool* open) { return ImGui::Begin(title, open); }
         void EndWindow() { ImGui::End(); }
 
-        class PluginCommand final : public Commands::Command {
-        public:
-            PluginCommand(std::string label, std::function<void()> undo, std::function<void()> redo) : m_Name(std::move(label)), m_Undo(std::move(undo)), m_Redo(std::move(redo)) {}
-            void Undo() override { if (m_Undo) m_Undo(); }
-            void Redo() override { if (m_Redo) m_Redo(); }
-            const std::string& GetName() const override { return m_Name; }
-        private:
-            std::string m_Name;
-            std::function<void()> m_Undo, m_Redo;
-        };
-
-        void PushUndo(const std::string& label, std::function<void()> undo, std::function<void()> redo)
+        void PushUndo(const std::string& label, std::function<void()> undo, std::function<void()> redo, bool changesWorld)
         {
-            Commands::CommandStack::Get().Record(std::make_unique<PluginCommand>(label, std::move(undo), std::move(redo)));
+            Commands::CommandStack::Get().RecordAndMarkDirty(std::make_unique<Commands::PluginCommand>(label, std::move(undo), std::move(redo), changesWorld));
         }
 
         bool BackendOpenAssetEditor(const std::string& path) { return OpenPluginAssetEditor(path); }

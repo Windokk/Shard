@@ -150,7 +150,7 @@ namespace Shard::Engine::Plugins {
     // What was dropped on a slot of the editor (ShardDropEvent's engine side).
     struct EditorDropEvent {
         uint32_t slot = 0;
-        uint64_t targetActor = 0;
+        int32_t targetObject = 0;      // object id of the actor, 0 = none
         std::string folder;
         bool hasPosition = false;
         float position[3] = { 0.f, 0.f, 0.f };

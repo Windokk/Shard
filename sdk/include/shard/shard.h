@@ -28,6 +28,7 @@
 #include "shard_time.h"
 #include "shard_timers.h"
 #include "shard_collision.h"
+#include "shard_ragdoll.h"
 #include "shard_assets.h"
 #include "shard_render.h"
 #include "shard_debug.h"

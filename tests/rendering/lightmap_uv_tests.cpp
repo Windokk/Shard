@@ -533,3 +533,61 @@ TEST(LightmapUnwrap, LoadedMeshesHaveLightmapUvs) {
         EXPECT_EQ(MaxCoverage(asGroups, 1024), 1) << name;
     }
 }
+
+TEST(LightmapUnwrapDensity, GroupDensityScalesItsTexels)
+{
+    const std::vector<glm::vec3> positions = { {0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1} };
+    const std::vector<uint32_t> indices = { 0, 2, 1, 0, 3, 2 };
+
+    std::vector<Shard::Engine::Rendering::LightmapUnwrapGroup> groups(2);
+    for (auto& group : groups)
+    {
+        group.positions = positions.data();
+        group.vertexCount = positions.size();
+        group.indices = indices.data();
+        group.indexCount = indices.size();
+    }
+    groups[1].density = 3.0f;
+
+    const auto result = Shard::Engine::Rendering::UnwrapForLightmap(groups);
+    ASSERT_TRUE(result.success);
+
+    auto width = [&](size_t g) {
+        float lo = 1.0f, hi = 0.0f;
+        for (const glm::vec2& uv : result.groups[g].uv)
+        {
+            lo = std::min(lo, uv.x);
+            hi = std::max(hi, uv.x);
+        }
+        return hi - lo;
+    };
+    EXPECT_NEAR(width(1) / width(0), 3.0f, 0.01f);
+}
+
+TEST(LightmapUnwrapTiles, NoTriangleCrossesATile)
+{
+    const SoupMesh cube = MakeSharedCube(2.0f);
+    LightmapUnwrapSettings settings;
+    settings.tiles = 2;
+
+    const LightmapUnwrapResult result = UnwrapForLightmap({ cube.Group() }, settings);
+    ASSERT_TRUE(result.success);
+
+    const LightmapUnwrapGroupResult& group = result.groups[0];
+    std::vector<int> used(4, 0);
+    for (size_t t = 0; t + 2 < group.indices.size(); t += 3)
+    {
+        const glm::vec2 centre = (group.uv[group.indices[t]] + group.uv[group.indices[t + 1]] + group.uv[group.indices[t + 2]]) / 3.0f;
+        const glm::vec2 tile = glm::floor(centre * 2.0f);
+        used[size_t(tile.y) * 2 + size_t(tile.x)]++;
+        for (int k = 0; k < 3; k++)
+        {
+            const glm::vec2 local = group.uv[group.indices[t + k]] * 2.0f - tile;
+            EXPECT_GE(local.x, -1e-4f);
+            EXPECT_GE(local.y, -1e-4f);
+            EXPECT_LE(local.x, 1.0001f);
+            EXPECT_LE(local.y, 1.0001f);
+        }
+    }
+    EXPECT_GT(std::count_if(used.begin(), used.end(), [](int n) { return n > 0; }), 1);
+}

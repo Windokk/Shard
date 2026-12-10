@@ -314,6 +314,7 @@ namespace Shard::Engine::Plugins::CAbi {
             uint32_t layers = SHARD_LAYER_ALL;
             uint32_t flags = 0;
             JPH::BodyID ignored;
+            ShardActor ignoredActor = 0;
             bool hasTag = false;
             Core::Tag tag;
             bool useRow = false;
@@ -332,6 +333,7 @@ namespace Shard::Engine::Plugins::CAbi {
             if (filter->ignore) {
                 std::shared_ptr<Objects::Actor> actor = ActorOf(filter->ignore);
                 if (!actor) return false;
+                out.ignoredActor = filter->ignore;
                 for (const auto& body : actor->GetComponents<PhysicsBody>())
                     if (!body->GetBodyID().IsInvalid()) { out.ignored = body->GetBodyID(); break; }
             }
@@ -356,7 +358,14 @@ namespace Shard::Engine::Plugins::CAbi {
             {
                 if (id == mFilter.ignored && !id.IsInvalid()) return false;
                 PhysicsBody* component = mManager.ComponentOf(id);
-                if (!component) return !(mFilter.flags & SHARD_QUERY_NO_COLLIDERS) && !mFilter.hasTag;
+                if (!component) {
+                    RagdollPartInfo part;
+                    if (!FindRagdollPart(id.GetIndexAndSequenceNumber(), part)) return !(mFilter.flags & SHARD_QUERY_NO_COLLIDERS) && !mFilter.hasTag;
+                    if ((mFilter.flags & SHARD_QUERY_COLLIDERS_ONLY) || (part.owner && part.owner == mFilter.ignoredActor)) return false;
+                    if (!mFilter.hasTag) return true;
+                    const std::shared_ptr<Objects::Actor> owner = part.owner ? ActorOf(part.owner) : nullptr;
+                    return mFilter.tag.IsValid() && owner && owner->GetTags().HasTag(mFilter.tag);
+                }
                 if (mFilter.flags & SHARD_QUERY_COLLIDERS_ONLY) return false;
                 if (mFilter.hasTag) return mFilter.tag.IsValid() && component->parent && component->parent->GetTags().HasTag(mFilter.tag);
                 return true;
@@ -387,6 +396,14 @@ namespace Shard::Engine::Plugins::CAbi {
             hit.structSize = sizeof(ShardRayHit);
             if (PhysicsBody* component = manager.ComponentOf(id)) {
                 if (component->parent) hit.actor = ActorHandle(component->parent);
+                return hit;
+            }
+            RagdollPartInfo part;
+            if (FindRagdollPart(id.GetIndexAndSequenceNumber(), part)) {
+                hit.collider = part.ragdoll;
+                hit.userData = part.userData;
+                hit.box = part.part;
+                hit.actor = part.owner && ActorOf(part.owner) ? part.owner : 0;
                 return hit;
             }
             JPH::BodyLockRead lock(manager.GetPhysicsSystem().GetBodyLockInterface(), id);

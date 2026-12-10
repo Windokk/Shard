@@ -45,8 +45,28 @@ Settings are saved in the world file, so the next bake reuses them.
 
 - **Lightmap UVs.** When a mesh loads, it gets a second UV set (`mesh.lightmap_uvs`). The surface is split into charts of triangles facing roughly the same way, each chart is flattened, and all of them are packed at the same scale so texel density is uniform. The process is deterministic and cached in `<project>/.cache/lightmap_uv` (safe to delete), so a huge mesh is only unwrapped once.
 - **Layout.** Each static model gets a lightmap size from the texel density, and they are all packed into an atlas (`PlanLightmapLayout`).
-- **Baking.** The CPU rasterizes each page into a G-buffer holding the position and normal of every texel. The GPU then traces paths from each texel (`lightmap_bake.comp`, which shares its path tracer with the offline raytracer): one cosine-weighted path for indirect light, and one shadow ray per Static light toward a random point on its emitter. The paths go through the back faces of single-sided materials, as the raster culls them (set *Double Sided* on the material if a surface should be seen from behind). Shadow rays stop on both faces, like the sun's shadow maps with the project's *Double-sided Casters*. The results become a mean and a variance (`lightmap_resolve.comp`), then are denoised with five iterations of an à-trous filter (`lightmap_atrous.comp`). Finally the page is read back, its gutters are filled so bilinear filtering never picks up black at chart edges, and it is packed into shared-exponent texels.
+- **Baking.** The CPU rasterizes each page into a G-buffer holding the position and normal of every texel. The GPU then traces paths from each texel (`lightmap_bake.comp`, which shares its path tracer with the offline raytracer): one cosine-weighted path for indirect light, and one shadow ray per Static light toward a random point on its emitter. The paths go through the back faces of single-sided materials, as the raster culls them (set *Double Sided* on the material if a surface should be seen from behind). Shadow rays stop on both faces, like the sun's shadow maps with the project's *Double-sided Casters*. The results become a mean and a variance (`lightmap_resolve.comp`), then are denoised with five iterations of an à-trous filter (`lightmap_atrous.comp`). Finally the page is read back, its gutters are filled so bilinear filtering never picks up black at chart edges, the texels along chart seams are adjusted so both sides read the same light (smooth edges only, less and less as the two sides differ, and not at all where they are too far apart to be the same light), and it is packed into shared-exponent texels.
 - **Runtime.** `lit.frag` samples the page through a bindless handle (all sampler units are already taken) and uses it in place of the diffuse light from the probes and the sky. Pages are stored as `GL_RGB9_E5`, half the size of RGBA16F and without banding on smooth gradients.
+
+## Texel density per material slot
+
+A `<mesh file>.meshsettings` file next to a mesh gives some material slots more or fewer texels than the others:
+
+```json
+{ "lightmapDensity": { "28": 2.5, "29": 2.5 } }
+```
+
+Keys are material slot indices, values scale the texels per meter of that slot (0.1 to 8, 1 when absent). The mesh is still packed in the same space, so boosting some slots lowers the others. Useful for a large mesh with finely folded parts, such as the curtains of the Sponza sample. Restart and bake again after changing it.
+
+## Meshes too large for one page
+
+A model normally gets one square of at most *Max resolution* per side, which is too coarse for a whole level made of one mesh. The same `.meshsettings` file can cut its lightmap in 2 x 2 tiles:
+
+```json
+{ "lightmapTiles": 2 }
+```
+
+Each tile gets its own page, so the model reaches twice the resolution per side, with *Max resolution* applying to each tile. A model's *Lightmap Resolution* override still counts for the whole model. This costs up to four pages of VRAM and four times the bake time at the same page size. Seams between charts that sit in different tiles are not stitched. The only values are 1 (default) and 2. Restart and bake again after changing it, and cook the meshes again if the project uses cooked meshes.
 
 ## Console
 

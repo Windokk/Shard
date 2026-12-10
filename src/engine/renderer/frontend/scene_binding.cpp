@@ -30,6 +30,7 @@ namespace Shard::Engine::Rendering{
         shader->SetBool("masked", false);
         shader->SetFloat("opacity", 1.0f);
         shader->SetFloat("alphaCutoff", 0.5f);
+        shader->SetFloat("normalStrength", 1.0f);
         shader->SetFloat("metallic", 0.0f);
         shader->SetFloat("roughness", 1.0f);
         shader->SetBool("useEnvReflections", true);

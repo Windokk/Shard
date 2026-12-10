@@ -134,7 +134,7 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
     if (!TraceRay(ro, rd, 1e30, hit))
     {
         outHitDist = 1e4;
-        outValidity = 1.0;
+        outValidity = 2.0;
         return SkyRadiance(rd);
     }
 
@@ -192,7 +192,7 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
                 vec2(attrib.n1.w - attrib.n0.w, attrib.uvMatID.y - attrib.uvMatID.x), vec2(attrib.n2.w - attrib.n0.w, attrib.uvMatID.z - attrib.uvMatID.x));
             mat3 TBN = mat3(tangent, bitangent, n);
 
-            vec3 sampledNormal = DecodeTangentNormal(texture(sampler2D(mat.normalTex), uv));
+            vec3 sampledNormal = DecodeTangentNormal(texture(sampler2D(mat.normalTex), uv), mat.attenuation.w);
             n = normalize(TBN * sampledNormal);
         }
     }

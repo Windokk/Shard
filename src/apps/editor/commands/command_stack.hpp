@@ -67,8 +67,9 @@ namespace Shard::Editor::Commands{
                 undoStack.pop_back();
 
                 cmd->Undo();
+                if (cmd->ChangesWorld())
+                    MarkWorldDirty();
                 redoStack.push_back(std::move(cmd));
-                MarkWorldDirty();
             }
 
             void Redo() {
@@ -78,8 +79,16 @@ namespace Shard::Editor::Commands{
                 redoStack.pop_back();
 
                 cmd->Redo();
+                if (cmd->ChangesWorld())
+                    MarkWorldDirty();
                 undoStack.push_back(std::move(cmd));
-                MarkWorldDirty();
+            }
+
+            // For a change made by code that cannot mark the world itself (a plugin). Nothing while playing : the world is restored on stop.
+            void RecordAndMarkDirty(std::unique_ptr<Command> cmd) {
+                if (cmd && cmd->ChangesWorld() && !Engine::Core::GetEngine().IsInPlayMode())
+                    MarkWorldDirty();
+                Record(std::move(cmd));
             }
 
             bool CanUndo() const { return !undoStack.empty() && CanStep(); }
@@ -108,7 +117,10 @@ namespace Shard::Editor::Commands{
             }
 
             static void MarkWorldDirty() {
-                if (auto* world = Engine::Core::GetEngine().GetWorldManager()->GetWorldAt(0))
+                auto* worlds = Engine::Core::GetEngine().GetWorldManager();
+                if (!worlds || worlds->GetLoadedWorldCount() == 0)
+                    return;
+                if (auto* world = worlds->GetWorldAt(0))
                     world->SetDirty(true);
             }
 

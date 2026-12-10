@@ -51,11 +51,14 @@ TEST(RaytraceMaterial, StrideMatchesStd430)
 
 TEST(RaytraceMaterial, FlagsMatchShader)
 {
-    // raytracing_types.glsl: uvec2 emissiveTex at 80, uint flags at 88, then the two vec4 of the transmission.
+    // raytracing_types.glsl: uvec2 emissiveTex at 80, uint flags at 88, the two vec4 of the transmission, then the opacity.
     EXPECT_EQ(offsetof(GPUMaterial, flags), 88u);
     EXPECT_EQ(offsetof(GPUMaterial, glass), 96u);
     EXPECT_EQ(offsetof(GPUMaterial, attenuation), 112u);
-    EXPECT_EQ(sizeof(GPUMaterial), 128u);
+    EXPECT_EQ(offsetof(GPUMaterial, opacityTex), 128u);
+    EXPECT_EQ(offsetof(GPUMaterial, opacity), 136u);
+    EXPECT_EQ(offsetof(GPUMaterial, alphaCutoff), 140u);
+    EXPECT_EQ(sizeof(GPUMaterial), 144u);
 }
 
 TEST(RaytraceMaterial, DoubleSidedMaterialIsFlagged)

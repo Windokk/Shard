@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 
 namespace Shard::Engine::Rendering {
 
@@ -20,6 +21,19 @@ namespace Shard::Engine::Rendering {
             glm::vec2 v;
             std::memcpy(&v, vertex + offset, sizeof(v));
             return v;
+        }
+
+        glm::vec2 PageTexel(const LightmapRasterInstance& instance, const glm::vec2& uv)
+        {
+            const glm::vec2 local = uv * float(instance.tiles) - glm::vec2(float(instance.tileX), float(instance.tileY));
+            return glm::vec2(float(instance.x), float(instance.y)) + local * float(instance.resolution);
+        }
+
+        bool InTile(const LightmapRasterInstance& instance, const glm::vec2& texel)
+        {
+            const glm::vec2 local = texel - glm::vec2(float(instance.x), float(instance.y));
+            const float limit = float(instance.resolution) + 0.01f;
+            return local.x >= -0.01f && local.y >= -0.01f && local.x <= limit && local.y <= limit;
         }
 
         struct TexelSample
@@ -46,6 +60,86 @@ namespace Shard::Engine::Rendering {
             raster.geometric[i + 2] = sample.geometric.z;
             raster.geometric[i + 3] = 1.0f;
         }
+
+        void CollectSeams(const LightmapRasterInstance& instance, std::vector<LightmapSeam>& seams)
+        {
+            if (instance.normalOffset < 0)
+                return;
+
+            struct Key
+            {
+                int64_t x, y, z;
+                bool operator==(const Key& o) const { return x == o.x && y == o.y && z == o.z; }
+            };
+            struct KeyHash
+            {
+                size_t operator()(const Key& k) const
+                {
+                    return size_t((uint64_t(k.x) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(k.y) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(k.z) * 0x165667B19E3779F9ull));
+                }
+            };
+            struct Edge { uint64_t key; uint32_t from, to; };
+
+            std::unordered_map<Key, uint32_t, KeyHash> positions;
+            std::unordered_map<uint32_t, uint32_t> welded;
+            auto weld = [&](uint32_t index) {
+                const auto found = welded.find(index);
+                if (found != welded.end())
+                    return found->second;
+                const glm::vec3 p = ReadVec3(instance.vertices + size_t(index) * instance.vertexStride, instance.positionOffset);
+                const Key key{ std::llround(p.x * 1e5), std::llround(p.y * 1e5), std::llround(p.z * 1e5) };
+                const uint32_t id = positions.emplace(key, uint32_t(positions.size())).first->second;
+                welded.emplace(index, id);
+                return id;
+            };
+
+            std::vector<Edge> edges;
+            edges.reserve(instance.indexCount);
+            for (size_t t = 0; t + 2 < instance.indexCount; t += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    uint32_t from = instance.indices[t + k], to = instance.indices[t + (k + 1) % 3];
+                    uint32_t a = weld(from), b = weld(to);
+                    if (a == b)
+                        continue;
+                    if (a > b)
+                    {
+                        std::swap(a, b);
+                        std::swap(from, to);
+                    }
+                    edges.push_back({ (uint64_t(a) << 32) | b, from, to });
+                }
+            std::sort(edges.begin(), edges.end(), [](const Edge& l, const Edge& r) { return l.key < r.key; });
+
+            auto texel = [&](uint32_t index) {
+                const glm::vec2 uv = ReadVec2(instance.vertices + size_t(index) * instance.vertexStride, instance.lightmapUVOffset);
+                return PageTexel(instance, uv);
+            };
+            auto normal = [&](uint32_t index) {
+                return ReadVec3(instance.vertices + size_t(index) * instance.vertexStride, uint32_t(instance.normalOffset));
+            };
+            auto smooth = [&](uint32_t l, uint32_t r) {
+                const glm::vec3 a = normal(l), b = normal(r);
+                const float length = glm::length(a) * glm::length(b);
+                return length > 1e-12f && glm::dot(a, b) > 0.866f * length;
+            };
+
+            for (size_t i = 0; i < edges.size();)
+            {
+                size_t j = i + 1;
+                while (j < edges.size() && edges[j].key == edges[i].key)
+                    j++;
+
+                if (j - i == 2 && smooth(edges[i].from, edges[i + 1].from) && smooth(edges[i].to, edges[i + 1].to))
+                {
+                    const LightmapSeam seam{ texel(edges[i].from), texel(edges[i].to), texel(edges[i + 1].from), texel(edges[i + 1].to) };
+                    const bool inTile = InTile(instance, seam.a0) && InTile(instance, seam.a1) && InTile(instance, seam.b0) && InTile(instance, seam.b1);
+                    if (inTile && (glm::length(seam.a0 - seam.b0) > 0.01f || glm::length(seam.a1 - seam.b1) > 0.01f))
+                        seams.push_back(seam);
+                }
+                i = j;
+            }
+        }
     }
 
     std::shared_ptr<LightmapPageRaster> RasterizeLightmapPage(uint32_t pageSize, const std::vector<LightmapRasterInstance>& instances)
@@ -64,10 +158,10 @@ namespace Shard::Engine::Rendering {
             if (!instance.vertices || !instance.indices || instance.resolution == 0)
                 continue;
 
+            CollectSeams(instance, raster->seams);
+
             const glm::mat3 linear(instance.worldMatrix);
             const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
-            const float res = float(instance.resolution);
-
             for (size_t t = 0; t + 2 < instance.indexCount; t += 3)
             {
                 const uint8_t* vertex[3] = {
@@ -84,8 +178,11 @@ namespace Shard::Engine::Rendering {
                     world[k] = glm::vec3(instance.worldMatrix * glm::vec4(ReadVec3(vertex[k], instance.positionOffset), 1.0f));
                     smooth[k] = instance.normalOffset >= 0 ? normalMatrix * ReadVec3(vertex[k], uint32_t(instance.normalOffset)) : glm::vec3(0.0f);
                     const glm::vec2 uv = ReadVec2(vertex[k], instance.lightmapUVOffset);
-                    texel[k] = glm::vec2(float(instance.x) + uv.x * res, float(instance.y) + uv.y * res);
+                    texel[k] = PageTexel(instance, uv);
                 }
+
+                if (instance.tiles > 1 && !InTile(instance, (texel[0] + texel[1] + texel[2]) / 3.0f))
+                    continue;
 
                 const glm::vec3 faceVector = glm::cross(world[1] - world[0], world[2] - world[0]);
                 const float faceLength = glm::length(faceVector);

@@ -31,6 +31,9 @@ namespace Shard::Editor::Commands{
 
             virtual bool IsValid() const { return true; }
 
+            // False : undoing or redoing it leaves the world as it is, so does not mark it dirty
+            virtual bool ChangesWorld() const { return true; }
+
             virtual const std::string& GetName() const = 0;
     };
 
@@ -55,6 +58,10 @@ namespace Shard::Editor::Commands{
 
             bool IsValid() const override {
                 return !commands.empty();
+            }
+
+            bool ChangesWorld() const override {
+                return std::any_of(commands.begin(), commands.end(), [](auto& c) { return c->ChangesWorld(); });
             }
 
             void Undo() override {

@@ -309,7 +309,8 @@ namespace Shard::Engine::Rendering{
 
         std::unordered_map<uint64_t, const LightmapPlacement*> placements;
         for(const LightmapPlacement& placement : result.placements)
-            placements[placement.key] = &placement;
+            if(placement.tile == 0)
+                placements[placement.key] = &placement;
 
         Worlds::WorldManager* worlds = engine->GetWorldManager();
         for(auto& [id, model] : models){

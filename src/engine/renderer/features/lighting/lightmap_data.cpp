@@ -37,6 +37,126 @@ namespace Shard::Engine::Rendering {
             uint32_t height;
         };
         static_assert(std::is_trivially_copyable_v<PageHeader>, "PageHeader is written to disk as raw bytes");
+
+        struct SeamStencil
+        {
+            uint32_t texel[8];
+            float weight[8];
+            float kept[3];
+        };
+
+        bool AddBilinear(SeamStencil& stencil, int first, float sign, const glm::vec2& point, uint32_t width, uint32_t height, const std::vector<uint8_t>& covered)
+        {
+            const glm::vec2 c = point - glm::vec2(0.5f);
+            const int x = int(std::floor(c.x)), y = int(std::floor(c.y));
+            if (x < 0 || y < 0 || x + 1 >= int(width) || y + 1 >= int(height))
+                return false;
+
+            const float fx = c.x - float(x), fy = c.y - float(y);
+            for (int k = 0; k < 4; k++)
+            {
+                const uint32_t index = uint32_t(y + (k >> 1)) * width + uint32_t(x + (k & 1));
+                const float weight = ((k & 1) ? fx : 1.0f - fx) * ((k >> 1) ? fy : 1.0f - fy);
+                if (!covered[index] && weight > 1e-3f)
+                    return false;
+                stencil.texel[first + k] = index;
+                stencil.weight[first + k] = sign * weight;
+            }
+            return true;
+        }
+
+        bool SetKeptGap(SeamStencil& stencil, const std::vector<float>& color)
+        {
+            constexpr float kFullStitch = 0.75f;
+            constexpr float kNoStitch = 1.5f;
+
+            float gap[3];
+            float difference = 0.0f, total = 0.0f;
+            for (int c = 0; c < 3; c++)
+            {
+                float a = 0.0f, b = 0.0f;
+                for (int k = 0; k < 4; k++)
+                {
+                    a += stencil.weight[k] * color[size_t(stencil.texel[k]) * 3 + c];
+                    b -= stencil.weight[k + 4] * color[size_t(stencil.texel[k + 4]) * 3 + c];
+                }
+                gap[c] = a - b;
+                difference += std::abs(a - b);
+                total += a + b;
+            }
+
+            const float mismatch = difference / (0.5f * total + 0.02f);
+            const float t = std::clamp((mismatch - kFullStitch) / (kNoStitch - kFullStitch), 0.0f, 1.0f);
+            const float keep = t * t * (3.0f - 2.0f * t);
+            for (int c = 0; c < 3; c++)
+                stencil.kept[c] = gap[c] * keep;
+            return keep < 1.0f;
+        }
+
+        void StitchSeams(uint32_t width, uint32_t height, std::vector<float>& color, const std::vector<uint8_t>& covered, const std::vector<LightmapSeam>& seams)
+        {
+            constexpr int kIterations = 64;
+            constexpr float kPullToBaked = 0.02f;
+
+            std::vector<SeamStencil> stencils;
+            for (const LightmapSeam& seam : seams)
+            {
+                const float length = std::max(glm::length(seam.a1 - seam.a0), glm::length(seam.b1 - seam.b0));
+                const int samples = std::clamp(int(std::ceil(length)) + 1, 2, 256);
+                for (int i = 0; i < samples; i++)
+                {
+                    const float t = (float(i) + 0.5f) / float(samples);
+                    SeamStencil stencil{};
+                    if (AddBilinear(stencil, 0, 1.0f, glm::mix(seam.a0, seam.a1, t), width, height, covered) &&
+                        AddBilinear(stencil, 4, -1.0f, glm::mix(seam.b0, seam.b1, t), width, height, covered) &&
+                        SetKeptGap(stencil, color))
+                        stencils.push_back(stencil);
+                }
+            }
+            if (stencils.empty())
+                return;
+
+            std::vector<uint32_t> touched;
+            std::vector<uint8_t> seen(size_t(width) * height, 0);
+            for (const SeamStencil& stencil : stencils)
+                for (uint32_t texel : stencil.texel)
+                    if (!seen[texel])
+                    {
+                        seen[texel] = 1;
+                        touched.push_back(texel);
+                    }
+
+            const std::vector<float> baked = color;
+            for (int iteration = 0; iteration < kIterations; iteration++)
+            {
+                for (const SeamStencil& stencil : stencils)
+                {
+                    float difference[3] = { -stencil.kept[0], -stencil.kept[1], -stencil.kept[2] };
+                    float norm = 0.0f;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        for (int c = 0; c < 3; c++)
+                            difference[c] += stencil.weight[k] * color[size_t(stencil.texel[k]) * 3 + c];
+                        norm += stencil.weight[k] * stencil.weight[k];
+                    }
+                    for (int k = 0; k < 8; k++)
+                        for (int c = 0; c < 3; c++)
+                            color[size_t(stencil.texel[k]) * 3 + c] -= stencil.weight[k] * difference[c] / norm;
+                }
+
+                if (iteration + 1 < kIterations)
+                    for (uint32_t texel : touched)
+                        for (int c = 0; c < 3; c++)
+                        {
+                            float& value = color[size_t(texel) * 3 + c];
+                            value += (baked[size_t(texel) * 3 + c] - value) * kPullToBaked;
+                        }
+            }
+
+            for (uint32_t texel : touched)
+                for (int c = 0; c < 3; c++)
+                    color[size_t(texel) * 3 + c] = std::max(color[size_t(texel) * 3 + c], 0.0f);
+        }
     }
 
     bool WriteLightmapFile(const Filesystem::Path& path, const LightmapData& data)
@@ -180,7 +300,7 @@ namespace Shard::Engine::Rendering {
         return data;
     }
 
-    LightmapPageData EncodeLightmapPage(uint32_t width, uint32_t height, const float* rgba, int gutterPasses)
+    LightmapPageData EncodeLightmapPage(uint32_t width, uint32_t height, const float* rgba, int gutterPasses, const std::vector<LightmapSeam>* seams)
     {
         LightmapPageData page;
         page.width = width;
@@ -257,6 +377,9 @@ namespace Shard::Engine::Rendering {
             if (!grew || (pass + 1 >= gutterPasses && holes == 0))
                 break;
         }
+
+        if (seams)
+            StitchSeams(width, height, color, covered, *seams);
 
         for (size_t i = 0; i < texelCount; i++)
             page.texels[i] = covered[i] ? Core::PackRGB9E5(color[i * 3], color[i * 3 + 1], color[i * 3 + 2]) : 0u;

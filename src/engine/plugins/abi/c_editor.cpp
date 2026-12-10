@@ -7,6 +7,8 @@
 
 #include <shard/shard_editor.h>
 
+#include "engine/world/actor.hpp"
+#include "engine/world/engine.hpp"
 #include "engine/plugins/abi/c_internal.hpp"
 #include "engine/plugins/abi/c_plugin.hpp"
 #include "engine/plugins/context.hpp"
@@ -259,6 +261,22 @@ namespace Shard::Engine::Plugins {
                 } catch (...) { return SHARD_E_INTERNAL; }
             }
 
+            // The panels name the actor under a drop by its object id, a plugin only knows handles
+            ShardActor HandleOfObject(int32_t id)
+            {
+                Core::IEngineContext* engine = Core::gSharedEnginePtr;
+                Core::ObjectIDManager* objects = engine ? engine->GetObjectIDManager() : nullptr;
+                if (!id || !objects) return 0;
+                return ActorHandle(std::dynamic_pointer_cast<Objects::Actor>(objects->GetObjectFromID(Core::ObjectID(id))));
+            }
+
+            // Above 0 while a callback of a plugin's asset window runs : what it records is about the asset, not the world
+            thread_local int tAssetEditorDepth = 0;
+            struct AssetEditorScope {
+                AssetEditorScope() { ++tAssetEditorDepth; }
+                ~AssetEditorScope() { --tAssetEditorDepth; }
+            };
+
             std::mutex gUndoMutex;
             std::map<PluginOwner, std::shared_ptr<std::atomic<bool>>> gUndoAlive;
 
@@ -294,7 +312,7 @@ namespace Shard::Engine::Plugins {
                             Guarded(active, owner, report, what, [&] { fn(user); });
                         };
                     };
-                    backend->pushUndo(ToString(label), call(undo, "undo"), call(redo, "redo"));
+                    backend->pushUndo(ToString(label), call(undo, "undo"), call(redo, "redo"), tAssetEditorDepth == 0);
                     return SHARD_OK;
                 } catch (...) { return SHARD_E_INTERNAL; }
             }
@@ -457,7 +475,7 @@ namespace Shard::Engine::Plugins {
                         ShardDropEvent e{};
                         e.structSize = sizeof(ShardDropEvent);
                         e.slot = slot;
-                        e.target_actor = event.targetActor;
+                        e.target_actor = HandleOfObject(event.targetObject);
                         e.folder = ToStr(event.folder);
                         for (int k = 0; k < 3; ++k) e.position[k] = event.position[k];
                         e.has_position = event.hasPosition ? 1u : 0u;
@@ -497,11 +515,13 @@ namespace Shard::Engine::Plugins {
                     item->extension = ext;
                     item->title = title;
                     item->draw = [d, user, active, report, owner, ext](const ShardUiApi* ui, const std::string& path) {
+                        AssetEditorScope scope;
                         Guarded(active, owner, report, "asset editor of '" + ext + "'", [&] { d.draw(user, ui, ToStr(path)); });
                     };
                     auto event = [user, active, report, owner, ext](ShardAssetEditorEventFn fn, const char* what) -> std::function<void(const std::string&)> {
                         if (!fn) return nullptr;
                         return [=](const std::string& path) {
+                            AssetEditorScope scope;
                             Guarded(active, owner, report, std::string("asset editor of '") + ext + "' (" + what + ")", [&] { fn(user, ToStr(path)); });
                         };
                     };

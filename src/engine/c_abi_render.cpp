@@ -936,7 +936,7 @@ namespace Shard::Engine::Plugins::CAbi {
         {
             try {
                 if (!out || out->structSize < sizeof(uint32_t)) return SHARD_E_INVALID_ARG;
-                if (!OnScriptThread()) return SHARD_E_WRONG_THREAD;
+                if (!OnFrameThread()) return SHARD_E_WRONG_THREAD;
                 if (!Engine() || !Engine()->GetRenderContext()) return SHARD_E_UNSUPPORTED;
                 ShardCameraInfo info{};
                 info.structSize = sizeof(ShardCameraInfo);
@@ -966,7 +966,7 @@ namespace Shard::Engine::Plugins::CAbi {
         {
             try {
                 if (!position || !out || !std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2])) return SHARD_E_INVALID_ARG;
-                if (!OnScriptThread()) return SHARD_E_WRONG_THREAD;
+                if (!OnFrameThread()) return SHARD_E_WRONG_THREAD;
                 CameraFrame frame;
                 if (!GetCameraFrame(frame)) return SHARD_E_UNSUPPORTED;
                 const glm::vec3 relative = glm::vec3(glm::dvec3(position[0], position[1], position[2]) - frame.position);
@@ -985,7 +985,7 @@ namespace Shard::Engine::Plugins::CAbi {
         {
             try {
                 if (!origin || !direction || !std::isfinite(x) || !std::isfinite(y)) return SHARD_E_INVALID_ARG;
-                if (!OnScriptThread()) return SHARD_E_WRONG_THREAD;
+                if (!OnFrameThread()) return SHARD_E_WRONG_THREAD;
                 CameraFrame frame;
                 if (!GetCameraFrame(frame)) return SHARD_E_UNSUPPORTED;
                 const glm::vec2 ndc((x / float(frame.width)) * 2.0f - 1.0f, 1.0f - (y / float(frame.height)) * 2.0f);

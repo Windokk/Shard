@@ -9,7 +9,7 @@ namespace Shard::Engine::Rendering {
 
     namespace {
         // File layout (native byte order : a cooked file is for the platform it was cooked on, and checked by its version) :
-        //   "SMSH", u32 version, u32 stride, u64 vertexBytes, u64 indexCount, u32 submeshCount, 6 floats bounds, then vertices, indices, submeshes
+        //   "SMSH", u32 version, u32 stride, u64 vertexBytes, u64 indexCount, u32 submeshCount, 6 floats bounds, u32 lightmapTiles, then vertices, indices, submeshes
         //   submesh : u64 indexOffset, u64 indexCount, u64 vertexCount, u32 materialIndex, 6 floats bounds
         //   then the skin : u8 present, and when it is : u32 nodeCount, u32 jointCount, the joints (4 u16) and weights (4 floats) of every vertex,
         //   the nodes (u32 nameLength, the name, i32 parent, translation, rotation, scale) and the joints (i32 node, 16 floats inverse bind)
@@ -52,6 +52,7 @@ namespace Shard::Engine::Rendering {
         PutValue(out, uint32_t(data.submeshes.size()));
         PutValue(out, data.boundsMin);
         PutValue(out, data.boundsMax);
+        PutValue(out, data.lightmapTiles);
         Put(out, data.vertices.data(), data.vertices.size());
         Put(out, data.indices.data(), data.indices.size() * sizeof(uint32_t));
         for (const SubMesh& s : data.submeshes) {
@@ -96,6 +97,8 @@ namespace Shard::Engine::Rendering {
         if (!in.Take(magic, 4) || std::memcmp(magic, kMagic, 4) != 0 || !in.TakeValue(version) || version != kCookedMeshVersion) return false;
         if (!in.TakeValue(stride) || !in.TakeValue(vertexBytes) || !in.TakeValue(indexCount) || !in.TakeValue(submeshCount)) return false;
         if (!in.TakeValue(mesh.boundsMin) || !in.TakeValue(mesh.boundsMax)) return false;
+
+        if (!in.TakeValue(mesh.lightmapTiles) || mesh.lightmapTiles < 1 || mesh.lightmapTiles > kMaxLightmapTiles) return false;
 
         const VertexLayout layout = StandardMeshLayout();
         if (stride == 0 || stride != layout.GetStride() || vertexBytes % stride != 0) return false;

@@ -132,6 +132,7 @@ TEST_F(CAbiTest, CSystemRunsOverEntities)
     ASSERT_TRUE(registry.AddRaw(e, CounterId(), &start));
     registry.Create();
 
+    Export<void (*)()>("c_plugin_probe_camera")();
     RunFrame(registry, 0.5f);
     EXPECT_EQ(Int("c_plugin_system_runs"), 1);
     EXPECT_EQ(Export<uint64_t (*)()>("c_plugin_chunk_entities")(), 1u);
@@ -146,6 +147,10 @@ TEST_F(CAbiTest, CSystemRunsOverEntities)
 
     EXPECT_EQ(Int("c_plugin_undeclared_get"), SHARD_E_INVALID_ARG);
     EXPECT_EQ(Int("c_plugin_wrong_thread"), SHARD_E_WRONG_THREAD);
+    EXPECT_EQ(Int("c_plugin_system_parallel_for"), SHARD_OK);
+    EXPECT_EQ(Int("c_plugin_system_wait"), SHARD_OK);
+    EXPECT_EQ(Int("c_plugin_system_sliced"), 16);
+    EXPECT_EQ(Int("c_plugin_system_camera"), SHARD_E_UNSUPPORTED);     // no renderer here, but the thread is allowed
     EXPECT_EQ(Int("c_plugin_frames_begun"), 2);
     EXPECT_EQ(Int("c_plugin_frames_ended"), 2);
     EXPECT_EQ(Rec()->errorCount, 0u);
@@ -696,7 +701,9 @@ TEST_F(CAbiTest, RevisionInterfacesOffered)
     EXPECT_EQ(ask(SHARD_IFACE_NET, 0), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_NET, 1), SHARD_E_NOT_FOUND);
     EXPECT_EQ(ask(SHARD_IFACE_EDITOR, 0), SHARD_E_NOT_FOUND);
-    EXPECT_EQ(SHARD_ABI_MINOR, 12);
+    EXPECT_EQ(ask(SHARD_IFACE_RAGDOLL, 0), SHARD_OK);
+    EXPECT_EQ(ask(SHARD_IFACE_RAGDOLL, 1), SHARD_E_NOT_FOUND);
+    EXPECT_EQ(SHARD_ABI_MINOR, 13);
 }
 
 TEST(CAbiAssets, ExistsOnlyLooksInsideTheProject)

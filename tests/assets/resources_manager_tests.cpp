@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+
 #include "engine/assets/resources_manager.hpp"
 
 using namespace Shard::Engine;
@@ -341,4 +344,25 @@ namespace {
         EXPECT_FALSE(rm.IsInUse("shaders/other.vert"));
     }
 
+}
+
+TEST(ResourcesIndex, FilesAddedWhileNotRunningAreRegistered)
+{
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "shard_resources_index";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "engine");
+    std::filesystem::create_directories(root / "project" / "models");
+    std::filesystem::create_directories(root / "project" / ".hidden");
+    std::ofstream(root / "database.json") << "{\"known.mat\":{\"id\":5000}}";
+    for (const char* name : { "known.mat", "models/new.fbx", "models/new.fbx.meshsettings", "models/.gitattributes", ".hidden/file.mat" })
+        std::ofstream(root / "project" / name) << "x";
+
+    Filesystem::AssetIDManager ids;
+    Filesystem::FileManager files{ ids };
+    Core::Resources::ResourcesManager rm{ files, ids };
+    files.Init(Filesystem::Path((root / "project").string(), true), Filesystem::Path((root / "engine").string(), true), Filesystem::Path(root.string(), true));
+
+    EXPECT_EQ(rm.ConstructGlobalFileIndex(Filesystem::Path((root / "project").string(), true), Filesystem::Path((root / "database.json").string(), true)), 1);
+    EXPECT_NE(ids.GetAssetFromID(ids.GetIDFromNameInProject("models/new.fbx")), nullptr);
+    std::filesystem::remove_all(root);
 }

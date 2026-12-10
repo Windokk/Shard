@@ -148,6 +148,10 @@ namespace Shard::Engine::Rendering::Raytracing {
                     gm.attenuation = glm::vec4(*color, 1.0f);
         }
 
+        if (auto v = mat->GetScalarParameter("normalStrength"))
+            if (auto* f = std::get_if<float>(&*v))
+                gm.attenuation.w = std::max(*f, 0.0f);
+
         const bool masked = IsMasked(mat) || mat->GetOpacity() == Opacity::Masked;
         const bool translucent = mat->GetOpacity() == Opacity::Translucent && !mat->IsTransmissive();
         if (masked)

@@ -14,9 +14,16 @@ uniform int uAtlasProbesPerRow;
 uniform int uUpdateStride;
 uniform int uUpdatePhase;
 
+uniform mat3 uRayRotation;
+
+#include "../../common/octahedral.glsl"
 #include "../../common/ddgi_atlas.glsl"
 
-const float BACKFACE_RATIO_THRESHOLD = 0.5;
+const float BACKFACE_RATIO_THRESHOLD = 0.25;
+
+// A probe that sees the sky below itself is under the world. Assumes +Y is up.
+const float DOWN_CONE_Y = -0.7;
+const float DOWN_SKY_THRESHOLD = 0.5;
 
 void main()
 {
@@ -28,6 +35,8 @@ void main()
 
     int backfaceCount = 0;
     int totalCount = uTileSize * uTileSize;
+    int downCount = 0;
+    int downSkyCount = 0;
 
     for (int y = 0; y < uTileSize; y++)
     {
@@ -36,9 +45,18 @@ void main()
             float valid = imageLoad(uRayAtlas, tileOrigin + ivec2(x, y)).a;
             if (valid < 0.5)
                 backfaceCount++;
+
+            vec2 texelUV = (vec2(float(x), float(y)) + 0.5) / float(uTileSize);
+            if ((uRayRotation * OctDecode(texelUV * 2.0 - 1.0)).y < DOWN_CONE_Y)
+            {
+                downCount++;
+                if (valid > 1.5)
+                    downSkyCount++;
+            }
         }
     }
 
     float backfaceRatio = float(backfaceCount) / float(totalCount);
-    probeState[probeIndex].w = backfaceRatio > BACKFACE_RATIO_THRESHOLD ? 0.0 : 1.0;
+    bool underWorld = float(downSkyCount) > DOWN_SKY_THRESHOLD * float(downCount);
+    probeState[probeIndex].w = backfaceRatio > BACKFACE_RATIO_THRESHOLD || underWorld ? 0.0 : 1.0;
 }

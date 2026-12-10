@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "engine/renderer/rhi/renderer_api.hpp"
+#include "engine/renderer/rhi/resources/mesh/mesh.hpp"
 #include "engine/renderer/rhi/render_pass.hpp"
 #include "engine/renderer/rhi/gpu_profiler.hpp"
 
@@ -224,6 +225,7 @@ namespace Shard::Engine::Rendering {
                 uint32_t objectID = 0;
                 uint64_t lightmapHandle = 0;
                 glm::vec4 lightmapScaleOffset = glm::vec4(0);
+                LightmapTileHandles lightmapTileHandles{};
             };
             LastDraw m_LastDraw;
 

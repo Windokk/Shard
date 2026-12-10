@@ -15,6 +15,7 @@
 
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/popups.hpp"
+#include "apps/editor/gui/asset_path_field.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -45,6 +46,7 @@ namespace Shard::Editor::GUI{
         if(param.name == "roughness") param.floatValue = 0.5f;
         else if(param.name == "ior") param.floatValue = 1.5f;
         else if(param.name == "clearcoatRoughness") param.floatValue = 0.1f;
+        else if(param.name == "normalStrength") param.floatValue = 1.0f;
         else if(param.name == "useEnvReflections") param.boolValue = true;
         else if(param.name == "attenuationColor") param.vec3Value = glm::vec3(1.0f);
     }
@@ -286,19 +288,11 @@ namespace Shard::Editor::GUI{
 
             bool modified = false;
 
-            char shaderBuffer[256];
-            strncpy(shaderBuffer, shaderPath.c_str(), sizeof(shaderBuffer) - 1);
-            shaderBuffer[sizeof(shaderBuffer) - 1] = '\0';
-
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::InputText("##Shader", shaderBuffer, sizeof(shaderBuffer));
-            if(ImGui::IsItemDeactivatedAfterEdit() && shaderPath != shaderBuffer){
-                shaderPath = shaderBuffer;
+            ImGui::TextDisabled("Shader");
+            if(DrawAssetPathField("##Shader", shaderPath, ".vert;.frag", assetBrowser, AssetPathMode::ShaderName, "No shader")){
                 LoadShader();
                 modified = true;
             }
-            ImGui::SameLine(0, 8);
-            ImGui::TextDisabled("Shader");
 
             static const char* kModes[] = {"Opaque", "Masked", "Translucent"};
             ImGui::SetNextItemWidth(160);
@@ -430,28 +424,8 @@ namespace Shard::Editor::GUI{
 
     bool MaterialEditorPanel::DrawTexturePath(std::string& texturePath, const char* hint)
     {
-        bool changed = false;
-
-        char buffer[256];
-        strncpy(buffer, texturePath.c_str(), sizeof(buffer) - 1);
-        buffer[sizeof(buffer) - 1] = '\0';
-
-        ImGui::InputTextWithHint("##v", hint, buffer, sizeof(buffer));
-        if(ImGui::IsItemDeactivatedAfterEdit() && texturePath != buffer){
-            texturePath = buffer;
-            changed = true;
-        }
-
-        if(ImGui::BeginDragDropTarget()){
-            std::vector<std::string> dropped = DragDrop::AcceptAssetDragDropPayload();
-            if(!dropped.empty()){
-                texturePath = dropped[0];
-                changed = true;
-            }
-            ImGui::EndDragDropTarget();
-        }
-
-        return changed;
+        static const char* kTextureExtensions = ".png;.jpg;.jpeg;.tga;.bmp;.hdr;.exr;.dds;.ktx;.ktx2";
+        return DrawAssetPathField("##v", texturePath, kTextureExtensions, assetBrowser, AssetPathMode::File, hint);
     }
 
     bool MaterialEditorPanel::DrawOpacitySection()
@@ -494,17 +468,8 @@ namespace Shard::Editor::GUI{
         std::string maskPath = mask ? mask->texturePath : std::string();
 
         ImGui::PushID("opacityMask");
-        ImGui::SetNextItemWidth(-130);
-        bool maskChanged = DrawTexturePath(maskPath, "none (albedo alpha only)");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(maskPath.empty());
-        if(ImGui::SmallButton("x")){
-            maskPath.clear();
-            maskChanged = true;
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
         ImGui::TextUnformatted("Opacity Mask");
+        const bool maskChanged = DrawTexturePath(maskPath, "none (albedo alpha only)");
         ImGui::PopID();
 
         if(maskChanged){
@@ -550,7 +515,7 @@ namespace Shard::Editor::GUI{
                 "useEnvReflections", "outputDisplayColors", "viewportSize", "firstInstance",
                 "lightPos", "farPlane", "lightSpaceMatrix", "lightSpaceMatrices",
                 "clusterGridSizeXY", "clusterScaleZ", "clusterBiasZ",
-                "lightmapEnabled", "lightmapHandle", "lightmapScaleOffset",
+                "lightmapEnabled", "lightmapHandle", "lightmapScaleOffset", "lightmapTiled", "lightmapHandle1", "lightmapHandle2", "lightmapHandle3",
                 "ssaoEnabled", "ssaoIntensity", "ssaoTextureHandle",
                 "transmissionHandle", "transmissionViewProjection", "transmissionMaxLod",
                 "noiseFrame", "contactDirection", "ambientColor", "skyIntensity", "excludedLightingTerms",

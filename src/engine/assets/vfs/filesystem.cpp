@@ -98,8 +98,8 @@ namespace Shard::Engine::Filesystem{
     {
         AssetIDManager* assetManager = assetIDs;
 
-        // Import settings of an image, they follow it and are not assets of their own
-        if(path.GetExtensionString() == ".texsettings")
+        // Import settings of an image or a mesh, they follow it and are not assets of their own
+        if(path.GetExtensionString() == ".texsettings" || path.GetExtensionString() == ".meshsettings")
             return AssetID{};
 
         FileInfos infos = GetFileInfos(path);

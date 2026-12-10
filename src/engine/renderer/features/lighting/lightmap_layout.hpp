@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -15,6 +16,7 @@ namespace Shard::Engine::Rendering {
         float surfaceArea = 0.0f;
         float uvArea = 0.0f;
         uint32_t resolutionOverride = 0;
+        uint32_t tiles = 1;
     };
 
     struct LightmapPlacement
@@ -24,6 +26,9 @@ namespace Shard::Engine::Rendering {
         uint32_t x = 0;
         uint32_t y = 0;
         uint32_t resolution = 0;
+        size_t instance = 0;
+        uint32_t tile = 0;
+        uint32_t tiles = 1;
 
         glm::vec4 ScaleOffset(uint32_t pageSize) const
         {

@@ -772,6 +772,7 @@ namespace Shard::Engine::Rendering {
             slot.rayAtlas->BindImage(0, TextureAccess::ReadOnly);
 
             m_ClassifyShader->SetInt("uProbeCount", (int)slot.probeCount);
+            m_ClassifyShader->SetMat3("uRayRotation", rayRotation);
             m_ClassifyShader->SetInt("uTileSize", (int)slot.tileSize);
             m_ClassifyShader->SetInt("uAtlasProbesPerRow", (int)slot.atlasProbesPerRow);
             m_ClassifyShader->SetInt("uUpdateStride", stride);

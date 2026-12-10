@@ -92,7 +92,8 @@ namespace Shard::Engine::Core::Resources{
 
             std::vector<PrefetchTask> PlanPrefetch(const std::string& ownerPathInProject);
 
-            void ConstructGlobalFileIndex(const Filesystem::Path &projectResDir, const Filesystem::Path &projectDatabasePath);
+            // Returns the number of project files the database did not know (added while the engine was not running), now registered.
+            int ConstructGlobalFileIndex(const Filesystem::Path &projectResDir, const Filesystem::Path &projectDatabasePath);
 
             template<class T>
             std::shared_ptr<T> Get(AssetKind kind, const std::string& pathInProject)
@@ -124,6 +125,8 @@ namespace Shard::Engine::Core::Resources{
 
             void RefreshDependencies(const std::string &pathInProject);
 
+            void RefreshDependencies(const std::string &pathInProject, const std::vector<ResourceKey>& keys);
+
             int CollectUnused();
 
             bool IsInUse(const std::string &pathInProject) const;
@@ -131,6 +134,8 @@ namespace Shard::Engine::Core::Resources{
             bool TryUnloadAsset(const std::string &pathInProject);
 
         private:
+            int RegisterUnknownFiles(const Filesystem::Path &directory);
+
 
             std::shared_ptr<void> GetRaw(AssetKind kind, const std::string& pathInProject);
             void AdoptRaw(AssetKind kind, const std::string& pathInProject, std::shared_ptr<void> resource);
@@ -141,6 +146,7 @@ namespace Shard::Engine::Core::Resources{
             long UseCount(const ResourceKey& key) const;
 
             void SetDependencies(const ResourceKey& owner, const std::vector<ResourceKey>& deps);
+            void ApplyDependencies(const ResourceKey& owner, const std::vector<ResourceKey>& keys);
             void StoreDependencies(const ResourceKey& owner, const std::vector<ResourceKey>& deps);
             void ReleaseDependencies(const ResourceKey& owner);
             bool IsResident(const ResourceKey& key) const;

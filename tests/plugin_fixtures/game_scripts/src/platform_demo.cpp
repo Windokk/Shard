@@ -65,6 +65,18 @@ SHARD_ON_LOAD(PlatformDemo, ctx)
         Text() = std::string(path);
     });
     ctx.Editor().AddAssetTemplate("Beacon", "new_beacon.beacon", "{\"power\":3}");
+    ctx.Editor().AddDropHandler(Shard::DropSlot::Outliner, ".probedrop", [](const Shard::DropEvent& drop) {
+        Results()["dropHasTarget"] = drop.target.Handle() != 0 ? 1 : 0;
+        Results()["dropOnProbe"] = drop.target.IsValid() && drop.target.Name() == "Probe" ? 1 : 0;
+        return true;
+    });
+    Shard::AssetEditor document;
+    document.title = "Probe Document";
+    document.draw = [](Shard::Ui&, std::string_view) {};
+    document.onOpen = [](std::string_view) {
+        Shard::Editor(Shard::detail::PluginHandle()).PushUndo("document edit", [] {}, [] {});
+    };
+    ctx.Editor().AddAssetEditor(".probedoc", std::move(document));
     ctx.Commands().Add("platform.echo", "platform.echo <text> : prints it", [](const std::vector<std::string_view>& args, std::string& out) {
         if (args.empty()) { out = "nothing"; return false; }
         out = "echo " + std::string(args[0]);

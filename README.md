@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A modular, developper/user friendly, data-oriented game engine<br>
+  A modular, developper/user-friendly, data-oriented game engine<br>
 </p>
 
 <p align="center">
@@ -139,6 +139,8 @@ This runs the editor, loads the game module, opens the example project and uses 
   - "Cerberus" Gun model [Andrew Maximov](https://artisaverb.info/PBT.html) 
   - "Stanford Dragon (Vrip)" (<https://skfb.ly/BSZn>) by 3D graphics 101 is licensed under Creative Commons Attribution-NonCommercial (<http://creativecommons.org/licenses/by-nc/4.0/>).
   - "Little Astronaut" (https://skfb.ly/6TpWY) by Jelle Vermandere is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+  - "SPACESHIP - CB1" (https://skfb.ly/oI8UU) by Kerem Kavalci is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+  - "Night Sky Visible Spectrum Monochromatic" (https://skfb.ly/osLuS) by commonfactory is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
 
 - Textures :
   - [Qwantani Afternoon (Pure Sky)](https://polyhaven.com/a/qwantani_afternoon_puresky)

@@ -127,6 +127,7 @@ The lit shader (`shaders/mesh/lit`) has two optional inputs besides albedo, meta
 | `aoMap` | white | Ambient occlusion baked in the model's UVs (red channel, so a packed occlusion-roughness-metallic texture works). It darkens indirect light only, combined with the screen-space occlusion by taking the darker of the two. |
 | `clearcoat` | 0 | Strength of a thin transparent varnish over the material (car paint, lacquered wood, wet surfaces). |
 | `clearcoatRoughness` | 0.1 | Roughness of the varnish. |
+| `normalStrength` | 1 | Scales the slopes of `normalMap`: 0 ignores it, below 1 softens an overly strong map that speckles folds and grazing surfaces. |
 
 The varnish reflects like a dielectric along the geometric normal, without the normal map, and takes from the layers below what it reflects. It reflects lights, the sky and reflection probes, not screen-space reflections. The path tracer renders it too ; it ignores `aoMap`, since it traces the occlusion itself, and the GI probe and lightmap bakes ignore the varnish.
 

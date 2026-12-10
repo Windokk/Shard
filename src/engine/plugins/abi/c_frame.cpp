@@ -9,6 +9,7 @@ namespace Shard::Engine::Plugins {
         CAbi::RunMainPosts();
         CAbi::NetPollAll();
         CAbi::PhysicsBeginFrame();
+        CAbi::RagdollBeginFrame();
     }
 
     void EndCFrame(uint64_t frame)

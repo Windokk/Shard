@@ -32,7 +32,8 @@ extern "C" {
 
 typedef uint64_t ShardJob;      /* a job (or a group of them) in flight ; 0 is never valid */
 
-/* `worker` : 0 for the thread that waits (it helps while it waits), 1.. for the pool's threads. Stable for the call : index a per-worker scratch
+/* `worker` : 0 for the main thread (it helps while it waits), 1.. for the pool's threads, one of which is the
+ * waiting thread when a system waits. Stable for the call : index a per-worker scratch
  * buffer with it. */
 typedef void (SHARD_CALL *ShardJobFn)(void* user, uint32_t worker);
 /* One slice [begin, end) of a parallel_for */

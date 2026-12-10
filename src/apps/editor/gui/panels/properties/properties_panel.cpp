@@ -14,6 +14,7 @@
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/tag_widgets.hpp"
+#include "apps/editor/gui/asset_path_field.hpp"
 #include "apps/editor/commands/command_stack.hpp"
 
 #include <glm/glm.hpp>
@@ -970,7 +971,7 @@ namespace Shard::Editor::GUI{
                     {
                         Engine::Plugins::EditorDropEvent dropEvent;
                         dropEvent.slot = 3;
-                        dropEvent.targetActor = static_cast<uint64_t>(actor->GetID().GetAsInt());
+                        dropEvent.targetObject = actor->GetID().GetAsInt();
                         dropEvent.assets = std::move(dropped);
                         DispatchPluginDrop(dropEvent);
                     }
@@ -1871,6 +1872,15 @@ namespace Shard::Editor::GUI{
                 buffer[sizeof(buffer) - 1] = '\0';
 
                 const bool takesAssets = field->assetFilter && field->assetFilter[0];
+                if (takesAssets && !(field->flags & AssetList))
+                {
+                    if (DrawAssetPathField(id.c_str(), *str, field->assetFilter, assetBrowser))
+                    {
+                        FieldChangedEvent evt{ field };
+                        comp->OnFieldChanged(evt); MarkWorldDirty();
+                    }
+                    break;
+                }
                 // Room for the picker button after the text.
                 ImGui::SetNextItemWidth(takesAssets ? -(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x) : -FLT_MIN);
                 if (ImGui::InputText(id.c_str(), buffer, sizeof(buffer)))

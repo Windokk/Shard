@@ -304,6 +304,7 @@ namespace Shard::Engine::Rendering {
             input.surfaceArea = found->second.surface * AreaScale(model.worldMatrix);
             input.uvArea = found->second.uv;
             input.resolutionOverride = uint32_t(std::max(model.lightmapResolution, 0));
+            input.tiles = model.mesh->GetLightmapTiles();
             inputs.push_back(input);
             job.placementModel.push_back(i);
         }
@@ -318,7 +319,7 @@ namespace Shard::Engine::Rendering {
         }
 
         job.layout = PlanLightmapLayout(inputs, job.settings);
-        DEBUG_INFO("LightmapManager : " + std::to_string(inputs.size()) + " lightmap(s) in " + std::to_string(job.layout.pageCount) + " page(s) of " +
+        DEBUG_INFO("LightmapManager : " + std::to_string(inputs.size()) + " lightmapped model(s) in " + std::to_string(job.layout.pageCount) + " page(s) of " +
                    std::to_string(job.layout.pageSize) + "x" + std::to_string(job.layout.pageSize) + ".");
         return job.layout.pageCount > 0;
     }
@@ -445,7 +446,7 @@ namespace Shard::Engine::Rendering {
             if (placement.page != job.page)
                 continue;
 
-            const Raytracing::ModelSnapshot& model = job.snapshot->models[job.placementModel[k]];
+            const Raytracing::ModelSnapshot& model = job.snapshot->models[job.placementModel[placement.instance]];
             const VertexLayout& layout = model.mesh->GetVertexLayout();
 
             LightmapRasterInstance instance;
@@ -461,6 +462,9 @@ namespace Shard::Engine::Rendering {
             instance.x = placement.x;
             instance.y = placement.y;
             instance.resolution = placement.resolution;
+            instance.tiles = placement.tiles;
+            instance.tileX = placement.tile % placement.tiles;
+            instance.tileY = placement.tile / placement.tiles;
             instances.push_back(instance);
         }
 
@@ -631,7 +635,7 @@ namespace Shard::Engine::Rendering {
         job.encodeFuture = RunInBackground([pixels = std::move(pixels), raster = job.raster, size]() mutable {
             for (size_t i = 0; i < size_t(size) * size; i++)
                 pixels[i * 4 + 3] = raster->position[i * 4 + 3] > 0.0f ? (pixels[i * 4 + 3] < 0.0f ? kLightmapHole : 1.0f) : 0.0f;
-            return EncodeLightmapPage(size, size, pixels.data());
+            return EncodeLightmapPage(size, size, pixels.data(), 4, &raster->seams);
         });
         job.phase = Phase::Encoding;
     }

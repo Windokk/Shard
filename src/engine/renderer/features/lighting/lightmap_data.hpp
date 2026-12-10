@@ -11,6 +11,12 @@
 
 namespace Shard::Engine::Rendering {
 
+    struct LightmapSeam
+    {
+        glm::vec2 a0, a1;
+        glm::vec2 b0, b1;
+    };
+
     struct LightmapSettings
     {
         float texelsPerMeter = 32.0f;
@@ -66,5 +72,5 @@ namespace Shard::Engine::Rendering {
     constexpr float kLightmapHole = 0.25f;
 
     // rgba is RGBA32F, bottom row first. Alpha is coverage: >0.5 baked, kLightmapHole given up, 0 no surface. Gutter rings extend covered texels so bilinear at chart edges doesn't blend in black.
-    LightmapPageData EncodeLightmapPage(uint32_t width, uint32_t height, const float* rgba, int gutterPasses = 4);
+    LightmapPageData EncodeLightmapPage(uint32_t width, uint32_t height, const float* rgba, int gutterPasses = 4, const std::vector<LightmapSeam>* seams = nullptr);
 }

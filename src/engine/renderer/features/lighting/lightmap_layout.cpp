@@ -25,12 +25,13 @@ namespace Shard::Engine::Rendering {
         const uint32_t largest = std::max(settings.minResolution, settings.maxResolution);
         const uint32_t limit = std::min(largest, std::max(settings.maxPageSize, 2u * kGap + 1u) - 2u * kGap);
 
+        const uint32_t tiles = std::max(instance.tiles, 1u);
         if (instance.resolutionOverride > 0)
-            return std::clamp(instance.resolutionOverride, 1u, limit);
+            return std::clamp((instance.resolutionOverride + tiles - 1) / tiles, 1u, limit);
 
         float wanted = float(settings.minResolution);
         if (instance.surfaceArea > 0.0f && instance.uvArea > 1e-6f)
-            wanted = std::sqrt(instance.surfaceArea / instance.uvArea) * settings.texelsPerMeter;
+            wanted = std::sqrt(instance.surfaceArea / instance.uvArea) * settings.texelsPerMeter / float(tiles);
 
         return std::clamp(uint32_t(std::lround(std::max(wanted, 0.0f))), std::min(settings.minResolution, limit), limit);
     }
@@ -43,47 +44,74 @@ namespace Shard::Engine::Rendering {
 
         const uint32_t maxPage = std::max(NextPowerOfTwo(std::max(settings.maxPageSize, 16u)), 16u);
 
-        std::vector<uint32_t> resolutions(instances.size());
-        std::vector<Core::PackRect> rects(instances.size());
+        // A tiled instance has one page per tile, so that all its tiles share the same place in their page.
+        std::vector<Core::PackRect> rects;
+        std::vector<size_t> packed;
+        uint32_t tiledPages = 0;
+        uint32_t pageSize = 16;
         double totalArea = 0.0;
         for (size_t i = 0; i < instances.size(); i++)
         {
-            resolutions[i] = LightmapResolutionFor(instances[i], settings);
-            const float side = float(resolutions[i] + 2 * kGap);
-            rects[i].w = side;
-            rects[i].h = side;
-            totalArea += double(side) * side;
+            const uint32_t tiles = std::max(instances[i].tiles, 1u);
+            const uint32_t resolution = LightmapResolutionFor(instances[i], settings);
+            for (uint32_t tile = 0; tile < tiles * tiles; tile++)
+            {
+                LightmapPlacement placement;
+                placement.key = instances[i].key;
+                placement.instance = i;
+                placement.tile = tile;
+                placement.tiles = tiles;
+                placement.resolution = resolution;
+                if (tiles > 1)
+                {
+                    placement.page = tiledPages++;
+                    placement.x = kGap;
+                    placement.y = kGap;
+                    pageSize = std::max(pageSize, std::min(maxPage, NextPowerOfTwo(resolution + 2 * kGap)));
+                }
+                else
+                {
+                    const float side = float(resolution + 2 * kGap);
+                    Core::PackRect rect;
+                    rect.w = side;
+                    rect.h = side;
+                    rects.push_back(rect);
+                    packed.push_back(layout.placements.size());
+                    totalArea += double(side) * side;
+                }
+                layout.placements.push_back(placement);
+            }
         }
 
-        uint32_t pageSize = std::min(maxPage, std::max(16u, NextPowerOfTwo(uint32_t(std::ceil(std::sqrt(totalArea * 1.1))))));
-        int bins = -1;
-        for (;;)
+        int bins = 0;
+        if (!rects.empty())
         {
-            bins = Core::PackRectsShelf(rects, float(pageSize), float(pageSize), 1);
-            if (bins == 1 || pageSize >= maxPage)
-                break;
-            pageSize *= 2;
+            pageSize = std::min(maxPage, std::max(pageSize, NextPowerOfTwo(uint32_t(std::ceil(std::sqrt(totalArea * 1.1))))));
+            for (;;)
+            {
+                bins = Core::PackRectsShelf(rects, float(pageSize), float(pageSize), 1);
+                if (bins == 1 || pageSize >= maxPage)
+                    break;
+                pageSize *= 2;
+            }
+
+            if (bins != 1)
+            {
+                pageSize = maxPage;
+                bins = Core::PackRectsShelf(rects, float(pageSize), float(pageSize));
+            }
         }
 
-        if (bins != 1)
+        for (size_t i = 0; i < packed.size(); i++)
         {
-            pageSize = maxPage;
-            bins = Core::PackRectsShelf(rects, float(pageSize), float(pageSize));
+            LightmapPlacement& placement = layout.placements[packed[i]];
+            placement.page = tiledPages + uint32_t(std::max(rects[i].bin, 0));
+            placement.x = uint32_t(rects[i].x) + kGap;
+            placement.y = uint32_t(rects[i].y) + kGap;
         }
 
         layout.pageSize = pageSize;
-        layout.pageCount = uint32_t(std::max(bins, 0));
-        layout.placements.resize(instances.size());
-        for (size_t i = 0; i < instances.size(); i++)
-        {
-            LightmapPlacement& placement = layout.placements[i];
-            placement.key = instances[i].key;
-            placement.page = uint32_t(std::max(rects[i].bin, 0));
-            placement.x = uint32_t(rects[i].x) + kGap;
-            placement.y = uint32_t(rects[i].y) + kGap;
-            placement.resolution = resolutions[i];
-        }
-
+        layout.pageCount = tiledPages + uint32_t(std::max(bins, 0));
         return layout;
     }
 }

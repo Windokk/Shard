@@ -97,3 +97,22 @@ joint->ConnectByTag();
 * Changing a field while playing rebuilds the constraint, and the rest pose becomes the current pose. Use the motor functions to drive a constraint at run time.
 * A constraint is removed with either of its bodies and comes back when the body does.
 * Two static bodies cannot be joined.
+
+## Ragdolls
+
+A plugin or a game module makes a ragdoll through the SDK (`shard.ragdoll`, `shard/cpp/ragdoll.hpp`). It does not use the constraint components : the bodies and their swing and twist joints belong to the plugin, and there is no actor per part.
+
+`RagdollRig` fits one on the skeleton of a skinned model. You list the bones that get a capsule, the rig works out the joints, and it turns the simulated pose back into bone matrices :
+
+```cpp
+auto skin = Shard::Assets::ReadSkin(modelId);
+Shard::RagdollRig rig(*skin, { { "Hips", "Spine", 0.15f, 12.f }, { "Spine", "Head", 0.16f, 20.f }, { "Head", "", 0.11f, 5.f } });
+Shard::Ragdoll doll = rig.Spawn(actor.WorldPose());
+
+std::vector<float> bones = rig.BoneMatrices(doll.Poses(), actor.WorldPose());
+object.SetBonePose(bones.data(), uint32_t(bones.size() / 16));
+```
+
+The matrices go to a `Shard::RenderObject` showing the same mesh : the engine's model component is not posed. A kinematic ragdoll follows an animation (`DriveKinematic`), a dynamic one can be pulled toward it with motors (`DriveMotors`) ; `rig.Targets` gives the targets for both.
+
+Parts are found by ray casts, overlaps and sweeps, but scripts receive no contact callbacks for them. Ragdolls are not available to sandboxed (WebAssembly) plugins.

@@ -203,7 +203,12 @@ namespace Shard::Engine{
             Rendering::TextureCache::SetDirectory((std::filesystem::path(m_Context.currentProject->GetProjectRoot().full) / ".cache" / "textures").generic_string());
             Rendering::SetLightmapUnwrapCacheDirectory((std::filesystem::path(m_Context.currentProject->GetProjectRoot().full) / ".cache" / "lightmap_uv").generic_string());
 
-            m_Context.resourcesManager->ConstructGlobalFileIndex(m_Context.currentProject->GetProjectResourcesPath(), m_Context.currentProject->GetAssetDatabasePath());
+            const int newAssets = m_Context.resourcesManager->ConstructGlobalFileIndex(m_Context.currentProject->GetProjectResourcesPath(), m_Context.currentProject->GetAssetDatabasePath());
+            if(newAssets > 0){
+                DEBUG_INFO("Asset database : " + std::to_string(newAssets) + " new file(s) registered.");
+                if(!settings.readOnly)
+                    Serialization::SerializeAssetDataBase(m_Context.currentProject->GetAssetDatabasePath(), *m_Context.assetIDManager);
+            }
             Projects::ReloadPhysicsMaterials(*m_Context.assetIDManager);
 
             // RenderDoc must be in the process before the graphics API starts.

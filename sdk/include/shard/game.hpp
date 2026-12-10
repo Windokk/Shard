@@ -27,6 +27,7 @@
 #include <shard/cpp/math.hpp>
 #include <shard/cpp/net.hpp>
 #include <shard/cpp/physics.hpp>
+#include <shard/cpp/ragdoll.hpp>
 #include <shard/cpp/plugin.hpp>
 #include <shard/cpp/random.hpp>
 #include <shard/cpp/reflect.hpp>

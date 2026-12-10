@@ -105,6 +105,7 @@ namespace Shard::Engine::Rendering::Null {
     void NullMesh::CreateFromData(const MeshCPUData& data)
     {
         m_Submeshes = data.submeshes;
+        m_LightmapTiles = data.lightmapTiles;
         m_VertexLayout = data.layout;
         m_VertexCount = data.vertices.size() / (data.layout.GetStride() ? data.layout.GetStride() : 1);
         m_BoundsMin = data.boundsMin;

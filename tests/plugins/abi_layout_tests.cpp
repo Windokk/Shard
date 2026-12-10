@@ -706,6 +706,41 @@ static_assert(offsetof(ShardCollisionApi, push_override) == 56, "ShardCollisionA
 static_assert(offsetof(ShardCollisionApi, pop_override) == 64, "ShardCollisionApi.pop_override");
 static_assert(offsetof(ShardCollisionApi, ignore_collision) == 72, "ShardCollisionApi.ignore_collision");
 static_assert(SHARD_COLLISION_OVERLAP_BEGIN == 1 && SHARD_COLLISION_OVERLAP_END == 2 && SHARD_COLLISION_HIT == 4 && SHARD_COLLISION_ALL == 7, "collision kinds (1.9)");
+static_assert(sizeof(ShardRagdollPart) == 144, "ShardRagdollPart");
+static_assert(offsetof(ShardRagdollPart, shape) == 4, "ShardRagdollPart.shape");
+static_assert(offsetof(ShardRagdollPart, parent) == 8, "ShardRagdollPart.parent");
+static_assert(offsetof(ShardRagdollPart, mass) == 12, "ShardRagdollPart.mass");
+static_assert(offsetof(ShardRagdollPart, size) == 16, "ShardRagdollPart.size");
+static_assert(offsetof(ShardRagdollPart, rotation) == 28, "ShardRagdollPart.rotation");
+static_assert(offsetof(ShardRagdollPart, position) == 48, "ShardRagdollPart.position");
+static_assert(offsetof(ShardRagdollPart, joint) == 72, "ShardRagdollPart.joint");
+static_assert(offsetof(ShardRagdollPart, twistAxis) == 96, "ShardRagdollPart.twistAxis");
+static_assert(offsetof(ShardRagdollPart, planeAxis) == 108, "ShardRagdollPart.planeAxis");
+static_assert(offsetof(ShardRagdollPart, swingNormal) == 120, "ShardRagdollPart.swingNormal");
+static_assert(offsetof(ShardRagdollPart, frictionTorque) == 136, "ShardRagdollPart.frictionTorque");
+static_assert(sizeof(ShardRagdollDesc) == 72, "ShardRagdollDesc");
+static_assert(offsetof(ShardRagdollDesc, parts) == 8, "ShardRagdollDesc.parts");
+static_assert(offsetof(ShardRagdollDesc, partCount) == 16, "ShardRagdollDesc.partCount");
+static_assert(offsetof(ShardRagdollDesc, owner) == 24, "ShardRagdollDesc.owner");
+static_assert(offsetof(ShardRagdollDesc, userData) == 32, "ShardRagdollDesc.userData");
+static_assert(offsetof(ShardRagdollDesc, profile) == 40, "ShardRagdollDesc.profile");
+static_assert(offsetof(ShardRagdollDesc, friction) == 56, "ShardRagdollDesc.friction");
+static_assert(sizeof(ShardRagdollPose) == 40 && offsetof(ShardRagdollPose, rotation) == 24, "ShardRagdollPose");
+static_assert(sizeof(ShardRagdollMotor) == 16, "ShardRagdollMotor");
+static_assert(sizeof(ShardRagdollApi) == 104, "ShardRagdollApi");
+static_assert(offsetof(ShardRagdollApi, create) == 8, "ShardRagdollApi.create");
+static_assert(offsetof(ShardRagdollApi, destroy) == 16, "ShardRagdollApi.destroy");
+static_assert(offsetof(ShardRagdollApi, set_mode) == 24, "ShardRagdollApi.set_mode");
+static_assert(offsetof(ShardRagdollApi, get_pose) == 32, "ShardRagdollApi.get_pose");
+static_assert(offsetof(ShardRagdollApi, set_pose) == 40, "ShardRagdollApi.set_pose");
+static_assert(offsetof(ShardRagdollApi, drive_kinematic) == 48, "ShardRagdollApi.drive_kinematic");
+static_assert(offsetof(ShardRagdollApi, drive_motors) == 56, "ShardRagdollApi.drive_motors");
+static_assert(offsetof(ShardRagdollApi, get_velocity) == 64, "ShardRagdollApi.get_velocity");
+static_assert(offsetof(ShardRagdollApi, set_velocity) == 72, "ShardRagdollApi.set_velocity");
+static_assert(offsetof(ShardRagdollApi, add_impulse) == 80, "ShardRagdollApi.add_impulse");
+static_assert(offsetof(ShardRagdollApi, is_active) == 88, "ShardRagdollApi.is_active");
+static_assert(offsetof(ShardRagdollApi, activate) == 96, "ShardRagdollApi.activate");
+static_assert(SHARD_RAGDOLL_CAPSULE == 1 && SHARD_RAGDOLL_BOX == 2 && SHARD_RAGDOLL_SPHERE == 3 && SHARD_RAGDOLL_KINEMATIC == 1 && SHARD_RAGDOLL_NO_SELF_COLLISION == 2, "ragdolls (1.13)");
 static_assert(SHARD_HIT_BLOCK == 0 && SHARD_HIT_OVERLAP == 1, "query hit kinds (1.9)");
 static_assert(SHARD_VERTEX_POSITION == 1 && SHARD_VERTEX_NORMAL == 2 && SHARD_VERTEX_TANGENT == 4 && SHARD_VERTEX_UV0 == 8 && SHARD_VERTEX_UV1 == 16, "vertex attributes");
 static_assert(SHARD_VERTEX_COLOR == 32 && SHARD_VERTEX_JOINTS == 64 && SHARD_VERTEX_WEIGHTS == 128 && SHARD_MESH_INDEX16 == 1, "vertex attributes");
@@ -728,7 +763,7 @@ static_assert(SHARD_PHASE_UPDATE == 4 && SHARD_PHASE_LATE == 5 && SHARD_PHASE_EX
 static_assert(SHARD_SYSTEM_EXCLUSIVE == 1 && SHARD_SYSTEM_MAIN_THREAD == 2, "system flags");
 static_assert(SHARD_PRIORITY_EARLIEST == -200 && SHARD_PRIORITY_EARLY == -100 && SHARD_PRIORITY_NORMAL == 0 && SHARD_PRIORITY_LATE == 100 && SHARD_PRIORITY_LATEST == 200, "priorities");
 static_assert(SHARD_LOG_INFO == 0 && SHARD_LOG_WARNING == 1 && SHARD_LOG_ERROR == 2, "log levels");
-static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 12, "the ABI revision of these headers");
+static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 13, "the ABI revision of these headers");
 
 TEST(AbiLayout, HeadersPinLayout)
 {

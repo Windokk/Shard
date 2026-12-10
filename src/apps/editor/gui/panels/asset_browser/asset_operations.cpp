@@ -85,6 +85,14 @@ namespace Shard::Editor::GUI::AssetOperations
 
         std::string FirstInUse(const AssetList& assets)
         {
+            if(auto* worlds = Engine::Core::GetEngine().GetWorldManager()){
+                for(size_t i = 0; i < worlds->GetLoadedWorldCount(); i++){
+                    Engine::Worlds::World* world = worlds->GetWorldAt(int(i));
+                    if(world)
+                        world->RefreshLiveDependencies();
+                }
+            }
+
             auto* resources = Engine::Core::GetEngine().GetResourcesManager();
             for(auto& [id, info] : assets){
                 if(resources->IsInUse(info->baseInfos.nameInProject))

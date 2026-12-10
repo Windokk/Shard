@@ -39,6 +39,7 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 | [`shard_jobs.h`](#shard_jobsh) | `shard.jobs` 1.0 | the engine's worker threads, for a plugin's own work |
 | [`shard_net.h`](#shard_neth) | `shard.net` 1.0 | UDP and TCP sockets, for the networking a game builds itself |
 | [`shard_physics.h`](#shard_physicsh) | `shard.physics` 1.1 | the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself |
+| [`shard_ragdoll.h`](#shard_ragdollh) | `shard.ragdoll` 1.0 | bodies joined by limited joints, made by a plugin : a character that falls, a hanging chain, a creature whose animation is driven by motors |
 | [`shard_reflect.h`](#shard_reflecth) | `shard.reflect` 1.0 | what exists in the engine and in the other plugins, described at run time ; and functions plugins offer to be called by name |
 | [`shard_render.h`](#shard_renderh) | `shard.render` 1.0 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
 | [`shard_scripts.h`](#shard_scriptsh) | `shard.scripts` 1.3 | scripts, the components that carry a plugin's gameplay code |
@@ -65,7 +66,7 @@ Changing a struct without bumping `SHARD_ABI_MINOR` is a bug : `tests/plugins/ab
 | | Value | |
 |---|---|---|
 | `SHARD_ABI_MAJOR` | `1` |  |
-| `SHARD_ABI_MINOR` | `12` |  |
+| `SHARD_ABI_MINOR` | `13` |  |
 
 Calling convention of every function pointer in the tables. Empty on `x86_64` and arm64.
 
@@ -2319,7 +2320,7 @@ ShardResult set_panel_visible(ShardPluginCtx ctx, ShardStr title, int32_t visibl
 
 **1.2 : thread : main**
 
-Records a change the plugin just made (a node moved, a wire cut) in the editor's undo history, under `label`. undo puts it back, redo does it again ; the editor's Ctrl+Z / Ctrl+Y call them in order with the edits of the editor itself. The two are called with `user` and may run after the panel closed : keep what they need alive (the history is dropped when the plugin is disabled).
+Records a change the plugin just made (a node moved, a wire cut) in the editor's undo history, under `label`. undo puts it back, redo does it again ; the editor's Ctrl+Z / Ctrl+Y call them in order with the edits of the editor itself. The two are called with `user` and may run after the panel closed : keep what they need alive (the history is dropped when the plugin is disabled). The change marks the world as unsaved, unless it is recorded from a callback of an `add_asset_editor` window (draw, `on_open`, `on_close`, `on_save`), where it is about the asset.
 
 ```c
 ShardResult undo_push(ShardPluginCtx ctx, ShardStr label, ShardUndoFn undo, ShardUndoFn redo, void* user);
@@ -2702,7 +2703,7 @@ A sandboxed plugin (tier 2, `shard_wasm.h`) has this interface, with no parallel
 typedef uint64_t ShardJob;    // a job (or a group of them) in flight ; 0 is never valid
 ```
 
-`worker` : 0 for the thread that waits (it helps while it waits), 1.. for the pool's threads. Stable for the call : index a per-worker scratch buffer with it.
+`worker` : 0 for the main thread (it helps while it waits), 1.. for the pool's threads, one of which is the waiting thread when a system waits. Stable for the call : index a per-worker scratch buffer with it.
 
 ```c
 typedef void (*ShardJobFn)(void* user, uint32_t worker);
@@ -3106,6 +3107,162 @@ ShardResult collider_update(ShardPluginCtx ctx, ShardCollider collider, const Sh
 ShardResult collider_destroy(ShardPluginCtx ctx, ShardCollider collider);
 ```
 
+### shard_ragdoll.h
+
+Interface `"shard.ragdoll"` 1.0 : bodies joined by limited joints, made by a plugin : a character that falls, a hanging chain, a creature whose animation is driven by motors.
+
+A ragdoll is a tree of parts. A part is a rigid body with a shape ; every part but the first hangs from an earlier one by a joint that lets it swing inside a cone and twist between two angles. The ragdoll exists in the physics world without an actor : the plugin reads the pose of its parts and does what it wants with them (move actors, or pose a skinned mesh with `shard.render`'s `object_set_pose`, see `shard/cpp/ragdoll.hpp`). It collides with the world, follows the gravity fields, and is found by the queries of `shard.physics` : a hit on a part has the ragdoll's handle as its `collider`, the part's index as `box`, the ragdoll's `userData`, and its `owner` as `actor`. For the filter of a query a part counts as the body of the owner (`ignore`, `tag`, `SHARD_QUERY_COLLIDERS_ONLY` leaves it out). Scripts get no contact callbacks for the parts.
+
+Positions are in the world, angles in radians, masses in kilograms, impulses in newton seconds. A ragdoll goes when it is destroyed, with its plugin, or, if it has an owner, at the frame after the owner is gone.
+
+thread : script (`shard_actors.h` says where that is). `SHARD_E_STALE_HANDLE` : the ragdoll is gone or is not the plugin's. `SHARD_E_UNSUPPORTED` : this host has no physics. Not offered to sandboxed plugins.
+
+| | Value | |
+|---|---|---|
+| `SHARD_IFACE_RAGDOLL` | `"shard.ragdoll"` |  |
+
+```c
+typedef uint64_t ShardRagdoll;    // 0 is never valid
+```
+
+| | Value | |
+|---|---|---|
+| `SHARD_RAGDOLL_MAX_PARTS` | `128u` |  |
+| `SHARD_RAGDOLL_CAPSULE` | `1u` | along the part's Y axis : size[0] half the height of the cylinder, size[1] the radius |
+| `SHARD_RAGDOLL_BOX` | `2u` | size : the half extents |
+| `SHARD_RAGDOLL_SPHERE` | `3u` | size[0] : the radius |
+| `SHARD_RAGDOLL_DYNAMIC` | `0u` | simulated : it falls |
+| `SHARD_RAGDOLL_KINEMATIC` | `1u` | moved by the plugin (`drive_kinematic`) : it pushes bodies and is pushed by none |
+| `SHARD_RAGDOLL_START_KINEMATIC` | `1u` |  |
+| `SHARD_RAGDOLL_NO_SELF_COLLISION` | `2u` | no part collides with another. Otherwise only a part and its parent never do. |
+
+#### ShardRagdollPart
+
+```c
+uint32_t structSize;    // the same in every part of the array : it is also the distance from one part to the next
+uint32_t shape;    // SHARD_RAGDOLL_CAPSULE, BOX or SPHERE
+int32_t parent;    // an earlier part ; -1 for the first one, which is the only root
+float mass;    // 0 : from the volume of the shape
+float size[3];
+float rotation[4];    // quaternion x, y, z, w
+double position[3];    // the centre of the shape
+```
+
+The joint with the parent (ignored for the root), described in the world at the pose the parts are created in
+
+```c
+double joint[3];    // where the two parts are held together
+float twistAxis[3];    // along the limb
+float planeAxis[3];    // at a right angle to twistAxis ; it is made so if it is not quite
+float swingNormal;    // half angle of the swing cone around the normal of the (twist, plane) plane, 0 to pi
+float swingPlane;    // half angle of the swing cone around planeAxis, 0 to pi
+float twistMin;    // -pi to 0
+float twistMax;    // 0 to pi
+float frictionTorque;    // newton metres the joint resists with when no motor drives it
+uint32_t reserved;
+```
+
+#### ShardRagdollDesc
+
+```c
+uint32_t structSize;
+uint32_t flags;    // SHARD_RAGDOLL_START_KINEMATIC, SHARD_RAGDOLL_NO_SELF_COLLISION
+const ShardRagdollPart* parts;
+uint32_t partCount;    // 1 to SHARD_RAGDOLL_MAX_PARTS
+uint32_t reserved;
+ShardActor owner;    // 0 : none
+uint64_t userData;    // handed back in the hits of a query
+ShardStr profile;    // a collision profile ; empty : the default of moving bodies
+float friction;    // these two give way to the physics material of the profile
+float restitution;
+float linearDamping;
+float angularDamping;
+```
+
+#### ShardRagdollPose
+
+```c
+double position[3];    // the centre of the part's shape
+float rotation[4];    // quaternion x, y, z, w
+```
+
+#### ShardRagdollMotor
+
+```c
+uint32_t structSize;
+float frequency;    // how stiffly a joint goes to its target, in hertz
+float damping;    // 1 : without overshooting
+float maxTorque;    // newton metres
+```
+
+#### ShardRagdollApi
+
+```c
+uint32_t structSize;
+```
+
+`SHARD_E_INVALID_ARG` : a part out of range (the log says which), `SHARD_E_NOT_FOUND` : no such collision profile or owner, `SHARD_E_OUT_OF_MEMORY` : the physics world is full. The parts are in the world when the call returns.
+
+```c
+ShardResult create(ShardPluginCtx ctx, const ShardRagdollDesc* desc, ShardRagdoll* out);
+ShardResult destroy(ShardPluginCtx ctx, ShardRagdoll ragdoll);
+```
+
+`SHARD_RAGDOLL_DYNAMIC` or KINEMATIC. A ragdoll that turns dynamic keeps the velocities it was moving with.
+
+```c
+ShardResult set_mode(ShardPluginCtx ctx, ShardRagdoll ragdoll, uint32_t mode);
+```
+
+The pose of the parts, in their order : writes up to `capacity` of them and their number into `*count`
+
+```c
+ShardResult get_pose(ShardPluginCtx ctx, ShardRagdoll ragdoll, ShardRagdollPose* out, uint32_t capacity, uint32_t* count);
+```
+
+Teleports every part and stops it. `count` is the number of parts.
+
+```c
+ShardResult set_pose(ShardPluginCtx ctx, ShardRagdoll ragdoll, const ShardRagdollPose* poses, uint32_t count);
+```
+
+A kinematic ragdoll : gives the parts the velocities that bring them to `poses` in `seconds`. Call it every fixed step with the step's duration : a part keeps its velocity until the next call. `SHARD_E_INVALID_ARG` : the ragdoll is dynamic.
+
+```c
+ShardResult drive_kinematic(ShardPluginCtx ctx, ShardRagdoll ragdoll, const ShardRagdollPose* poses, uint32_t count, float seconds);
+```
+
+A dynamic ragdoll : motors hold each joint at the angle it has in `poses` (the root is not driven), within their torque : an animated character that still reacts to what hits it. The targets stay until the next call. `poses` NULL (and `count` 0) : motors off, `motor` may then be NULL.
+
+```c
+ShardResult drive_motors(ShardPluginCtx ctx, ShardRagdoll ragdoll, const ShardRagdollMotor* motor, const ShardRagdollPose* poses, uint32_t count);
+```
+
+`linear` and `angular` : either may be NULL
+
+```c
+ShardResult get_velocity(ShardPluginCtx ctx, ShardRagdoll ragdoll, uint32_t part, float linear[3], float angular[3]);
+```
+
+The same velocity for every part (a character that was running when it was hit) ; either may be NULL to leave it
+
+```c
+ShardResult set_velocity(ShardPluginCtx ctx, ShardRagdoll ragdoll, const float linear[3], const float angular[3]);
+```
+
+`point` in the world ; NULL : at the centre of mass of the part
+
+```c
+ShardResult add_impulse(ShardPluginCtx ctx, ShardRagdoll ragdoll, uint32_t part, const float impulse[3], const float point[3]);
+```
+
+Whether any part is awake : a ragdoll at rest falls asleep and its pose stops changing
+
+```c
+ShardResult is_active(ShardPluginCtx ctx, ShardRagdoll ragdoll, int32_t* out);
+ShardResult activate(ShardPluginCtx ctx, ShardRagdoll ragdoll);
+```
+
 ### shard_reflect.h
 
 Interface `"shard.reflect"` 1.0 : what exists in the engine and in the other plugins, described at run time ; and functions plugins offer to be called by name.
@@ -3333,7 +3490,7 @@ an Overlay on a render-target Texture to put a UI on a surface of the world
 
 Handles are 64 bit, owned by the plugin, 0 is never valid, and all of them are released with the plugin (disable or unload). Positions in the world are the ABI's usual ones (`shard_actors.h`) ; a large world's positions are doubles. Matrices are 16 floats, column major (x axis first). Colours are 8 bit r, g, b, a packed as r \| g &lt;&lt; 8 \| b &lt;&lt; 16 \| a &lt;&lt; 24, straight (not premultiplied) alpha.
 
-thread : any, for the functions that create, update or destroy a resource or a retained thing (they take a lock and record). thread : main for `load_*`, the camera and the overlay's callback. A host without a renderer (a server, a tool, the tests) accepts every call, keeps the handles and draws nothing : `SHARD_E_UNSUPPORTED` only for the functions that read the screen back (`camera_info`, `world_to_screen`...).
+thread : any, for the functions that create, update or destroy a resource or a retained thing (they take a lock and record). thread : main for `load_*` and the overlay's callback. thread : main, script or system for the camera. A host without a renderer (a server, a tool, the tests) accepts every call, keeps the handles and draws nothing : `SHARD_E_UNSUPPORTED` only for the functions that read the screen back (`camera_info`, `world_to_screen`...).
 
 | | Value | |
 |---|---|---|
@@ -3787,7 +3944,7 @@ ShardResult geometry_destroy(ShardPluginCtx ctx, ShardGeometry geometry);
 
 **The camera**
 
-The active camera of the game's viewport. The caller sets out-&gt;structSize. thread : main or script. `SHARD_E_UNSUPPORTED` : no renderer.
+The active camera of the game's viewport. The caller sets out-&gt;structSize. thread : main, script or system (also `world_to_screen` and `screen_to_ray`). `SHARD_E_UNSUPPORTED` : no renderer.
 
 ```c
 ShardResult camera_info(ShardCameraInfo* out);
@@ -6424,6 +6581,127 @@ static std::vector<RayHit> OverlapCapsule(Vec3 from, Vec3 to, float radius, cons
 /// The first body a sphere meets going along `direction` : `distance` is how far it got
 static std::optional<RayHit> SweepSphere(Vec3 origin, float radius, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
 static std::optional<RayHit> SweepBox(Vec3 origin, Vec3 halfExtent, Quat rotation, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
+```
+
+### shard/cpp/ragdoll.hpp
+
+Shard C++ SDK : ragdolls (`shard_ragdoll.h`), made part by part or from the skeleton of a skinned model.
+
+```cpp
+auto skin = Shard::Assets::ReadSkin(modelId);
+Shard::RagdollRig rig(*skin, { { "Hips", "Spine", 0.15f, 12.f }, { "Spine", "Head", 0.16f, 20.f }, { "Head", "", 0.11f, 5.f } });
+Shard::Ragdoll doll = rig.Spawn(actor.WorldPose());
+// every frame
+std::vector<float> bones = rig.BoneMatrices(doll.Poses(), actor.WorldPose());
+object.SetBonePose(bones.data(), uint32_t(bones.size() / 16));
+```
+
+A Ragdoll owns its handle (move only) : it goes when the object does.
+
+```cpp
+enum class RagdollShape : uint32_t { Capsule = SHARD_RAGDOLL_CAPSULE, Box = SHARD_RAGDOLL_BOX, Sphere = SHARD_RAGDOLL_SPHERE };
+```
+
+#### `RagdollPart`
+
+A part and the joint that holds it to its parent (`ShardRagdollPart`), in the world
+
+```cpp
+RagdollShape shape = RagdollShape::Capsule;
+int32_t parent = -1;
+float mass = 0.f;
+Vec3 size{ 0.2f, 0.1f, 0.f };
+Vec3 position;
+Quat rotation;
+Vec3 joint;
+Vec3 twistAxis{ 0.f, 1.f, 0.f };
+Vec3 planeAxis{ 1.f, 0.f, 0.f };
+float swingNormal = Radians(30.f);
+float swingPlane = Radians(30.f);
+float twistMin = Radians(-20.f);
+float twistMax = Radians(20.f);
+float frictionTorque = 0.f;
+```
+
+#### `RagdollOptions`
+
+```cpp
+ShardActor owner = 0;
+uint64_t userData = 0;
+std::string profile;
+float friction = 0.5f;
+float restitution = 0.f;
+float linearDamping = 0.05f;
+float angularDamping = 0.05f;
+bool kinematic = false;
+bool selfCollision = true;
+```
+
+#### `RagdollPose`
+
+```cpp
+Vec3 position;
+Quat rotation;
+```
+
+#### `Ragdoll`
+
+A ragdoll of the plugin. The calls on an empty or dead one do nothing and say so.
+
+```cpp
+Ragdoll& operator=(Ragdoll&& other) noexcept;
+Ragdoll& operator=(const Ragdoll&) = delete;
+/// Empty when the host refused it (the log says why). thread : script
+static Ragdoll Create(const std::vector<RagdollPart>& parts, const RagdollOptions& options = {});
+ShardRagdoll Handle() const;
+explicit operator bool() const;
+void Reset();
+std::vector<RagdollPose> Poses() const;
+bool SetPoses(const std::vector<RagdollPose>& poses) const;
+bool SetKinematic(bool kinematic) const;
+bool DriveKinematic(const std::vector<RagdollPose>& poses, float seconds) const;
+bool DriveMotors(const std::vector<RagdollPose>& poses, float frequency = 10.f, float damping = 1.f, float maxTorque = 500.f) const;
+bool MotorsOff() const;
+Vec3 Velocity(uint32_t part = 0) const;
+bool SetVelocity(Vec3 linear) const;
+bool AddImpulse(uint32_t part, Vec3 impulse) const;
+bool AddImpulseAtPoint(uint32_t part, Vec3 impulse, Vec3 point) const;
+bool IsActive() const;
+bool Activate() const;
+```
+
+#### `RagdollBone`
+
+A part of a RagdollRig : the capsule that goes from the node `bone` to the node `end`
+
+```cpp
+std::string bone{};
+std::string end{};
+float radius = 0.08f;
+float mass = 0.f;
+/// half angle of the cone the part swings in, from the rest pose
+float swing = Radians(30.f);
+/// either way around the bone
+float twist = Radians(20.f);
+float frictionTorque = 0.f;
+```
+
+#### `RagdollRig`
+
+Fits a ragdoll on a skeleton (`Assets::ReadSkin`) and turns the pose of its parts back into the bone matrices of the skinned mesh. A bone without a part follows the nearest one above it. Part indices are those of `Bones()`, parents first.
+
+```cpp
+/// False : a bone is not in the skeleton or listed twice, or not all of them hang under the first one
+bool IsValid() const;
+const std::vector<RagdollBone>& Bones() const;
+/// The parts for a model standing at `model` (its rest pose)
+std::vector<RagdollPart> Parts(const Pose& model) const;
+Ragdoll Spawn(const Pose& model, const RagdollOptions& options = {}) const;
+/// 16 floats a joint, column major, for RenderObject::SetBonePose on an object drawn at `model`. Empty when `parts` does not match.
+std::vector<float> BoneMatrices(const std::vector<RagdollPose>& parts, const Pose& model) const;
+/// Where the parts are when the skeleton has the local transforms `locals` (one per node, from an animation) : the targets of
+/// DriveKinematic and DriveMotors. Empty when `locals` does not match.
+std::vector<RagdollPose> Targets(const std::vector<Pose>& locals, const Pose& model) const;
 ```
 
 ### shard/cpp/random.hpp

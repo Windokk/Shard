@@ -38,10 +38,10 @@ void main()
     int numRays = tileSize * tileSize;
     int backfaceCount = 0;
 
+    float closestBackDist = 1.0e30;
+    vec3  closestBackDir  = vec3(0.0);
     float closestFrontDist = 1.0e30;
     vec3  closestFrontDir  = vec3(0.0);
-    float farthestFrontDist = -1.0;
-    vec3  farthestFrontDir  = vec3(0.0);
 
     for (int ty = 0; ty < tileSize; ty++)
     {
@@ -58,6 +58,12 @@ void main()
             if (validity < 0.5)
             {
                 backfaceCount++;
+                float surfaceDist = dist * 5.0;
+                if (surfaceDist < closestBackDist)
+                {
+                    closestBackDist = surfaceDist;
+                    closestBackDir  = dir;
+                }
                 continue;
             }
 
@@ -65,11 +71,6 @@ void main()
             {
                 closestFrontDist = dist;
                 closestFrontDir  = dir;
-            }
-            if (dist > farthestFrontDist)
-            {
-                farthestFrontDist = dist;
-                farthestFrontDir  = dir;
             }
         }
     }
@@ -80,9 +81,11 @@ void main()
 
     vec3 offset = probeState[probeIndex].xyz;
 
-    if (float(backfaceCount) / float(numRays) > BACKFACE_RATIO && farthestFrontDist > 0.0)
+    if (float(backfaceCount) / float(numRays) > BACKFACE_RATIO)
     {
-        offset += farthestFrontDir * min(farthestFrontDist, maxOffset);
+        vec3 escaped = offset + closestBackDir * (closestBackDist + 0.5 * minFrontDist);
+        if (length(escaped) <= maxOffset)
+            offset = escaped;
     }
     else if (closestFrontDist < minFrontDist)
     {

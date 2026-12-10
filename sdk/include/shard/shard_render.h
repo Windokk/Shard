@@ -19,7 +19,7 @@
  * Colours are 8 bit r, g, b, a packed as r | g << 8 | b << 16 | a << 24, straight (not premultiplied) alpha.
  *
  * thread : any, for the functions that create, update or destroy a resource or a retained thing (they take a lock and record). thread : main
- * for load_*, the camera and the overlay's callback. A host without a renderer (a server, a tool, the tests) accepts every call, keeps the
+ * for load_* and the overlay's callback. thread : main, script or system for the camera. A host without a renderer (a server, a tool, the tests) accepts every call, keeps the
  * handles and draws nothing : SHARD_E_UNSUPPORTED only for the functions that read the screen back (camera_info, world_to_screen...). */
 #ifndef SHARD_RENDER_H
 #define SHARD_RENDER_H
@@ -357,7 +357,8 @@ typedef struct ShardRenderApi {
     ShardResult (SHARD_CALL *geometry_destroy)(ShardPluginCtx ctx, ShardGeometry geometry);
 
     /* ---- The camera ---- */
-    /* The active camera of the game's viewport. The caller sets out->structSize. thread : main or script. SHARD_E_UNSUPPORTED : no renderer. */
+    /* The active camera of the game's viewport. The caller sets out->structSize. thread : main, script or system (also world_to_screen
+     * and screen_to_ray). SHARD_E_UNSUPPORTED : no renderer. */
     ShardResult (SHARD_CALL *camera_info)(ShardCameraInfo* out);
     /* A point of the world as the camera sees it : x, y in pixels of the viewport from its top left, z the distance along the view axis
      * (negative : behind the camera). */

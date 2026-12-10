@@ -1,6 +1,6 @@
 {
   "bloom": {
-    "intensity": 0.05,
+    "intensity": 0.25,
     "threshold": 1.0,
     "knee": 0.5,
     "radius": 1.0,
@@ -109,7 +109,7 @@
     "enabled": false
   },
   "vignette": {
-    "intensity": 0.392,
+    "intensity": 0.534,
     "smoothness": 1.0,
     "roundness": 0.5,
     "rounded": 0.0,
@@ -139,22 +139,23 @@
     "enabled": false
   },
   "paniniProjection": {
-    "distance": 0.0,
+    "distance": 0.875,
     "cropToFit": 1.0,
     "enabled": false
   },
   "sharpen": {
-    "intensity": 1.0,
+    "intensity": 2.0,
     "enabled": false
   },
   "depthOfField": {
     "strength": 1.0,
-    "focusDistance": 0.35,
-    "focusRange": 1.76,
-    "maxBlur": 5.0
+    "focusDistance": 9.35,
+    "focusRange": 15.26,
+    "maxBlur": 13.913,
+    "enabled": false
   },
   "motionBlur": {
-    "intensity": 1.0,
+    "intensity": 0.03,
     "samples": 12.0,
     "enabled": false
   },

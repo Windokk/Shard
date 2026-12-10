@@ -323,7 +323,9 @@ typedef struct ShardEditorApi {
     /* ---- 1.2 : thread : main ---- */
     /* Records a change the plugin just made (a node moved, a wire cut) in the editor's undo history, under `label`. undo puts it back, redo
      * does it again ; the editor's Ctrl+Z / Ctrl+Y call them in order with the edits of the editor itself. The two are called with `user`
-     * and may run after the panel closed : keep what they need alive (the history is dropped when the plugin is disabled). */
+     * and may run after the panel closed : keep what they need alive (the history is dropped when the plugin is disabled).
+     * The change marks the world as unsaved, unless it is recorded from a callback of an add_asset_editor window (draw, on_open, on_close,
+     * on_save), where it is about the asset. */
     ShardResult (SHARD_CALL *undo_push)(ShardPluginCtx ctx, ShardStr label, ShardUndoFn undo, ShardUndoFn redo, void* user);
     /* Opens assets of that extension (".bt") in the plugin : a double click in the content browser calls `open`, which usually makes a panel
      * visible and loads the file. SHARD_E_ALREADY_EXISTS : the engine or another plugin opens that extension. */

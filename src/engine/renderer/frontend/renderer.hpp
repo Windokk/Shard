@@ -275,6 +275,7 @@ bool GetCurrentView(RenderView& out) override;
                 int componentId = -1;
                 uint64_t lightmapHandle = 0;
                 glm::vec4 lightmapScaleOffset = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+                LightmapTileHandles lightmapTileHandles{};
                 uint64_t seenInSync = 0;
                 bool moving = false;
                 std::shared_ptr<SkinPalette> skin;      // shared with its draw commands, the bones change in place

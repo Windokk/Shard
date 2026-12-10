@@ -319,7 +319,7 @@ vec3 TracePathMIS(vec3 ro, vec3 rd, vec3 firstNormal, float firstLobe)
                     vec2(attrib.n1.w - attrib.n0.w, attrib.uvMatID.y - attrib.uvMatID.x), vec2(attrib.n2.w - attrib.n0.w, attrib.uvMatID.z - attrib.uvMatID.x));
                 mat3 TBN = mat3(tangent, bitangent, n);
 
-                vec3 sampledNormal = DecodeTangentNormal(textureLod(sampler2D(mat.normalTex), uv, 0.0));
+                vec3 sampledNormal = DecodeTangentNormal(textureLod(sampler2D(mat.normalTex), uv, 0.0), mat.attenuation.w);
                 n = normalize(TBN * sampledNormal);
             }
         }

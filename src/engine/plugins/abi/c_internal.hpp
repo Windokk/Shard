@@ -66,6 +66,8 @@ namespace Shard::Engine::Plugins::CAbi {
         ScriptScope& operator=(const ScriptScope&) = delete;
     };
     bool OnScriptThread();
+    // "thread : main, script or system" : also a system of the scheduler, on whichever thread it runs
+    bool OnFrameThread();
 
     ShardActor ActorHandle(const std::shared_ptr<Objects::Actor>& actor);
     std::shared_ptr<Objects::Actor> ActorOf(ShardActor handle);
@@ -142,6 +144,15 @@ namespace Shard::Engine::Plugins::CAbi {
     void ReleaseInput(PluginOwner owner);
     // Main thread only, while the physics world is not stepping
     void PhysicsBeginFrame();
+    void RagdollBeginFrame();
+
+    struct RagdollPartInfo {
+        uint64_t ragdoll = 0;
+        uint32_t part = 0;
+        uint64_t userData = 0;
+        ShardActor owner = 0;
+    };
+    bool FindRagdollPart(uint32_t body, RagdollPartInfo& out);
 
     const void* ComponentsApi();
     const void* EcsApi();
@@ -159,6 +170,7 @@ namespace Shard::Engine::Plugins::CAbi {
     const void* InputApi();
     const void* PhysicsApi();
     const void* CollisionApi();
+    const void* RagdollApi();
     void FillCollisionEvent(const Events::CollisionEvent& event, ShardCollisionEvent& out);
     const void* AudioApi();
     const void* WorldsApi();

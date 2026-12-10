@@ -1,6 +1,7 @@
 #include "resources_manager.hpp"
 
 #include <algorithm>
+#include <filesystem>
 
 #include "engine/assets/asset_database_serializer.hpp"
 #include "engine/core/diagnostics/logger.hpp"
@@ -61,13 +62,43 @@ namespace Shard::Engine::Core::Resources{
         return &*kinds[index];
     }
 
-    void ResourcesManager::ConstructGlobalFileIndex(const Filesystem::Path &projectResDir, const Filesystem::Path &projectDatabasePath)
+    int ResourcesManager::ConstructGlobalFileIndex(const Filesystem::Path &projectResDir, const Filesystem::Path &projectDatabasePath)
     {
         Filesystem::Path engineDataBasePath = files->GetEngineResRoot() / "asset_database.json";
 
         Serialization::DeserializeAssetDataBase(files->GetEngineResRoot(), engineDataBasePath, *files, *ids);
 
         Serialization::DeserializeAssetDataBase(projectResDir, projectDatabasePath, *files, *ids, Filesystem::kFirstProjectAssetID);
+
+        return RegisterUnknownFiles(projectResDir);
+    }
+
+    int ResourcesManager::RegisterUnknownFiles(const Filesystem::Path &directory)
+    {
+        namespace fs = std::filesystem;
+
+        std::error_code ec;
+        std::vector<fs::path> found;
+        fs::recursive_directory_iterator it(fs::u8path(directory.full), fs::directory_options::skip_permission_denied, ec), end;
+        for(; !ec && it != end; it.increment(ec)){
+            const std::string name = it->path().filename().u8string();
+            const std::string extension = it->path().extension().u8string();
+            if(name.empty() || name.front() == '.' || name.front() == '~' || name.back() == '~' ||
+               extension == ".tmp" || extension == ".swp" || extension == ".part" || extension == ".bak"){
+                if(it->is_directory(ec))
+                    it.disable_recursion_pending();
+                continue;
+            }
+            if(it->is_regular_file(ec))
+                found.push_back(it->path());
+        }
+        // The same files give the same IDs on every machine.
+        std::sort(found.begin(), found.end());
+
+        const size_t before = ids->AssetIDMap.size();
+        for(const fs::path& file : found)
+            files->RegisterAsset(Filesystem::Path(file.u8string(), true));
+        return int(ids->AssetIDMap.size() - before);
     }
 
     std::shared_ptr<void> ResourcesManager::GetRaw(AssetKind kind, const std::string &pathInProject)
@@ -480,8 +511,27 @@ namespace Shard::Engine::Core::Resources{
             return;
 
         ResourceKey owner{*ownerKind, pathInProject};
-        std::vector<ResourceKey> keys = kinds[static_cast<size_t>(*ownerKind)]->dependencies(info->baseInfos.path);
+        ApplyDependencies(owner, kinds[static_cast<size_t>(*ownerKind)]->dependencies(info->baseInfos.path));
+    }
 
+    void ResourcesManager::RefreshDependencies(const std::string &pathInProject, const std::vector<ResourceKey> &keys)
+    {
+        Filesystem::AssetID id;
+        if(!ResolveAsset(pathInProject, id))
+            return;
+
+        auto info = ids->GetAssetFromID(id);
+
+        for(size_t i = 0; i < kinds.size(); i++){
+            if(kinds[i] && kinds[i]->dependencies && kinds[i]->ownerType && *kinds[i]->ownerType == info->baseInfos.type){
+                ApplyDependencies({static_cast<AssetKind>(i), pathInProject}, keys);
+                return;
+            }
+        }
+    }
+
+    void ResourcesManager::ApplyDependencies(const ResourceKey &owner, const std::vector<ResourceKey> &keys)
+    {
         if(IsResident(owner))
             SetDependencies(owner, keys);
         else{

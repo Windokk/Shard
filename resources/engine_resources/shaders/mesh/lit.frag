@@ -129,6 +129,7 @@ layout(binding = 11) uniform sampler2D aoMap;
 layout(binding = 15) uniform sampler2D opacityMask;
 uniform float opacity;
 uniform float alphaCutoff;
+uniform float normalStrength;
 uniform float clearcoat;
 uniform float clearcoatRoughness;
 uniform float transmission;
@@ -320,6 +321,28 @@ uniform bool outputDisplayColors;
 uniform bool lightmapEnabled;
 uniform uvec2 lightmapHandle;
 uniform vec4 lightmapScaleOffset;
+uniform bool lightmapTiled;
+uniform uvec2 lightmapHandle1;
+uniform uvec2 lightmapHandle2;
+uniform uvec2 lightmapHandle3;
+
+vec3 SampleLightmap(vec2 uv)
+{
+    if (!lightmapTiled)
+        return textureLod(sampler2D(lightmapHandle), uv * lightmapScaleOffset.xy + lightmapScaleOffset.zw, 0.0).rgb;
+
+    vec2 tile = clamp(floor(uv * 2.0), 0.0, 1.0);
+    vec2 pageUV = (uv * 2.0 - tile) * lightmapScaleOffset.xy + lightmapScaleOffset.zw;
+    if (tile.y < 0.5)
+    {
+        if (tile.x < 0.5)
+            return textureLod(sampler2D(lightmapHandle), pageUV, 0.0).rgb;
+        return textureLod(sampler2D(lightmapHandle1), pageUV, 0.0).rgb;
+    }
+    if (tile.x < 0.5)
+        return textureLod(sampler2D(lightmapHandle2), pageUV, 0.0).rgb;
+    return textureLod(sampler2D(lightmapHandle3), pageUV, 0.0).rgb;
+}
 
 int selectCascade(int lightIndex){
     vec4 viewPos = viewMatrix * vec4(worldPos, 1.0);
@@ -1178,7 +1201,7 @@ void main() {
     float metallicValue = texture(metallicMap, texCoord).r * metallic;
     float roughnessValue = texture(roughnessMap, texCoord).r * roughness;
 
-    vec3 normalFromMap = DecodeTangentNormal(texture(normalMap, texCoord));
+    vec3 normalFromMap = DecodeTangentNormal(texture(normalMap, texCoord), normalStrength);
 
     float handedness = TangentHandedness(B, dFdx(worldPos), dFdy(worldPos), dFdx(texCoord), dFdy(texCoord));
     mat3 TBN = mat3(T, B * handedness, N);
@@ -1197,7 +1220,7 @@ void main() {
     vec3 bakedIrradiance = vec3(0.0);
     if (hasLightmap)
     {
-        bakedIrradiance = textureLod(sampler2D(lightmapHandle), lightmapUV * lightmapScaleOffset.xy + lightmapScaleOffset.zw, 0.0).rgb;
+        bakedIrradiance = SampleLightmap(lightmapUV);
     }
 
     vec3 emission = texture(emissiveMap, texCoord).rgb * emissive;

@@ -60,6 +60,8 @@ namespace Shard::Engine::Worlds{
             void Deserialize(Filesystem::Path filePath);
             void Serialize(Filesystem::Path filePath);
 
+            void RefreshLiveDependencies();
+
             void RemoveActorRecursive(Core::ObjectID actorID);
 
             void Clear();

@@ -445,6 +445,46 @@ TEST(LightmapRaster, GeometricNormalFollowsSmooth) {
     EXPECT_NEAR(raster->geometric[i + 1], -1.0f, 1e-5f);
 }
 
+namespace {
+
+    std::pair<float, float> StitchTwoHalves(float left, float right) {
+        std::vector<float> pixels(16 * 16 * 4, 0.0f);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+            {
+                for (int c = 0; c < 3; c++)
+                    pixels[(y * 16 + x) * 4 + c] = x < 8 ? left : right;
+                pixels[(y * 16 + x) * 4 + 3] = 1.0f;
+            }
+
+        const std::vector<LightmapSeam> seams = { { { 4.0f, 2.0f }, { 4.0f, 14.0f }, { 12.0f, 2.0f }, { 12.0f, 14.0f } } };
+        const LightmapPageData page = EncodeLightmapPage(16, 16, pixels.data(), 2, &seams);
+
+        auto red = [&](int x) {
+            const uint32_t t = page.texels[8 * 16 + x];
+            return std::ldexp(float(t & 511), int(t >> 27) - 24);
+        };
+        return { 0.5f * (red(3) + red(4)), 0.5f * (red(11) + red(12)) };
+    }
+}
+
+TEST(LightmapSeams, BothSidesOfASeamAgree) {
+    const auto [left, right] = StitchTwoHalves(2.0f, 3.0f);
+    EXPECT_NEAR(left, right, 0.05f);
+}
+
+TEST(LightmapSeams, LargeGapIsOnlyPartlyClosed) {
+    const auto [left, right] = StitchTwoHalves(1.0f, 3.5f);
+    EXPECT_GT(right - left, 0.5f);
+    EXPECT_LT(right - left, 2.0f);
+}
+
+TEST(LightmapSeams, UnrelatedLightIsNotSpreadAcross) {
+    const auto [left, right] = StitchTwoHalves(1.0f, 10.0f);
+    EXPECT_NEAR(left, 1.0f, 0.01f);
+    EXPECT_NEAR(right, 10.0f, 0.05f);
+}
+
 TEST(LightmapRaster, ThinTriangleGetsTexel) {
     std::vector<float> vertices;
     auto vertex = [&](float x, float z, float u, float v) {
@@ -480,4 +520,33 @@ TEST(LightmapRaster, IgnoresWhatItCannotUse) {
 
     const std::shared_ptr<LightmapPageRaster> clipped = RasterizeLightmapPage(8, { quad.Instance(glm::mat4(1.0f), 4, 4, 8) });
     EXPECT_EQ(clipped->texelList.size(), size_t(16));
+}
+
+TEST(LightmapLayout, TiledInstanceTakesOnePagePerTile) {
+    LightmapSettings settings;
+    settings.maxPageSize = 256;
+    settings.maxResolution = 200;
+
+    std::vector<LightmapInstanceInput> instances(2);
+    instances[0].key = 1;
+    instances[0].resolutionOverride = 32;
+    instances[1].key = 2;
+    instances[1].resolutionOverride = 400;
+    instances[1].tiles = 2;
+
+    const LightmapLayout layout = PlanLightmapLayout(instances, settings);
+    ASSERT_EQ(layout.placements.size(), 5u);
+    EXPECT_EQ(layout.pageSize, 256u);
+    EXPECT_EQ(layout.pageCount, 5u);
+    EXPECT_EQ(layout.placements[0].page, 4u) << "after the tiled pages";
+
+    for (uint32_t tile = 0; tile < 4; tile++)
+    {
+        const LightmapPlacement& placement = layout.placements[1 + tile];
+        EXPECT_EQ(placement.instance, 1u);
+        EXPECT_EQ(placement.tile, tile);
+        EXPECT_EQ(placement.page, tile) << "consecutive pages";
+        EXPECT_EQ(placement.resolution, 200u);
+        EXPECT_EQ(placement.ScaleOffset(layout.pageSize), layout.placements[1].ScaleOffset(layout.pageSize));
+    }
 }

@@ -1,0 +1,134 @@
+{
+  "layers": [
+    {
+      "name": "base",
+      "parts": [
+        "Spine1",
+        "lowerleg.l",
+        "upperLeg.l",
+        "hand.l",
+        "Neck",
+        "Chest",
+        "Head",
+        "Shoulder.r",
+        "UpperArm.r",
+        "hand.r",
+        "LowerArm.r",
+        "UpperArm.l",
+        "Shoulder.l",
+        "upperLeg.r",
+        "LowerArm.l",
+        "foor.r",
+        "lowerleg.r",
+        "foor.l"
+      ]
+    }
+  ],
+  "parts": [
+    {
+      "name": "Spine1",
+      "target": "Spine1"
+    },
+    {
+      "name": "Neck",
+      "target": "Neck"
+    },
+    {
+      "name": "Chest",
+      "target": "Chest"
+    },
+    {
+      "name": "Head",
+      "target": "Head"
+    },
+    {
+      "name": "Shoulder.r",
+      "target": "Shoulder.r"
+    },
+    {
+      "name": "UpperArm.r",
+      "target": "UpperArm.r"
+    },
+    {
+      "name": "LowerArm.r",
+      "target": "LowerArm.r"
+    },
+    {
+      "name": "hand.r",
+      "target": "hand.r"
+    },
+    {
+      "name": "Shoulder.l",
+      "target": "Shoulder.l"
+    },
+    {
+      "name": "UpperArm.l",
+      "target": "UpperArm.l"
+    },
+    {
+      "name": "LowerArm.l",
+      "target": "LowerArm.l"
+    },
+    {
+      "name": "upperLeg.r",
+      "target": "upperLeg.r"
+    },
+    {
+      "name": "lowerleg.r",
+      "target": "lowerleg.r"
+    },
+    {
+      "name": "foor.l",
+      "target": "foor.l"
+    },
+    {
+      "name": "foor.r",
+      "target": "foor.r"
+    },
+    {
+      "name": "lowerleg.l",
+      "target": "lowerleg.l"
+    },
+    {
+      "name": "upperLeg.l",
+      "target": "upperLeg.l"
+    },
+    {
+      "name": "hand.l",
+      "target": "hand.l"
+    }
+  ],
+  "attributes": {
+    "target": [
+      "first",
+      "second"
+    ]
+  },
+  "goals": [
+    {
+      "name": "look",
+      "type": "look",
+      "part": "Head",
+      "target": "target",
+      "pitchLimit": 40.0
+    },
+    {
+      "name": "ragdoll",
+      "type": "ragdoll"
+    }
+  ],
+  "rules": [
+    {
+      "when": "true",
+      "then": {
+        "enable": "ragdoll"
+      }
+    },
+    {
+      "when": "target != none",
+      "then": {
+        "enable": "look"
+      }
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+    "doubleSided": false,
+    "recievesShadows": true,
+    "renderMode": "opaque",
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "albedo": "textures/spaceship/Material_Base_color.png"
+        },
+        {
+            "metallicMap": "textures/spaceship/Material_Metallic.png"
+        },
+        {
+            "roughnessMap": "textures/spaceship/Material_Roughness.png"
+        },
+        {
+            "normalMap": "textures/spaceship/Material_Normal_OpenGL.png"
+        },
+        {
+            "metallic": 0.0
+        },
+        {
+            "roughness": 0.5
+        },
+        {
+            "useEnvReflections": false
+        },
+        {
+            "emissiveMap": "textures/spaceship/Material_Emissive.png"
+        },
+        {
+            "emissive": [
+                5.0,
+                5.0,
+                5.0
+            ]
+        }
+    ]
+}

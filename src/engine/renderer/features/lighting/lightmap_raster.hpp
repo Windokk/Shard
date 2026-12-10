@@ -7,6 +7,8 @@
 
 #include <glm/glm.hpp>
 
+#include "engine/renderer/features/lighting/lightmap_data.hpp"
+
 namespace Shard::Engine::Rendering {
 
     struct LightmapRasterInstance
@@ -23,6 +25,9 @@ namespace Shard::Engine::Rendering {
         uint32_t x = 0;
         uint32_t y = 0;
         uint32_t resolution = 0;
+        uint32_t tiles = 1;
+        uint32_t tileX = 0;
+        uint32_t tileY = 0;
     };
 
     struct LightmapPageRaster
@@ -32,6 +37,7 @@ namespace Shard::Engine::Rendering {
         std::vector<float> normal;
         std::vector<float> geometric;
         std::vector<uint32_t> texelList;
+        std::vector<LightmapSeam> seams;
 
         bool IsCovered(uint32_t x, uint32_t y) const { return position[(size_t(y) * size + x) * 4 + 3] > 0.0f; }
     };

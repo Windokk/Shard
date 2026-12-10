@@ -73,6 +73,17 @@ static int gSetupResult;
 static int gSystemRuns;
 static int gUndeclaredGet;
 static int gWrongThread;
+static const ShardJobsApi* gSystemJobs;
+static const ShardRenderApi* gSystemRender;
+static int gSystemParallelFor, gSystemWait, gSystemCamera;
+static int gProbeCamera;     /* off by default : the engine context of the other tests has no renderer accessor */
+static uint32_t gSystemSliced;
+
+static void SHARD_CALL CountSlice(void* user, uint32_t begin, uint32_t end, uint32_t worker)
+{
+    (void)user; (void)worker;
+    gSystemSliced += end - begin;
+}
 static int gSpawned;
 static uint64_t gChunkEntities;
 
@@ -234,6 +245,18 @@ static ShardResult SHARD_CALL Tick(void* user, ShardPluginCtx ctx, const ShardSy
         gUndeclaredGet = gEcs->get(run->ecs, none, gTransformType, &block);
     }
     gWrongThread = gCVars->set_int(ctx, gCounter, 7);
+    if (gSystemJobs) {
+        ShardJob job = 0;
+        gSystemSliced = 0;
+        gSystemParallelFor = gSystemJobs->parallel_for(ctx, 8, 8, &CountSlice, NULL);
+        if (gSystemJobs->parallel_for_async(ctx, 8, 8, &CountSlice, NULL, &job) == SHARD_OK) gSystemWait = gSystemJobs->wait(ctx, job);
+    }
+    if (gSystemRender && gProbeCamera) {
+        ShardCameraInfo camera;
+        memset(&camera, 0, sizeof(camera));
+        camera.structSize = sizeof(camera);
+        gSystemCamera = gSystemRender->camera_info(&camera);
+    }
     if (gEcs11) {
         ShardLocalTransform pose;
         memset(&pose, 0, sizeof(pose));
@@ -363,6 +386,8 @@ static void RegisterAll(void* user, ShardPluginCtx ctx)
     gComponents = (const ShardComponentsApi*)Query(SHARD_IFACE_COMPONENTS);
     gEcs = (const ShardEcsApi*)Query(SHARD_IFACE_ECS);
     gSystems = (const ShardSystemsApi*)Query(SHARD_IFACE_SYSTEMS);
+    gSystemJobs = (const ShardJobsApi*)Query(SHARD_IFACE_JOBS);
+    gSystemRender = (const ShardRenderApi*)Query(SHARD_IFACE_RENDER);
     if (!gComponents || !gEcs || !gSystems) { Setup(SHARD_E_NOT_FOUND); return; }
     {
         ShardFieldDesc fields[6];
@@ -758,6 +783,11 @@ TEST_EXPORT int c_plugin_system_runs(void) { return gSystemRuns; }
 TEST_EXPORT uint64_t c_plugin_chunk_entities(void) { return gChunkEntities; }
 TEST_EXPORT int c_plugin_undeclared_get(void) { return gUndeclaredGet; }
 TEST_EXPORT int c_plugin_wrong_thread(void) { return gWrongThread; }
+TEST_EXPORT int c_plugin_system_parallel_for(void) { return gSystemParallelFor; }
+TEST_EXPORT int c_plugin_system_wait(void) { return gSystemWait; }
+TEST_EXPORT int c_plugin_system_sliced(void) { return (int)gSystemSliced; }
+TEST_EXPORT int c_plugin_system_camera(void) { return gSystemCamera; }
+TEST_EXPORT void c_plugin_probe_camera(void) { gProbeCamera = 1; }
 TEST_EXPORT int c_plugin_ticks_received(void) { return gTicksReceived; }
 TEST_EXPORT int c_plugin_last_ticks(void) { return gLastTicks; }
 TEST_EXPORT int c_plugin_hook_calls(void) { return gHookCalls; }

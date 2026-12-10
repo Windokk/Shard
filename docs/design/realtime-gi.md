@@ -4,7 +4,7 @@ Personal notes, nothing implemented yet.
 
 ## Goal
 
-Pick a world's GI model in the editor, switchable at runtime: baked lightmaps, SSGI, DDGI, radiance cascades, others later (VCT, SDFGI, ReSTIR GI). One model = one module behind a common interface, the surface shader only sees the result.
+Pick a world's GI model in the editor, switchable at runtime: baked lightmaps, SSGI, DDGI, radiance cascades, others later (VCT, SDFGI, ReSTIR GI). One model = one module behind a common interface, the surface shader only sees the result. Lightmaps are also a base layer: a dynamic model completes them on lightmapped objects.
 
 Out of scope: direct lighting, shadows, the lightmap baker, the offline path tracer (it is the reference).
 
@@ -23,10 +23,11 @@ Problem: the choice is hardwired in `ShadeSurface` (DDGI if a volume is ready, e
 
 ```
 settings.gi.model = "ddgi"
-   GIRegistry -> GIProvider (one active per view)
-        BuildPasses()  compute passes in the render graph
-        Bind()         bindless handles + GIParams buffer
-        ShaderDefine() SHARD_GI_MODEL_xxx
+   GIRegistry -> GIProvider (one per world, histories per view)
+        Sync() / Update()  CPU state, view-independent work
+        BuildPasses()      per-view compute passes in the render graph
+        Bind()             fills GIParams (bindless handles)
+        GetShaderDefine()  SHARD_GI_MODEL_xxx
    lit.frag / deferred lighting : GI_Evaluate(GISurface)
 ```
 
@@ -34,7 +35,7 @@ settings.gi.model = "ddgi"
 
 ```cpp
 struct GICapabilities {
-    bool needsDepthNormals, needsColorHistory, needsRaytraceScene;
+    bool needsDepthNormals, needsGBuffer, needsVelocity, needsColorHistory, needsRaytraceScene;
     bool usesBakedData, providesOcclusion, providesSpecular;
 };
 
@@ -45,9 +46,12 @@ public:
     virtual bool Supports(const RendererCaps&, const RenderPipeline&) const;
     virtual void Activate(Renderer&);
     virtual void Deactivate(Renderer&);      // frees VRAM and histories
-    virtual void BeforeFrame(Renderer&, const RenderSnapshot&);
-    virtual void BuildPasses(Renderer&, GIPassBuilder&);
-    virtual void Bind(Renderer&, Shader&);
+    virtual void Sync(const RenderSnapshot&);
+    virtual void Update(Renderer&);
+    virtual void BuildPasses(const GIViewContext&, GIPassBuilder&);
+    virtual void Bind(const GIViewContext&, GIParams&);
+    virtual void InvalidateHistory();
+    virtual IGIBaker* GetBaker() { return nullptr; }
     virtual const char* GetShaderDefine() const;
     virtual nlohmann::json GetSettings() const;
     virtual void SetSettings(const nlohmann::json&);
@@ -56,17 +60,26 @@ public:
 };
 ```
 
-`GIRegistry` copies `RenderPipelineRegistry`. Baked and DDGI wrap `LightmapManager` and `ProbeManager`, no rewrite.
+- `Sync` and `Update` keep the current split of the `ProbeManager` calls in `renderer.cpp`.
+- `GIViewContext` identifies the view; histories are indexed by it.
+- `Bind` takes no `Shader&`: the `ddgi_*` uniforms of `scene_binding.cpp` move into `GIParams`.
+- `IGIBaker` (begin, cancel, progress, phase, baked state, data load and release) replaces the direct `GetProbeManager()` / `GetLightmapManager()` calls of the editor, engine, console and components. The lightmap baker is reachable even when the active model is not `baked`. Per-volume bake targets one key.
+
+`GIRegistry` copies the type registration of `RenderPipelineRegistry`. Baked and DDGI wrap `LightmapManager` and `ProbeManager`, no rewrite.
 
 ### Shader contract (`shaders/common/gi.glsl`)
 
 ```glsl
-struct GISurface { vec3 P, N, V, albedo; float roughness, metallic; vec2 screenUV, lightmapUV; bool hasLightmap; };
-struct GIResult  { vec3 diffuse; vec3 specular; float occlusion; float confidence; };
+struct GISurface { vec3 P, N, V, albedo; float roughness, metallic; vec2 screenUV; vec3 bakedIrradiance; bool hasBaked, isTransparent; };
+struct GIResult  { vec3 diffuse; vec3 specular; float diffuseConfidence; float specularConfidence; float skyVisibility; float occlusion; };
 GIResult GI_Evaluate(GISurface s);
 ```
 
-- `confidence` < 1 when a screen-space model has no data (off screen, invalid history): blend with the fallback (IBL, or DDGI).
+- No lightmap UV: deferred lighting only gets the irradiance sampled in the G-buffer pass.
+- Confidences < 1 blend with the fallback (IBL, or DDGI): screen-space model with no data (off screen, invalid history), or DDGI specular, mixed with IBL by roughness.
+- `skyVisibility` (from lightmap or probes) attenuates IBL specular and the clear coat.
+- `isTransparent`: screen-space results don't match the depth of glass, those models return zero confidence.
+- When `hasBaked`, diffuse comes from the lightmap and the dynamic model only adds specular and sky visibility, as DDGI does today.
 - The GI block of `ShadeSurface` is replaced by this call. The rest stays: reflection probes, SSR, ambient, SSAO (unless `providesOcclusion`), excluded terms.
 - Selection by permutation (`Shader::GetVariant`, `ShardShaderc --define`): resources differ from one model to another. Async recompile, the old variant stays until the new one is ready.
 - `lit.frag` already uses 11 samplers: all GI data goes bindless through `GIParams`.
@@ -89,11 +102,11 @@ GIResult GI_Evaluate(GISurface s);
 | DDGI | current `ProbeManager` | 2 volumes, light leaks |
 | Radiance cascades | cascade n spaced 2^n, 4^n directions, growing ray interval, top-down merge. v1 screen (depth + color), v2 world on the BVH | v1 screen only, merge is tricky (visibility, edges) |
 
-One main model per view. Stacking (SSGI over DDGI) comes last.
+One main model per world. Stacking (SSGI over DDGI) comes last.
 
 ## Phases
 
-0. Refactor with no visual change: interface, registry, `gi.glsl`, Off/Baked/DDGI providers, `auto` mode, settings, panel, console. Done when: Sponza and `lightmaps.world` match the previous output (mean diff < 1/255), forward+ and deferred, GL and Vulkan, existing tests green.
+0. Refactor with no visual change: interface, registry, `gi.glsl`, `GIParams`, `IGIBaker`, Off/Baked/DDGI providers, `auto` mode, settings, panel, console. Done when: Sponza and `lightmaps.world` match the previous output (mean diff < 1/255), forward+ and deferred, GL and Vulkan, existing tests green.
 1. Move the Hi-Z and color pyramid out of `SSRManager` into a shared service (SSR, SSGI, RC). Done when: SSR unchanged.
 2. SSGI: half-res trace, temporal accumulation, a-trous (see `lightmap_atrous.comp`), Low to Ultra qualities like SSR.
 3. Radiance cascades: v1 screen, then v2 world if v1 holds up.

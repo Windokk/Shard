@@ -85,6 +85,7 @@ namespace Shard::Engine::Rendering{
         m_Vertices = data.vertices;
         m_Indices = data.indices;
         m_Submeshes = data.submeshes;
+        m_LightmapTiles = data.lightmapTiles;
         m_VertexLayout = data.layout;
         m_VertexCount = data.vertices.size() / (data.layout.GetStride() ? data.layout.GetStride() : 1);
         m_BoundsMin = data.boundsMin;

@@ -348,7 +348,7 @@ namespace Shard::Engine::Rendering{
             "Give every mesh a second set of texture coordinates for baked lighting (lightmaps) when it is loaded. Meshes loaded without them cannot be lightmapped. Applies to meshes loaded afterwards",
             Core::CVarFlags::Archive);
 
-        void AssignLightmapUVs(std::vector<GroupedTriangles>& groups)
+        void AssignLightmapUVs(std::vector<GroupedTriangles>& groups, const LightmapDensities& densities)
         {
             std::vector<std::vector<glm::vec3>> positions(groups.size()), normals(groups.size());
             std::vector<LightmapUnwrapGroup> input(groups.size());
@@ -369,9 +369,15 @@ namespace Shard::Engine::Rendering{
                 input[g].vertexCount = verts.size();
                 input[g].indices = groups[g].localIndices.data();
                 input[g].indexCount = groups[g].localIndices.size();
+
+                const auto density = densities.find(uint32_t(g));
+                if (density != densities.end())
+                    input[g].density = density->second;
             }
 
-            const LightmapUnwrapResult unwrapped = UnwrapForLightmap(input);
+            LightmapUnwrapSettings settings;
+            settings.tiles = densities.tiles;
+            const LightmapUnwrapResult unwrapped = UnwrapForLightmap(input, settings);
             if (!unwrapped.success)
                 return;
 
@@ -424,7 +430,7 @@ namespace Shard::Engine::Rendering{
 
         // The meshes of a file as one mesh. `scene` is given to bring the skeleton and the skin weights along (a skinned mesh is drawn in its
         // bind pose) ; null : the meshes are placed where the scene's current pose has them.
-        MeshCPUData BuildFromInstances(const std::vector<FbxInstance>& instances, double scene_scale, const ufbx_scene* scene, COL_RGBA vertexColor)
+        MeshCPUData BuildFromInstances(const std::vector<FbxInstance>& instances, double scene_scale, const ufbx_scene* scene, COL_RGBA vertexColor, const LightmapDensities& densities = {})
         {
             MeshCPUData result;
 
@@ -663,7 +669,10 @@ namespace Shard::Engine::Rendering{
                 ComputeTangents(group.verts, group.localIndices);
 
             if (cvLightmapUVs.Get())
-                AssignLightmapUVs(materialGroups);
+            {
+                AssignLightmapUVs(materialGroups, densities);
+                result.lightmapTiles = densities.tiles;
+            }
 
             uint32_t totalVertexCount = 0;
 
@@ -738,7 +747,7 @@ namespace Shard::Engine::Rendering{
         return BuildFromInstances({ FbxInstance{ ufbx_mesh, mesh_node } }, scene_unit_meters, nullptr, vertexColor);
     }
 
-    MeshCPUData BuildMeshCPUDataFromScene(const ufbx_scene *scene, COL_RGBA vertexColor)
+    MeshCPUData BuildMeshCPUDataFromScene(const ufbx_scene *scene, COL_RGBA vertexColor, const LightmapDensities& densities)
     {
         std::vector<FbxInstance> instances;
         for (size_t i = 0; i < scene->nodes.count; i++)
@@ -749,7 +758,7 @@ namespace Shard::Engine::Rendering{
         }
         if (instances.empty())
             return MeshCPUData{};
-        return BuildFromInstances(instances, scene->settings.unit_meters, scene, vertexColor);
+        return BuildFromInstances(instances, scene->settings.unit_meters, scene, vertexColor, densities);
     }
 
     void ComputeUVDensities(MeshCPUData& data)
@@ -792,7 +801,7 @@ namespace Shard::Engine::Rendering{
         }
     }
 
-    MeshCPUData DecodeMeshBytes(const std::vector<uint8_t>& bytes, bool cooked)
+    MeshCPUData DecodeMeshBytes(const std::vector<uint8_t>& bytes, bool cooked, const LightmapDensities& densities)
     {
         MeshCPUData result;
         if (cooked)
@@ -807,7 +816,7 @@ namespace Shard::Engine::Rendering{
             ufbx_scene* scene = ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error);
             if (!scene)
                 return result;
-            result = BuildMeshCPUDataFromScene(scene);
+            result = BuildMeshCPUDataFromScene(scene, COL_RGBA(0.99f,0.06f,0.75f,1.0f), densities);
             ufbx_free_scene(scene);
         }
         ComputeUVDensities(result);
@@ -836,7 +845,7 @@ namespace Shard::Engine::Rendering{
             return result;
         }
 
-        result = BuildMeshCPUDataFromScene(scene);
+        result = BuildMeshCPUDataFromScene(scene, COL_RGBA(0.99f,0.06f,0.75f,1.0f), LoadLightmapDensities(path.full));
         if (!result.success)
             DEBUG_ERROR("No mesh in " + path.full);
 
@@ -975,7 +984,7 @@ namespace Shard::Engine::Rendering{
     }
 
     std::vector<DrawCommand> Mesh::CreateDrawCommands(const glm::mat4& worldMatrix, int objectID, int modelID, std::vector<std::shared_ptr<Material>> mats,
-        uint64_t lightmapHandle, const glm::vec4& lightmapScaleOffset, const std::shared_ptr<SkinPalette>& skin)
+        uint64_t lightmapHandle, const glm::vec4& lightmapScaleOffset, const std::shared_ptr<SkinPalette>& skin, const LightmapTileHandles& lightmapTileHandles)
     {
         if(mats.empty()){
             DEBUG_ERROR("Cannot create draw commands: no materials supplied");
@@ -1010,6 +1019,7 @@ namespace Shard::Engine::Rendering{
             cmd.modelID     = modelID;
             cmd.lightmapHandle = lightmapHandle;
             cmd.lightmapScaleOffset = lightmapScaleOffset;
+            cmd.lightmapTileHandles = lightmapTileHandles;
 
             cmd.boundsMax = m_Submeshes[i].boundsMax;
             cmd.boundsMin = m_Submeshes[i].boundsMin;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/renderer/rhi/renderer_api.hpp"
+#include "engine/renderer/rhi/resources/mesh/mesh.hpp"
 
 #include <glm/glm.hpp>
 #include <memory>
@@ -73,6 +74,7 @@ namespace Shard::Engine::Rendering{
                 uint32_t objectID = 0;
                 uint64_t lightmapHandle = 0;
                 glm::vec4 lightmapScaleOffset = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+                LightmapTileHandles lightmapTileHandles{};
             } m_LastDraw;
 
             void BindLightmap(const DrawCommand& command, const std::shared_ptr<Shader>& shader);

@@ -85,6 +85,7 @@ namespace Shard::Engine::Rendering{
                 h = HashValue(h, cmd.skin ? cmd.skin->revision : uint64_t(0));
                 h = HashValue(h, cmd.lightmapHandle);
                 h = HashValue(h, cmd.lightmapScaleOffset);
+                h = HashValue(h, cmd.lightmapTileHandles);
             }
 
             return h;
@@ -1275,14 +1276,26 @@ namespace Shard::Engine::Rendering{
                 synced.bonesSource.reset();
             }
 
-            const uint64_t lightmapHandle = m_LightmapManager->GetPageHandle(proxy.lightmapPage);
+            uint64_t lightmapHandle = m_LightmapManager->GetPageHandle(proxy.lightmapPage);
+            LightmapTileHandles lightmapTileHandles{};
+            if (lightmapHandle != 0 && proxy.mesh->GetLightmapTiles() > 1)
+            {
+                for (int tile = 1; tile < 4; tile++)
+                    lightmapTileHandles[size_t(tile - 1)] = m_LightmapManager->GetPageHandle(proxy.lightmapPage + tile);
+                if (std::count(lightmapTileHandles.begin(), lightmapTileHandles.end(), 0) > 0)
+                {
+                    lightmapHandle = 0;
+                    lightmapTileHandles = {};
+                }
+            }
 
             const glm::mat4 previousMatrix = inserted ? proxy.worldMatrix : rebase * synced.worldMatrix;
 
             const bool unchanged = !inserted && synced.skinnedCommands == posed && synced.mesh == proxy.mesh && synced.materials == proxy.materials &&
                                    synced.worldMatrix == proxy.worldMatrix && synced.extraPasses == proxy.extraPasses &&
                                    synced.objectId == proxy.objectId && synced.componentId == proxy.componentId &&
-                                   synced.lightmapHandle == lightmapHandle && synced.lightmapScaleOffset == proxy.lightmapScaleOffset;
+                                   synced.lightmapHandle == lightmapHandle && synced.lightmapScaleOffset == proxy.lightmapScaleOffset &&
+                                   synced.lightmapTileHandles == lightmapTileHandles;
             // A mesh that just stopped is submitted once more so that its previous matrix catches up.
             if(unchanged && !synced.moving)
                 continue;
@@ -1291,7 +1304,8 @@ namespace Shard::Engine::Rendering{
                 RemoveSyncedMeshCommands(synced);
 
             std::vector<DrawCommand> commands = proxy.mesh->CreateDrawCommands(proxy.worldMatrix, proxy.objectId, proxy.componentId, proxy.materials,
-                                                                               lightmapHandle, proxy.lightmapScaleOffset, posed ? synced.skin : nullptr);
+                                                                               lightmapHandle, proxy.lightmapScaleOffset, posed ? synced.skin : nullptr,
+                                                                               lightmapTileHandles);
             for(DrawCommand& command : commands)
             {
                 command.previousModelMatrix = previousMatrix;
@@ -1311,6 +1325,7 @@ namespace Shard::Engine::Rendering{
             synced.componentId = proxy.componentId;
             synced.lightmapHandle = lightmapHandle;
             synced.lightmapScaleOffset = proxy.lightmapScaleOffset;
+            synced.lightmapTileHandles = lightmapTileHandles;
             synced.skinnedCommands = posed;
             synced.moving = previousMatrix != proxy.worldMatrix;
         }

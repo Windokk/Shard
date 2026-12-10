@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -74,6 +75,7 @@ namespace Shard::Engine::Rendering {
             std::weak_ptr<Mesh> mesh;
             std::string file;
             bool cooked = false;
+            Rendering::LightmapDensities lightmapDensities;
             bool failed = false;
             bool busy = false;
             float importance = 0.0f;

@@ -84,11 +84,11 @@ namespace Shard::Editor::GUI{
         }
 
         /// Offers an asset drop on the outliner to the plugin drop hooks (slot "outliner"). True when a plugin took it.
-        bool DispatchAssetDrop(const std::vector<std::string>& assets, uint64_t targetActor, const std::string& folder)
+        bool DispatchAssetDrop(const std::vector<std::string>& assets, int32_t targetObject, const std::string& folder)
         {
             Engine::Plugins::EditorDropEvent event;
             event.slot = 1;
-            event.targetActor = targetActor;
+            event.targetObject = targetObject;
             event.folder = folder;
             event.assets = assets;
             return DispatchPluginDrop(event);
@@ -988,7 +988,7 @@ namespace Shard::Editor::GUI{
                 std::vector<std::string> assets = DragDrop::AcceptAssetDragDropPayload();
                 if (!assets.empty())
                 {
-                    const uint64_t target = static_cast<uint64_t>(row.actor->GetID().GetAsInt());
+                    const int32_t target = row.actor->GetID().GetAsInt();
                     pendingEdit = [assets, target]{ DispatchAssetDrop(assets, target, std::string()); };
                 }
             }

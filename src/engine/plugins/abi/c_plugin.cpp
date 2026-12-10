@@ -34,6 +34,7 @@
 #include <shard/shard_render.h>
 #include <shard/shard_debug.h>
 #include <shard/shard_physics.h>
+#include <shard/shard_ragdoll.h>
 #include <shard/shard_plugin.h>
 #include <shard/shard_scripts.h>
 #include <shard/shard_services.h>
@@ -71,6 +72,7 @@ namespace Shard::Engine::Plugins {
         ScriptScope::ScriptScope() { ++tScriptDepth; }
         ScriptScope::~ScriptScope() { --tScriptDepth; }
         bool OnScriptThread() { return tScriptDepth > 0 || OnMainThread(); }
+        bool OnFrameThread() { return CurrentRun() != nullptr || OnScriptThread(); }
 
         PluginContext* FindContext(ShardPluginCtx handle)
         {
@@ -442,6 +444,7 @@ namespace Shard::Engine::Plugins {
                 { SHARD_IFACE_INPUT, 1, 1, InputApi() },
                 { SHARD_IFACE_PHYSICS, 1, 1, PhysicsApi() },
                 { SHARD_IFACE_COLLISION, 1, 0, CollisionApi() },
+                { SHARD_IFACE_RAGDOLL, 1, 0, RagdollApi() },
                 { SHARD_IFACE_AUDIO, 1, 0, AudioApi() },
                 { SHARD_IFACE_WORLDS, 1, 2, WorldsApi() },
                 { SHARD_IFACE_JOBS, 1, 0, JobsApi() },

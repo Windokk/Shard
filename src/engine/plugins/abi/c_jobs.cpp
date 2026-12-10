@@ -174,7 +174,7 @@ namespace Shard::Engine::Plugins::CAbi {
 
         ShardResult SHARD_CALL ParallelForSync(ShardPluginCtx ctx, uint32_t count, uint32_t grain, ShardRangeFn fn, void* user)
         {
-            if (!OnScriptThread()) return SHARD_E_WRONG_THREAD;
+            if (!OnFrameThread()) return SHARD_E_WRONG_THREAD;
             return ParallelFor(ctx, count, grain, fn, user, nullptr);
         }
         ShardResult SHARD_CALL ParallelForAsync(ShardPluginCtx ctx, uint32_t count, uint32_t grain, ShardRangeFn fn, void* user, ShardJob* out)
@@ -193,7 +193,7 @@ namespace Shard::Engine::Plugins::CAbi {
         ShardResult SHARD_CALL Wait(ShardPluginCtx ctx, ShardJob job)
         {
             try {
-                if (!OnScriptThread()) return SHARD_E_WRONG_THREAD;
+                if (!OnFrameThread()) return SHARD_E_WRONG_THREAD;
                 if (!job) return SHARD_OK;
                 std::shared_ptr<JobEntry> entry = gJobs.Get(PluginOwner(ctx), job);
                 if (!entry || entry->released.load()) return SHARD_E_STALE_HANDLE;

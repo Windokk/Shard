@@ -6,7 +6,9 @@
 #include <memory>
 #include <limits>
 #include <algorithm>
+#include <array>
 
+#include "engine/renderer/rhi/resources/mesh/lightmap_uv.hpp"
 #include "engine/core/color.hpp"
 
 #include "engine/assets/vfs/filesystem.hpp"
@@ -60,6 +62,9 @@ namespace Shard::Engine::Rendering {
         bool moving = false;
     };
 
+    // The pages of tiles 1 to 3 of a tiled lightmap, all zero when the mesh is not tiled. Tile 0 is the lightmap handle itself.
+    using LightmapTileHandles = std::array<uint64_t, 3>;
+
     struct DrawCommand
     {
         uint32_t indexOffset;
@@ -91,6 +96,7 @@ namespace Shard::Engine::Rendering {
 
         uint64_t lightmapHandle = 0;
         glm::vec4 lightmapScaleOffset = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        LightmapTileHandles lightmapTileHandles{};
 
         int32_t cullSlot = -1;
         
@@ -145,6 +151,7 @@ namespace Shard::Engine::Rendering {
         glm::vec3 boundsMin = glm::vec3(std::numeric_limits<float>::max());
         glm::vec3 boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
         std::shared_ptr<MeshSkin> skin;     // null for a mesh that is not skinned
+        uint32_t lightmapTiles = 1;
     };
 
     MeshCPUData BuildMeshCPUDataFromFBX(const ufbx_mesh *ufbx_mesh, double scene_unit_meters,
@@ -165,10 +172,10 @@ namespace Shard::Engine::Rendering {
 
     // Every mesh of the scene in one mesh : the material slots follow one another (the slots of the first mesh, then those of the second...),
     // and a skinned scene brings its skeleton and skin weights along.
-    MeshCPUData BuildMeshCPUDataFromScene(const ufbx_scene* scene, COL_RGBA vertexColor = COL_RGBA(0.99f,0.06f,0.75f,1.0f));
+    MeshCPUData BuildMeshCPUDataFromScene(const ufbx_scene* scene, COL_RGBA vertexColor = COL_RGBA(0.99f,0.06f,0.75f,1.0f), const LightmapDensities& densities = {});
 
     MeshCPUData DecodeMeshFile(const Filesystem::Path& path);
-    MeshCPUData DecodeMeshBytes(const std::vector<uint8_t>& bytes, bool cooked);
+    MeshCPUData DecodeMeshBytes(const std::vector<uint8_t>& bytes, bool cooked, const LightmapDensities& densities = {});
 
     void ComputeUVDensities(MeshCPUData& data);
 
@@ -193,6 +200,8 @@ namespace Shard::Engine::Rendering {
 
             virtual ~Mesh() = default;
 
+            uint32_t GetLightmapTiles() const { return m_LightmapTiles; }
+
             int SubMeshesCount() const { return static_cast<int>(m_Submeshes.size()); }
             const std::vector<SubMesh>& GetSubMeshes() const { return m_Submeshes; }
 
@@ -215,7 +224,7 @@ namespace Shard::Engine::Rendering {
             // `skin` : the bones of a posed skinned mesh (see SkinPalette). Its draws get the bounds of the mesh grown, since the pose moves the vertices.
             std::vector<DrawCommand> CreateDrawCommands(const glm::mat4& worldMatrix, int objectID, int modelID, std::vector<std::shared_ptr<Material>> mats,
                 uint64_t lightmapHandle = 0, const glm::vec4& lightmapScaleOffset = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f),
-                const std::shared_ptr<SkinPalette>& skin = nullptr);
+                const std::shared_ptr<SkinPalette>& skin = nullptr, const LightmapTileHandles& lightmapTileHandles = {});
 
             // The vertices carry joints and weights (AddGpuSkin) : the mesh can be drawn skinned
             bool IsSkinnable() const
@@ -253,6 +262,7 @@ namespace Shard::Engine::Rendering {
             Filesystem::AssetID m_AssetID;
 
             std::vector<SubMesh> m_Submeshes;
+            uint32_t m_LightmapTiles = 1;
             std::vector<uint8_t> m_Vertices;
             std::vector<uint32_t> m_Indices;
             size_t m_VertexCount = 0;

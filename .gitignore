@@ -1,5 +1,6 @@
 .vscode/
 .cache/
+.idea/
 build/
 lucide.ttf
 OpenSans-Regular.ttf
