@@ -159,6 +159,14 @@ namespace Shard::Engine::Filesystem{
             Path GetEngineResRoot() { return engineResPath; };
             Path GetProjectResRoot() { return projectResPath; };
 
+            // The folder cooked projects ship their data folders in, beside the pak : "<project root>/shardpak-data/<path in the project>.d"
+            static constexpr const char* kShippedDataFolder = "shardpak-data";
+
+            // The data folder of a project asset ("terrain/earth.landscape" -> ".../earth.landscape.d"), as a path on disk the plugin reads and writes as it wants
+            // (see platform/filesystem/data_folder.hpp). In the editor it sits beside the asset ; in a cooked project, whose resources are unpacked read only in a
+            // cache, it is the folder the cooker shipped. `create` makes it when missing. Empty when the asset has none (or on a name outside the project).
+            std::string DataFolderPath(const std::string& nameInProject, bool create = false);
+
         private:
             Path engineResPath = Path("");
             Path projectRoot = Path("");

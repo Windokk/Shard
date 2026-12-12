@@ -35,6 +35,21 @@ A mesh keeps its bounds and submeshes when its buffers are dropped, and is not d
 
 0 means no limit for the memory budgets. The budgets are targets : the small texture levels and the meshes in view are loaded even when they do not fit. `streaming.stats` and `render.memory` show the current use.
 
+## Streaming for plugins
+
+A plugin links its own copy of the engine, so `IOScheduler::Get()` and `MemoryBudgets::Get()` called from a plugin would reach copies the host knows nothing of. A plugin that streams its own data (a terrain's tiles) asks the host instead :
+
+```cpp
+auto* io = ctx.Engine().GetIOScheduler();                                       // the host's reading threads
+auto* budget = ctx.Engine().GetMemoryBudget(Core::BudgetCategory::PluginStreaming);   // reserved against the host's accounting
+```
+
+`PluginStreaming` is a budget category of its own : the plugin sets its limit and reserves against it, and `render.memory` reports it with the others. The GPU objects of such a feature (page atlas, compute buffers) are built through `IRenderContext::CreateTextureArray`, `CreateStorageBuffer`, `CreateTexture` and `CreateComputeShader`, for the same reason. `Texture2DArray::UpdateLayers` fills rectangles of an atlas layer in one call.
+
+## Data folders
+
+A bulk of data that does not fit in an asset file (a landscape's packs, many gigabytes) lives in a data folder : `terrain/earth.landscape` owns `terrain/earth.landscape.d/`, as long as the asset file exists. The engine does not scan it (no asset ids, no content browser entry, no watch), moves, copies and deletes it with its asset, does not put it in the pak, and ships it as loose files in `shardpak-data/` beside the pak of a cooked project. A plugin gets its path from `ctx.Assets().DataFolder("terrain/earth.landscape", /*create*/ true)` and reads it in place, with the IO scheduler. Create the asset file before the folder : a folder with no asset beside it is an ordinary folder.
+
 ## Limits
 
 - On OpenGL a texture that the ray traced GI or the lightmap baker has taken a bindless handle of stays at its current level.

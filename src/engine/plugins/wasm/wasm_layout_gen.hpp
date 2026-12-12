@@ -54,7 +54,7 @@ namespace Shard::Engine::Plugins::Wasm {
         { "shard.actors", "actors", 2, Permission::None },
         { "shard.scripts", "scripts", 3, Permission::None },
         { "shard.input", "input", 1, Permission::Input },
-        { "shard.physics", "physics", 1, Permission::Physics },
+        { "shard.physics", "physics", 3, Permission::Physics },
         { "shard.collision", "collision", 0, Permission::Physics },
         { "shard.audio", "audio", 0, Permission::Audio },
         { "shard.worlds", "worlds", 2, Permission::None },
@@ -63,7 +63,7 @@ namespace Shard::Engine::Plugins::Wasm {
         { "shard.assets", "assets", 1, Permission::FsReadProject },
         { "shard.jobs", "jobs", 0, Permission::None },
         { "shard.debug", "debug", 0, Permission::None },
-        { "shard.editor", "editor", 4, Permission::Editor },
+        { "shard.editor", "editor", 5, Permission::Editor },
     };
 
     /// The native tables of the host, as the sandbox's imports call them (null where the host does not have the interface)
@@ -107,7 +107,7 @@ namespace Shard::Engine::Plugins::Wasm {
         apis.actors = static_cast<const ShardActorsApi*>(query("shard.actors", 2));
         apis.scripts = static_cast<const ShardScriptsApi*>(query("shard.scripts", 3));
         apis.input = static_cast<const ShardInputApi*>(query("shard.input", 1));
-        apis.physics = static_cast<const ShardPhysicsApi*>(query("shard.physics", 1));
+        apis.physics = static_cast<const ShardPhysicsApi*>(query("shard.physics", 3));
         apis.collision = static_cast<const ShardCollisionApi*>(query("shard.collision", 0));
         apis.audio = static_cast<const ShardAudioApi*>(query("shard.audio", 0));
         apis.worlds = static_cast<const ShardWorldsApi*>(query("shard.worlds", 2));
@@ -116,7 +116,7 @@ namespace Shard::Engine::Plugins::Wasm {
         apis.assets = static_cast<const ShardAssetsApi*>(query("shard.assets", 1));
         apis.jobs = static_cast<const ShardJobsApi*>(query("shard.jobs", 0));
         apis.debug = static_cast<const ShardDebugApi*>(query("shard.debug", 0));
-        apis.editor = static_cast<const ShardEditorApi*>(query("shard.editor", 4));
+        apis.editor = static_cast<const ShardEditorApi*>(query("shard.editor", 5));
         return apis;
     }
 
@@ -472,6 +472,19 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_triangle = 64;
             inline constexpr uint32_t o_box = 68;
         }
+        namespace ShardWorldHit {
+            inline constexpr uint32_t kSize = 80, kAlign = 8;
+            inline constexpr uint32_t o_structSize = 0;
+            inline constexpr uint32_t o_reserved = 4;
+            inline constexpr uint32_t o_actor = 8;
+            inline constexpr uint32_t o_point = 16;
+            inline constexpr uint32_t o_normal = 40;
+            inline constexpr uint32_t o_distance = 52;
+            inline constexpr uint32_t o_collider = 56;
+            inline constexpr uint32_t o_userData = 64;
+            inline constexpr uint32_t o_triangle = 72;
+            inline constexpr uint32_t o_box = 76;
+        }
         namespace ShardQueryFilter {
             inline constexpr uint32_t kSize = 72, kAlign = 8;
             inline constexpr uint32_t o_structSize = 0;
@@ -485,7 +498,7 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_reserved = 68;
         }
         namespace ShardColliderDesc {
-            inline constexpr uint32_t kSize = 104, kAlign = 8;
+            inline constexpr uint32_t kSize = 128, kAlign = 8;
             inline constexpr uint32_t o_structSize = 0;
             inline constexpr uint32_t o_kind = 4;
             inline constexpr uint32_t o_vertexCount = 8;
@@ -501,9 +514,15 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_restitution = 60;
             inline constexpr uint32_t o_position = 64;
             inline constexpr uint32_t o_rotation = 88;
+            inline constexpr uint32_t o_heights = 104;
+            inline constexpr uint32_t o_cellMaterials = 108;
+            inline constexpr uint32_t o_sampleCount = 112;
+            inline constexpr uint32_t o_reserved2 = 116;
+            inline constexpr uint32_t o_sampleSpacing = 120;
+            inline constexpr uint32_t o_reserved3 = 124;
         }
         namespace ShardPhysicsApi {
-            inline constexpr uint32_t kSize = 96, kAlign = 4;
+            inline constexpr uint32_t kSize = 124, kAlign = 4;
             inline constexpr uint32_t o_structSize = 0;
             inline constexpr uint32_t o_get_velocity = 4;
             inline constexpr uint32_t o_set_velocity = 8;
@@ -528,6 +547,13 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_collider_set_pose = 84;
             inline constexpr uint32_t o_collider_update = 88;
             inline constexpr uint32_t o_collider_destroy = 92;
+            inline constexpr uint32_t o_raycast_d = 96;
+            inline constexpr uint32_t o_raycast_all_d = 100;
+            inline constexpr uint32_t o_overlap_sphere_d = 104;
+            inline constexpr uint32_t o_overlap_box_d = 108;
+            inline constexpr uint32_t o_overlap_capsule_d = 112;
+            inline constexpr uint32_t o_sweep_sphere_d = 116;
+            inline constexpr uint32_t o_sweep_box_d = 120;
         }
         namespace ShardCollisionEvent {
             inline constexpr uint32_t kSize = 152, kAlign = 8;
@@ -894,8 +920,35 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_on_save = 52;
             inline constexpr uint32_t o_user = 56;
         }
+        namespace ShardViewportInput {
+            inline constexpr uint32_t kSize = 96, kAlign = 8;
+            inline constexpr uint32_t o_structSize = 0;
+            inline constexpr uint32_t o_hovered = 4;
+            inline constexpr uint32_t o_ray_origin = 8;
+            inline constexpr uint32_t o_ray_direction = 32;
+            inline constexpr uint32_t o_mouse = 44;
+            inline constexpr uint32_t o_mouse_delta = 52;
+            inline constexpr uint32_t o_viewport_size = 60;
+            inline constexpr uint32_t o_scroll = 68;
+            inline constexpr uint32_t o_buttons = 72;
+            inline constexpr uint32_t o_pressed = 76;
+            inline constexpr uint32_t o_released = 80;
+            inline constexpr uint32_t o_modifiers = 84;
+            inline constexpr uint32_t o_delta_time = 88;
+            inline constexpr uint32_t o_reserved = 92;
+        }
+        namespace ShardViewportToolDesc {
+            inline constexpr uint32_t kSize = 56, kAlign = 8;
+            inline constexpr uint32_t o_structSize = 0;
+            inline constexpr uint32_t o_name = 8;
+            inline constexpr uint32_t o_tooltip = 24;
+            inline constexpr uint32_t o_input = 40;
+            inline constexpr uint32_t o_draw = 44;
+            inline constexpr uint32_t o_on_active = 48;
+            inline constexpr uint32_t o_user = 52;
+        }
         namespace ShardEditorApi {
-            inline constexpr uint32_t kSize = 80, kAlign = 4;
+            inline constexpr uint32_t kSize = 88, kAlign = 4;
             inline constexpr uint32_t o_structSize = 0;
             inline constexpr uint32_t o_add_panel = 4;
             inline constexpr uint32_t o_add_menu_item = 8;
@@ -916,6 +969,8 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_add_asset_editor = 68;
             inline constexpr uint32_t o_set_asset_editor_dirty = 72;
             inline constexpr uint32_t o_open_asset_editor = 76;
+            inline constexpr uint32_t o_add_viewport_tool = 80;
+            inline constexpr uint32_t o_set_viewport_tool_active = 84;
         }
         namespace ShardStr {
             inline constexpr uint32_t kSize = 16, kAlign = 8;

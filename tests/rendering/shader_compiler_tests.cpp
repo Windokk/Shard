@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string>
 
+#include "engine/renderer/rhi/shader_compiler/include_paths.hpp"
 #include "engine/renderer/rhi/shader_compiler/shader_compiler.hpp"
 
 using namespace Shard::Engine::Rendering;
@@ -491,4 +492,50 @@ TEST(ShaderCompiler, SlangErrorHasFile)
 
     EXPECT_FALSE(result.ok);
     EXPECT_NE(result.log.find("notDeclared"), std::string::npos) << result.log;
+}
+
+TEST(ShaderCompiler, AnEngineIncludeStaysInTheEngineShaders)
+{
+    SetEngineShaderRoot("/engine/shaders");
+    EXPECT_TRUE(IsEngineInclude("engine:mesh/lit.frag"));
+    EXPECT_FALSE(IsEngineInclude("../common/light.glsl"));
+    EXPECT_EQ(ResolveEngineInclude("engine:mesh/lit.frag"), std::filesystem::path("/engine/shaders/mesh/lit.frag"));
+    EXPECT_TRUE(ResolveEngineInclude("engine:../secret").empty());
+    EXPECT_TRUE(ResolveEngineInclude("engine:mesh/../../secret").empty());
+    EXPECT_TRUE(ResolveEngineInclude("engine:/etc/passwd").empty());
+}
+
+// The shaders a plugin writes for a tiled surface : its own material function inside the engine's lit shader, in the variants the passes ask for
+TEST(ShaderCompiler, ACustomSurfaceShaderCompilesForTiledSurfaces)
+{
+    const std::filesystem::path root = std::filesystem::path(SHARD_SOURCE_DIR) / "resources" / "engine_resources" / "shaders";
+    SetEngineShaderRoot(root);
+
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "shard_custom_surface_test";
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "terrain.vert") << "#version 430 core\n#include \"engine:mesh/lit.vert\"\n";
+    std::ofstream(folder / "terrain.frag") << "#version 430 core\n"
+        "#define SHARD_CUSTOM_SURFACE\n"
+        "#include \"engine:mesh/lit.frag\"\n"
+        "void CustomSurface(inout SurfaceMaterial surface)\n"
+        "{\n"
+        "    surface.baseColor = TiledSample(0) + TiledTexel(1, ivec2(1, 0)) + vec4(TiledUp() * TiledHeightAboveReference(), 1.0);\n"
+        "    surface.roughness = TiledHasData() ? TiledTexelPosition().x : 1.0;\n"
+        "}\n";
+
+    std::string error;
+    const std::string vertex = ResolveIncludes(folder / "terrain.vert", &error);
+    const std::string fragment = ResolveIncludes(folder / "terrain.frag", &error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_EQ(fragment.find("#version"), fragment.rfind("#version")) << "the included file keeps its version line";
+
+    for (const std::vector<std::string>& variant : { std::vector<std::string>{}, { "TILED_SURFACE" }, { "TILED_SURFACE", "SHARD_GBUFFER" } })
+    {
+        Options options;
+        for (const std::string& define : variant)
+            options.defines.push_back({ define, "" });
+        const Result result = CompileProgram({ { ShaderStageKind::Vertex, vertex, "terrain.vert" }, { ShaderStageKind::Fragment, fragment, "terrain.frag" } }, options);
+        EXPECT_TRUE(result.ok) << result.log;
+    }
+    std::filesystem::remove_all(folder);
 }

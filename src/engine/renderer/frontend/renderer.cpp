@@ -11,6 +11,7 @@
 #include "engine/renderer/rhi/shader/shader.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
 #include "engine/renderer/rhi/resources/buffer/storage_buffer.hpp"
+#include "engine/renderer/rhi/resources/texture/texture_array.hpp"
 #include "engine/renderer/features/lighting/shadow_manager.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
@@ -83,6 +84,7 @@ namespace Shard::Engine::Rendering{
                 h = HashValue(h, cmd.modelMatrix);
                 // A pose that moves must draw again what caches its output (the shadow maps)
                 h = HashValue(h, cmd.skin ? cmd.skin->revision : uint64_t(0));
+                h = HashValue(h, cmd.surface ? cmd.surface->revision : uint64_t(0));
                 h = HashValue(h, cmd.lightmapHandle);
                 h = HashValue(h, cmd.lightmapScaleOffset);
                 h = HashValue(h, cmd.lightmapTileHandles);
@@ -121,6 +123,7 @@ namespace Shard::Engine::Rendering{
             {
                 case TextureInternalFormat::RED:        return 1;
                 case TextureInternalFormat::R16F:
+                case TextureInternalFormat::R16:
                 case TextureInternalFormat::RG:
                 case TextureInternalFormat::Depth16:    return 2;
                 case TextureInternalFormat::RGB:
@@ -195,6 +198,7 @@ namespace Shard::Engine::Rendering{
             });
         }
 
+        m_RendererAPI->ApplyDefaultState();
         ToggleMultisampling(initialSettings->multisampling);
 
         FramebufferSpecifications viewportSpecs;
@@ -538,6 +542,7 @@ namespace Shard::Engine::Rendering{
             m_LightmapManager->WaitForJobs();
         m_ThumbnailService.Shutdown();
         m_ImmediateRenderer.Shutdown();
+        m_TiledSurfaces.Shutdown(*this);
         m_ViewportBuffer->Destroy();
         m_SceneBuffer->Destroy();
         m_FullscreenPasses.clear();
@@ -1059,15 +1064,17 @@ namespace Shard::Engine::Rendering{
                 if (!target->ReadDepthFloat(depth) || depth.empty())
                     return;
 
+                // Nothing was drawn : the clear value of the target's depth direction, 0 in a view and 1 in a shadow map (rhi/depth_convention.hpp)
+                const auto empty = [](float d) { return d <= 0.0f || d >= 0.9999f; };
                 float low = 1.0f, high = 0.0f;
                 for (float d : depth)
-                    if (d < 0.9999f) { low = std::min(low, d); high = std::max(high, d); }
+                    if (!empty(d)) { low = std::min(low, d); high = std::max(high, d); }
                 const float range = std::max(high - low, 1e-9f);
 
                 std::vector<uint8_t> pixels(depth.size() * 4);
                 for (size_t i = 0; i < depth.size(); i++)
                 {
-                    const uint8_t v = depth[i] >= 0.9999f ? 255 : uint8_t(std::clamp((depth[i] - low) / range, 0.0f, 1.0f) * 220.0f);
+                    const uint8_t v = empty(depth[i]) ? 255 : uint8_t(std::clamp((depth[i] - low) / range, 0.0f, 1.0f) * 220.0f);
                     pixels[i * 4 + 0] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = v;
                     pixels[i * 4 + 3] = 255;
                 }
@@ -1614,6 +1621,7 @@ namespace Shard::Engine::Rendering{
         m_VelocityManager->Update(m_VelocityRequested);
         m_BillboardRenderer.Sync(GetSnapshot());
         m_SpriteRenderer.Sync(GetSnapshot());
+        m_TiledSurfaces.Sync(*this, GetSnapshot());
         m_LightManager->Sync(GetSnapshot().lights);
         m_PublishedLightCount = m_LightManager->GetLightsCount();
         m_PublishedPassCount = static_cast<uint32_t>(m_RenderPasses.size());
@@ -1926,6 +1934,27 @@ namespace Shard::Engine::Rendering{
         return Material::Create(shader, pipeline, false, Opacity::Opaque);
     }
 
+    std::shared_ptr<Texture2D> Renderer::CreateTexture(const TextureSpecifications& specs, const void* pixels)
+    {
+        TextureSpecifications copy = specs;   // Texture2D::Create may adjust what it was given
+        return Texture2D::Create(copy, pixels);
+    }
+
+    std::shared_ptr<Texture2DArray> Renderer::CreateTextureArray(const TextureSpecifications& specs, uint32_t layers)
+    {
+        return Texture2DArray::Create(specs, layers);
+    }
+
+    std::shared_ptr<StorageBuffer> Renderer::CreateStorageBuffer(uint32_t bytes)
+    {
+        return StorageBuffer::Create(bytes);
+    }
+
+    std::shared_ptr<ComputeShader> Renderer::CreateComputeShader(const std::string& path)
+    {
+        return ComputeShader::Create(Filesystem::Path(path));
+    }
+
     void Renderer::DrawFullscreen(const std::shared_ptr<Material>& material, const std::shared_ptr<Framebuffer>& target)
     {
         if(!material || !target)
@@ -2084,7 +2113,7 @@ namespace Shard::Engine::Rendering{
             clearMask |= ClearBit::Color;
         if(pass->clearDepth)
             clearMask |= ClearBit::Depth;
-        m_RendererAPI->Clear(clearMask);
+        m_RendererAPI->Clear(clearMask, pass->clearDepthValue);
     }
 
     glm::mat4 Renderer::JitterProjection(const glm::mat4& projection) const

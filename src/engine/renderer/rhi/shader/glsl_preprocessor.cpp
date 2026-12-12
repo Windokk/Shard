@@ -1,6 +1,7 @@
 #include "glsl_preprocessor.hpp"
 
 #include "engine/core/diagnostics/logger.hpp"
+#include "engine/renderer/rhi/shader_compiler/include_paths.hpp"
 
 #include <sstream>
 #include <unordered_set>
@@ -52,6 +53,12 @@ namespace Shard::Engine::Rendering {
             return true;
         }
 
+        bool IsVersionDirective(const std::string& line)
+        {
+            const size_t start = line.find_first_not_of(" \t");
+            return start != std::string::npos && line.compare(start, 8, "#version") == 0;
+        }
+
         std::string ResolveRecursive(const Filesystem::Path& path, IncludeContext& ctx, bool emitMarkers)
         {
             std::string normalized = path.GetAbsolutePath();
@@ -87,10 +94,19 @@ namespace Shard::Engine::Rendering {
                 lineNumber++;
                 line = StripCarriageReturn(line);
 
+                // A whole shader may be included (engine:mesh/lit.frag) : the version is the including file's
+                if (ctx.stack.size() > 1 && IsVersionDirective(line))
+                {
+                    out << "\n";
+                    continue;
+                }
+
                 std::string includePath;
                 if (ParseIncludeDirective(line, includePath))
                 {
-                    Filesystem::Path resolved = dir / includePath;
+                    const Filesystem::Path resolved = ShaderCompiler::IsEngineInclude(includePath)
+                        ? Filesystem::Path(ShaderCompiler::ResolveEngineInclude(includePath).generic_string())
+                        : dir / includePath;
                     out << ResolveRecursive(resolved, ctx, true);
                     // Core GLSL #line takes only a number, no filename. Keeps driver error line numbers roughly right.
                     out << "#line " << (lineNumber + 1) << "\n";

@@ -22,13 +22,13 @@ void main()
     int spanX = (p.x == uDstSize.x - 1 && (uSrcSize.x & 1) == 1) ? 3 : 2;
     int spanY = (p.y == uDstSize.y - 1 && (uSrcSize.y & 1) == 1) ? 3 : 2;
 
-    float closest = 1.0;
+    float closest = 0.0;
     for (int y = 0; y < spanY; y++)
     {
         for (int x = 0; x < spanX; x++)
         {
             ivec2 q = min(base + ivec2(x, y), uSrcSize - 1);
-            closest = min(closest, imageLoad(uSrc, q).r);
+            closest = max(closest, imageLoad(uSrc, q).r);
         }
     }
 

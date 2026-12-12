@@ -5,6 +5,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <shard/shard.h>
 
@@ -421,6 +422,70 @@ namespace {
     };
 }
 
+TEST_F(CAbiTest, TextureArraysAreCreatedAndUpdatedByLayer)
+{
+    Start();
+    BringUpEngine();
+    const ShardHostApi* host = GetCHostApi();
+    const void* table = nullptr;
+    ASSERT_EQ(host->query_interface(ShardStr{ SHARD_IFACE_RENDER, std::strlen(SHARD_IFACE_RENDER) }, 1, 2, &table), SHARD_OK);
+    const auto* api = static_cast<const ShardRenderApi*>(table);
+    const ShardPluginCtx ctx = ShardPluginCtx(Rec()->owner);
+
+    const std::vector<uint16_t> texels(4 * 4 * 3, 1000);   // three layers of 4 x 4
+    ShardTextureDesc desc{};
+    desc.structSize = sizeof(ShardTextureDesc);
+    desc.width = desc.height = 4;
+    desc.layers = 3;
+    desc.format = SHARD_TEXTURE_R16;
+    desc.pixels = texels.data();
+    ShardTexture array = 0;
+    ASSERT_EQ(api->texture_create(ctx, &desc, &array), SHARD_OK);
+    ASSERT_NE(array, 0u);
+    uint32_t width = 0, height = 0;
+    ASSERT_EQ(api->texture_size(ctx, array, &width, &height), SHARD_OK);
+    EXPECT_EQ(width, 4u);
+    EXPECT_EQ(height, 4u);
+
+    ShardTextureRegion region{};
+    region.structSize = sizeof(ShardTextureRegion);
+    region.layer = 2;
+    region.x = 2; region.width = 2; region.height = 4;
+    region.pixels = texels.data();
+    EXPECT_EQ(api->texture_update(ctx, array, &region), SHARD_OK);
+    region.layer = 3;                                        // there are three
+    EXPECT_EQ(api->texture_update(ctx, array, &region), SHARD_E_INVALID_ARG);
+    region.layer = 0;
+    region.x = 3;                                            // leaves the layer
+    EXPECT_EQ(api->texture_update(ctx, array, &region), SHARD_E_INVALID_ARG);
+
+    // What an array cannot be, and what cannot use one
+    ShardTexture refused = 0;
+    ShardTextureDesc bad = desc;
+    bad.layers = 2049;
+    EXPECT_EQ(api->texture_create(ctx, &bad, &refused), SHARD_E_INVALID_ARG);
+    bad = desc;
+    bad.format = SHARD_TEXTURE_RGBA8;
+    bad.flags = SHARD_TEXTURE_RENDER_TARGET;
+    EXPECT_EQ(api->texture_create(ctx, &bad, &refused), SHARD_E_INVALID_ARG);
+    bad = desc;
+    bad.width = bad.height = 16384;
+    bad.layers = 2048;
+    bad.pixels = nullptr;
+    EXPECT_EQ(api->texture_create(ctx, &bad, &refused), SHARD_E_OUT_OF_MEMORY);
+    EXPECT_EQ(refused, 0u);
+
+    ShardSpriteBatchDesc sprites{};
+    sprites.structSize = sizeof(ShardSpriteBatchDesc);
+    sprites.maxSprites = 4;
+    sprites.texture = array;
+    ShardSpriteBatch batch = 0;
+    EXPECT_EQ(api->sprite_batch_create(ctx, &sprites, &batch), SHARD_E_INVALID_ARG);
+
+    EXPECT_EQ(api->texture_destroy(ctx, array), SHARD_OK);
+    EXPECT_EQ(api->texture_destroy(ctx, array), SHARD_E_STALE_HANDLE);
+}
+
 TEST_F(CAbiTest, BlobSavedCopiedFreed)
 {
     Start();
@@ -682,8 +747,8 @@ TEST_F(CAbiTest, RevisionInterfacesOffered)
     EXPECT_EQ(ask(SHARD_IFACE_SCRIPTS, 4), SHARD_E_NOT_FOUND);
     EXPECT_EQ(ask(SHARD_IFACE_INPUT, 1), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_INPUT, 2), SHARD_E_NOT_FOUND);
-    EXPECT_EQ(ask(SHARD_IFACE_PHYSICS, 1), SHARD_OK);
-    EXPECT_EQ(ask(SHARD_IFACE_PHYSICS, 2), SHARD_E_NOT_FOUND);
+    EXPECT_EQ(ask(SHARD_IFACE_PHYSICS, 3), SHARD_OK);
+    EXPECT_EQ(ask(SHARD_IFACE_PHYSICS, 4), SHARD_E_NOT_FOUND);
     EXPECT_EQ(ask(SHARD_IFACE_AUDIO, 0), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_WORLDS, 1), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_COMMANDS, 1), SHARD_OK);
@@ -695,7 +760,8 @@ TEST_F(CAbiTest, RevisionInterfacesOffered)
     EXPECT_EQ(ask(SHARD_IFACE_COLLISION, 1), SHARD_E_NOT_FOUND);
     EXPECT_EQ(ask(SHARD_IFACE_ASSETS, 0), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_ASSETS, 1), SHARD_OK);
-    EXPECT_EQ(ask(SHARD_IFACE_RENDER, 0), SHARD_OK);
+    EXPECT_EQ(ask(SHARD_IFACE_RENDER, 2), SHARD_OK);
+    EXPECT_EQ(ask(SHARD_IFACE_RENDER, 3), SHARD_E_NOT_FOUND);
     EXPECT_EQ(ask(SHARD_IFACE_DEBUG, 0), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_REFLECT, 0), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_NET, 0), SHARD_OK);
@@ -703,7 +769,7 @@ TEST_F(CAbiTest, RevisionInterfacesOffered)
     EXPECT_EQ(ask(SHARD_IFACE_EDITOR, 0), SHARD_E_NOT_FOUND);
     EXPECT_EQ(ask(SHARD_IFACE_RAGDOLL, 0), SHARD_OK);
     EXPECT_EQ(ask(SHARD_IFACE_RAGDOLL, 1), SHARD_E_NOT_FOUND);
-    EXPECT_EQ(SHARD_ABI_MINOR, 13);
+    EXPECT_EQ(SHARD_ABI_MINOR, 16);
 }
 
 TEST(CAbiAssets, ExistsOnlyLooksInsideTheProject)

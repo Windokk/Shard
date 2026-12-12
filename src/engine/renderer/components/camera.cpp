@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "camera.hpp"
 
 #include <algorithm>
@@ -106,35 +107,35 @@ namespace Shard::Engine::Objects::Components {
             float top   = orthoSize;
             float bottom= -top;
 
-            projection = glm::ortho(left, right, bottom, top, nearPlane, farPlane);
+            projection = Rendering::Depth::ViewOrtho(left, right, bottom, top, nearPlane, farPlane);
         }
         else
         {
-            projection = glm::perspective(
-                glm::radians(fov),
-                aspect,
-                nearPlane,
-                farPlane
-            );
+            projection = Rendering::Depth::ViewPerspective(glm::radians(fov), aspect, nearPlane, infiniteFarPlane ? 0.0f : farPlane);
         }
 
         cameraMatrix = projection * view;
     }
 
-    glm::vec3 Camera::ScreenToWorld(float X, float Y, float depth)
+    void Camera::ScreenRay(float x, float y, glm::vec3& origin, glm::vec3& direction) const
     {
-        float x = (2.0f * X) / width - 1.0f;
-        float y = 1.0f - (2.0f * Y) / height;
-        float z = 2.0f * depth - 1.0f;
+        const glm::vec2 ndc((2.0f * x) / float(std::max(width, 1)) - 1.0f, 1.0f - (2.0f * y) / float(std::max(height, 1)));
+        const glm::mat4 inverse = glm::inverse(projection * view);
 
-        glm::vec4 clip(x, y, z, 1.0f);
+        // Two points of the pixel's ray : on the near plane, and further. Not the far plane, which may be infinitely far.
+        const glm::vec4 nearPoint = inverse * glm::vec4(ndc, Rendering::Depth::kViewNear, 1.0f);
+        const glm::vec4 further = inverse * glm::vec4(ndc, 0.5f * Rendering::Depth::kViewNear, 1.0f);
+        origin = glm::vec3(nearPoint) / nearPoint.w;
+        const glm::vec3 along = glm::vec3(further) / further.w - origin;
+        direction = glm::dot(along, along) > 0.0f ? glm::normalize(along) : glm::vec3(0.0f, 0.0f, -1.0f);
+    }
 
-        glm::mat4 invVP = glm::inverse(projection * view);
-
-        glm::vec4 world = invVP * clip;
-        world /= world.w;
-
-        return glm::vec3(world);
+    glm::mat4 Camera::GetGizmoProjection() const
+    {
+        const float aspect = height != 0 ? float(width) / float(height) : 1.0f;
+        if (orthographic)
+            return glm::ortho(-orthoSize * aspect, orthoSize * aspect, -orthoSize, orthoSize, nearPlane, farPlane);
+        return glm::perspective(glm::radians(fov), aspect, nearPlane, farPlane);
     }
 
     void Camera::Deserialize(const json componentData)

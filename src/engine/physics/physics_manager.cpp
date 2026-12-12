@@ -323,7 +323,7 @@ namespace Shard::Engine::Physics {
 
         request.direction *= request.maxDistance;
 
-        JPH::RVec3 origin(request.origin.x, request.origin.y, request.origin.z);
+        const JPH::RVec3 origin = ToJolt(request.origin);
         JPH::Vec3 direction(request.direction.x, request.direction.y, request.direction.z);
 
         JPH::RRayCast ray(origin, direction);
@@ -344,7 +344,7 @@ namespace Shard::Engine::Physics {
             result.hitDistance = ioHit.mFraction * request.maxDistance;
 
             const JPH::RVec3 point = ray.GetPointOnRay(ioHit.mFraction);
-            result.point = glm::vec3(float(point.GetX()), float(point.GetY()), float(point.GetZ()));
+            result.point = ToGLMD(point);
             JPH::BodyLockRead lock(m_physicsSystem.GetBodyLockInterface(), ioHit.mBodyID);
             if (lock.Succeeded()) {
                 const JPH::Vec3 normal = lock.GetBody().GetWorldSpaceSurfaceNormal(ioHit.mSubShapeID2, point);

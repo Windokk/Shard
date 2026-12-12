@@ -115,7 +115,7 @@ namespace Shard {
 
     namespace detail {
         /// The names of the fields each script class registered, in the order of the registration (the index OnFieldChanged is told)
-        inline std::unordered_map<std::type_index, std::vector<std::string>>& ScriptFieldNames()
+        SHARD_SDK_LOCAL inline std::unordered_map<std::type_index, std::vector<std::string>>& ScriptFieldNames()
         {
             static std::unordered_map<std::type_index, std::vector<std::string>> names;
             return names;

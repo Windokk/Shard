@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "immediate_renderer.hpp"
 
 #include "engine/world/engine.hpp"
@@ -325,7 +326,7 @@ namespace Shard::Engine::Rendering {
 
         RenderView view;
         view.view = glm::lookAt(eye, center, glm::vec3(0.0f, 1.0f, 0.0f));
-        view.projection = glm::perspective(glm::radians(fovDegrees), aspect, distance * 0.01f, distance + radius * 2.0f + 1.0f);
+        view.projection = Depth::ViewPerspective(glm::radians(fovDegrees), aspect, distance * 0.01f, distance + radius * 2.0f + 1.0f);
         view.position = eye;
         view.orthographic = false;
         return view;

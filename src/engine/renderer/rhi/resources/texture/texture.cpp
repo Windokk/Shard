@@ -36,7 +36,8 @@ namespace Shard::Engine::Rendering{
         switch (format)
         {
             case TextureInternalFormat::RED:              return 1;
-            case TextureInternalFormat::R16F:              return 2;
+            case TextureInternalFormat::R16F:
+            case TextureInternalFormat::R16:               return 2;
             case TextureInternalFormat::R32F:              return 4;
             case TextureInternalFormat::RG:                return 2;
             case TextureInternalFormat::RG16F:             return 4;

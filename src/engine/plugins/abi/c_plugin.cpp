@@ -442,7 +442,7 @@ namespace Shard::Engine::Plugins {
                 { SHARD_IFACE_ACTORS, 1, 2, ActorsApi() },
                 { SHARD_IFACE_SCRIPTS, 1, 3, ScriptsApi() },
                 { SHARD_IFACE_INPUT, 1, 1, InputApi() },
-                { SHARD_IFACE_PHYSICS, 1, 1, PhysicsApi() },
+                { SHARD_IFACE_PHYSICS, 1, 3, PhysicsApi() },
                 { SHARD_IFACE_COLLISION, 1, 0, CollisionApi() },
                 { SHARD_IFACE_RAGDOLL, 1, 0, RagdollApi() },
                 { SHARD_IFACE_AUDIO, 1, 0, AudioApi() },
@@ -453,9 +453,9 @@ namespace Shard::Engine::Plugins {
                 { SHARD_IFACE_ASSETS, 1, 1, AssetsApi() },
                 { SHARD_IFACE_REFLECT, 1, 0, ReflectApi() },
                 { SHARD_IFACE_NET, 1, 0, NetApi() },
-                { SHARD_IFACE_RENDER, 1, 0, RenderApi() },
+                { SHARD_IFACE_RENDER, 1, 2, RenderApi() },
                 { SHARD_IFACE_DEBUG, 1, 0, DebugApi() },
-                { SHARD_IFACE_EDITOR, 1, 4, EditorApi() },
+                { SHARD_IFACE_EDITOR, 1, 5, EditorApi() },
                 // Experimental: major 0, only handed out for the exact minor
                 { SHARD_IFACE_EXPERIMENTAL_WORLD_ECS, 0, 1, WorldEcsApi() },
             };
@@ -615,6 +615,12 @@ namespace Shard::Engine::Plugins {
             return a;
         }();
         return &api;
+    }
+
+    const ShardHostApi* OpenCHost(PluginContext& ctx)
+    {
+        if (FindContext(ctx.Owner()) != &ctx) BindContext(ctx.Owner(), ctx);
+        return GetCHostApi();
     }
 
     std::string ValidateCPluginInfo(const ShardPluginInfo& info, uint32_t hostMinor)

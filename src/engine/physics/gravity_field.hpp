@@ -86,6 +86,9 @@ namespace Shard::Engine::Objects::Components
             FIELD(Editable, range=0.01f|10000000.0f, tooltip=Radius of the planet. The strength is the one of the surface)
             float radius = 10.0f;
 
+            FIELD(Editable, range=0.0f|10000000.0f, tooltip=Distance from the center to the poles along the Y axis of the actor. 0 or the same as the radius is a sphere. Smaller than the radius flattens the planet like the Earth, and gravity then points against the normal of the surface instead of at the center)
+            float polarRadius = 0.0f;
+
             FIELD(Editable, range=0.0f|10000000.0f, tooltip=Height above the surface to which the gravity reaches. 0 reaches everywhere)
             float reach = 0.0f;
 

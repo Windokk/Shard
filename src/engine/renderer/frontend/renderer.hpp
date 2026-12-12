@@ -22,6 +22,7 @@
 #include "engine/renderer/features/culling/occlusion_culling_manager.hpp"
 #include "engine/renderer/features/billboards/billboard_renderer.hpp"
 #include "engine/renderer/features/sprites/sprite_renderer.hpp"
+#include "engine/renderer/features/tiled_surface/tiled_surface_renderer.hpp"
 #include "engine/assets/project/project.hpp"
 
 #include "engine/renderer/rhi/gpu_memory.hpp"
@@ -133,6 +134,12 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<Shader> CreateShader(const std::string& vertexPath, const std::string& fragmentPath) override;
             std::shared_ptr<Framebuffer> CreateFramebuffer(const FramebufferSpecifications& specs) override;
             std::shared_ptr<Material> CreateMaterial(const std::shared_ptr<Shader>& shader, const std::shared_ptr<Pipeline>& pipeline) override;
+            std::shared_ptr<Texture2D> CreateTexture(const TextureSpecifications& specs, const void* pixels) override;
+            std::shared_ptr<Texture2DArray> CreateTextureArray(const TextureSpecifications& specs, uint32_t layers) override;
+            std::shared_ptr<StorageBuffer> CreateStorageBuffer(uint32_t bytes) override;
+            std::shared_ptr<ComputeShader> CreateComputeShader(const std::string& path) override;
+            std::shared_ptr<TiledSurface::ITiledSurface> CreateTiledSurface(const TiledSurface::TiledSurfaceDesc& desc) override { return m_TiledSurfaces.Create(desc); }
+            bool IsMainView() const override { return m_ViewStack.empty(); }
             glm::ivec2 GetViewportSize() const { return glm::ivec2(m_ViewportBuffer ? m_ViewportBuffer->GetWidth() : 0, m_ViewportBuffer ? m_ViewportBuffer->GetHeight() : 0); }
 
             void SetRenderPipeline(const std::string& name);
@@ -341,6 +348,7 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<LightCullingManager> m_LightCullingManager;
             BillboardRenderer m_BillboardRenderer;
             SpriteRenderer m_SpriteRenderer;
+            TiledSurface::TiledSurfaceRenderer m_TiledSurfaces;
             std::shared_ptr<OcclusionCullingManager> m_OcclusionCulling;
             std::atomic<bool> m_OcclusionCullingEnabled{true};
             int m_OcclusionPhase = 0;

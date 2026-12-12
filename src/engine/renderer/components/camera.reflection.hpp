@@ -11,13 +11,28 @@ inline FieldInfo Camera_farPlane_info = {
     offsetof(Shard::Engine::Objects::Components::Camera, farPlane),
     Editable,
     0, 0,
-    "Farthest distance that is rendered",
+    "Farthest distance that is rendered. With an infinite far plane it only bounds lights, shadows and fog",
     nullptr,
     nullptr,
     &CopyConstruct<float>,
     &Assign<float>,
     &Destroy<float>,
     &Equals<float>
+};
+
+inline FieldInfo Camera_infiniteFarPlane_info = {
+    "infiniteFarPlane",
+    TypeID::Bool,
+    offsetof(Shard::Engine::Objects::Components::Camera, infiniteFarPlane),
+    Editable,
+    0, 0,
+    "Render to any distance, for planets and very large worlds. Perspective only",
+    nullptr,
+    nullptr,
+    &CopyConstruct<bool>,
+    &Assign<bool>,
+    &Destroy<bool>,
+    &Equals<bool>
 };
 
 inline FieldInfo Camera_nearPlane_info = {
@@ -99,6 +114,7 @@ inline ClassDescriptor Shard::Engine::Objects::Components::Camera::descriptor = 
     "Camera",
     {
         &Camera_farPlane_info,
+        &Camera_infiniteFarPlane_info,
         &Camera_nearPlane_info,
         &Camera_orthographic_info,
         &Camera_frustumCulling_info,

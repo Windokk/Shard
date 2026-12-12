@@ -19,11 +19,11 @@ using namespace Shard::Engine::Objects;
 
 #include <iostream>
 
-Debugging::Level minDebugLevel = Debugging::Level::Log;
-std::string gameModuleLib = "";
-Shard::Engine::PluginStartupOptions pluginOptions;
+static auto MinDebugLevel = Debugging::Level::Log;
+static std::string GameModuleLib = "";
+static Shard::Engine::PluginStartupOptions PluginOptions;
 
-int maxFrames = -1;
+static int MaxFrames = -1;
 
 EngineCreationSettings ComputeEngineSettings(int argc, char* argv[]) {
     {
@@ -59,15 +59,15 @@ EngineCreationSettings ComputeEngineSettings(int argc, char* argv[]) {
         else if (strcmp(argv[i], "--debug") == 0 && i + 1 < argc) {
             std::string level = argv[++i];
             if (level == "log") {
-                minDebugLevel = Debugging::Level::Log;
+                MinDebugLevel = Debugging::Level::Log;
             } else if (level == "info") {
-                minDebugLevel = Debugging::Level::Info;
+                MinDebugLevel = Debugging::Level::Info;
             } else if (level == "warning") {
-                minDebugLevel = Debugging::Level::Warning;
+                MinDebugLevel = Debugging::Level::Warning;
             } else if (level == "error") {
-                minDebugLevel = Debugging::Level::Error;
+                MinDebugLevel = Debugging::Level::Error;
             } else if (level == "fatal") {
-                minDebugLevel = Debugging::Level::Fatal;
+                MinDebugLevel = Debugging::Level::Fatal;
             } else {
                 std::cerr << "Unknown debug level: " << level << ". Using default (Log).\n";
             }
@@ -76,12 +76,12 @@ EngineCreationSettings ComputeEngineSettings(int argc, char* argv[]) {
             settings.scriptFile = argv[++i];
         }
         else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            maxFrames = std::stoi(argv[++i]);
+            MaxFrames = std::stoi(argv[++i]);
         }
         else if (strcmp(argv[i], "--game") == 0 && i + 1 < argc) {
-            gameModuleLib = argv[++i];
+            GameModuleLib = argv[++i];
         }
-        else if (const int taken = ParsePluginArgument(argc, argv, i, pluginOptions); taken > 0) {
+        else if (const int taken = ParsePluginArgument(argc, argv, i, PluginOptions); taken > 0) {
             i += taken - 1;
         }
         else if(strcmp(argv[i], "--api") == 0 && i + 1 < argc){
@@ -122,13 +122,13 @@ int main(int argc, char* argv[]) {
 
     Debugging::SetLogger(&Debugging::Logger::GetInstance());
 
-    pluginOptions.host = Plugins::Host::Editor;
-    pluginOptions.gameModule = gameModuleLib;
-    pluginOptions.project = engineSettings.project;
-    pluginOptions.hotReload = true;
+    PluginOptions.host = Plugins::Host::Editor;
+    PluginOptions.gameModule = GameModuleLib;
+    PluginOptions.project = engineSettings.project;
+    PluginOptions.hotReload = true;
     // shard.editor must exist while plugins load (OnLoad adds menus, panels, gizmos). Widgets only run at draw time, so install the backend now and EnsureImGuiInitialized gives it the window later.
     Shard::Editor::GUI::InstallPluginUi(nullptr);
-    if (!StartPlugins(pluginOptions)) {
+    if (!StartPlugins(PluginOptions)) {
         early_crash();
     }
 
@@ -155,7 +155,7 @@ int main(int argc, char* argv[]) {
 
     int frames = 0;
     while (!Core::GetEngine().ShouldEnd()) {
-        if (maxFrames >= 0 && frames >= maxFrames) break;
+        if (MaxFrames >= 0 && frames >= MaxFrames) break;
         if (!Core::GetEngine().Run()) break;
         frames++;
 
@@ -169,7 +169,7 @@ int main(int argc, char* argv[]) {
     Core::GetEngine().Destroy();
     StopPlugins();
 
-    if (maxFrames >= 0) {
+    if (MaxFrames >= 0) {
         std::cout << "Rendered " << frames << " frames, shut down cleanly." << std::endl;
         return 0;
     }

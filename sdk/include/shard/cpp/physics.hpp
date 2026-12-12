@@ -30,8 +30,23 @@ namespace Shard {
         float distance = 0.f;       ///< from the origin along the ray ; for an overlap, how deep the shapes overlap
         ShardCollider collider = 0; ///< a collider of the plugin that was hit (ABI 1.7), 0 for the body of an actor
         uint64_t userData = 0;      ///< that collider's userData
-        uint32_t triangle = 0;      ///< a mesh collider : the index of the triangle
-        uint32_t box = 0;           ///< a box set : the index of the box
+        uint32_t triangle = 0;      ///< a mesh collider : the index of the triangle ; a height field : the index of the cell (z * (sampleCount - 1) + x)
+        uint32_t box = 0;           ///< a box set : the index of the box ; a height field : the material index of the cell
+    };
+
+    /// A position in the world at full precision : for worlds too large for a float
+    struct DVec3 { double x = 0., y = 0., z = 0.; };
+
+    /// A hit of the double precision queries (ABI 1.16) : the fields of RayHit, with the point at full precision
+    struct WorldHit {
+        Actor actor;
+        DVec3 point;
+        Vec3 normal;
+        float distance = 0.f;
+        ShardCollider collider = 0;
+        uint64_t userData = 0;
+        uint32_t triangle = 0;
+        uint32_t box = 0;
     };
 
     /// What a query looks at (ABI 1.7)
@@ -71,6 +86,15 @@ namespace Shard {
             d.boxCount = boxCount; d.boxes = boxes;
             return Make(d);
         }
+        /// A terrain tile : `sampleCount` x `sampleCount` heights (row after row, x fastest) in metres along the collider's +y axis, `spacing` metres apart,
+        /// centred on `position`. A height that is not finite is a hole. `cellMaterials` (optional, (sampleCount - 1)^2 bytes) gives each cell a material index that
+        /// a hit reports in `box`. Two bytes a sample in the physics world instead of ~30 for the same ground as a mesh. thread : any. (ABI 1.14)
+        static Collider Heightfield(const float* heights, uint32_t sampleCount, float spacing, const uint8_t* cellMaterials = nullptr, Vec3 position = {}, Quat rotation = {}, uint64_t userData = 0, Actor owner = Actor())
+        {
+            ShardColliderDesc d = Base(SHARD_COLLIDER_HEIGHTFIELD, position, rotation, userData, owner);
+            d.heights = heights; d.sampleCount = sampleCount; d.sampleSpacing = spacing; d.cellMaterials = cellMaterials;
+            return Make(d);
+        }
         explicit operator bool() const { return m_Handle != 0; }
         ShardCollider Handle() const { return m_Handle; }
         bool SetPose(Vec3 position, Quat rotation = {}) const
@@ -78,6 +102,13 @@ namespace Shard {
             const double p[3] = { position.x, position.y, position.z };
             const float q[4] = { rotation.x, rotation.y, rotation.z, rotation.w };
             return detail::PhysicsApi().collider_set_pose(detail::PluginHandle(), m_Handle, p, q) == SHARD_OK;
+        }
+        /// Replaces the ground of a height field collider (a tile was sculpted) : the same arguments as Heightfield
+        bool UpdateHeightfield(const float* heights, uint32_t sampleCount, float spacing, const uint8_t* cellMaterials = nullptr) const
+        {
+            ShardColliderDesc d = Base(SHARD_COLLIDER_HEIGHTFIELD, {}, {}, 0, Actor());
+            d.heights = heights; d.sampleCount = sampleCount; d.sampleSpacing = spacing; d.cellMaterials = cellMaterials;
+            return detail::PhysicsApi().collider_update(detail::PluginHandle(), m_Handle, &d) == SHARD_OK;
         }
         /// Replaces the geometry (a chunk was edited) with a new mesh
         bool UpdateMesh(const float* vertices, uint32_t vertexCount, const uint32_t* indices, uint32_t indexCount) const
@@ -199,7 +230,101 @@ namespace Shard {
             return Convert(hit);
         }
 
+        // ---- Double precision queries (ABI 1.16) ----
+        // The same queries for a world too large for a float : positions are DVec3. On a host without them they find nothing.
+
+        /// The first body the ray meets
+        static std::optional<WorldHit> RaycastWorld(DVec3 origin, Vec3 direction, float maxDistance, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            float d[3];
+            detail::ToArray(direction, d);
+            const double o[3] = { origin.x, origin.y, origin.z };
+            const Filter f(filter);
+            return One([&](ShardWorldHit* out) { return api && api->raycast_d(o, d, maxDistance, &f.raw, out) == SHARD_OK; });
+        }
+        /// Every body along the ray, nearest first
+        static std::vector<WorldHit> RaycastAllWorld(DVec3 origin, Vec3 direction, float maxDistance, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            float d[3];
+            detail::ToArray(direction, d);
+            const double o[3] = { origin.x, origin.y, origin.z };
+            const Filter f(filter);
+            return Many([&](ShardWorldHit* out, uint32_t capacity, uint32_t* count) { return api ? api->raycast_all_d(o, d, maxDistance, &f.raw, out, capacity, count) : SHARD_E_UNSUPPORTED; });
+        }
+        static std::vector<WorldHit> OverlapSphereWorld(DVec3 center, float radius, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            const double c[3] = { center.x, center.y, center.z };
+            const Filter f(filter);
+            return Many([&](ShardWorldHit* out, uint32_t capacity, uint32_t* count) { return api ? api->overlap_sphere_d(c, radius, &f.raw, out, capacity, count) : SHARD_E_UNSUPPORTED; });
+        }
+        static std::vector<WorldHit> OverlapBoxWorld(DVec3 center, Vec3 halfExtent, Quat rotation = {}, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            const double c[3] = { center.x, center.y, center.z };
+            float h[3], q[4] = { rotation.x, rotation.y, rotation.z, rotation.w };
+            detail::ToArray(halfExtent, h);
+            const Filter f(filter);
+            return Many([&](ShardWorldHit* out, uint32_t capacity, uint32_t* count) { return api ? api->overlap_box_d(c, h, q, &f.raw, out, capacity, count) : SHARD_E_UNSUPPORTED; });
+        }
+        static std::vector<WorldHit> OverlapCapsuleWorld(DVec3 from, DVec3 to, float radius, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            const double a[3] = { from.x, from.y, from.z }, b[3] = { to.x, to.y, to.z };
+            const Filter f(filter);
+            return Many([&](ShardWorldHit* out, uint32_t capacity, uint32_t* count) { return api ? api->overlap_capsule_d(a, b, radius, &f.raw, out, capacity, count) : SHARD_E_UNSUPPORTED; });
+        }
+        static std::optional<WorldHit> SweepSphereWorld(DVec3 origin, float radius, Vec3 direction, float maxDistance, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            float d[3];
+            detail::ToArray(direction, d);
+            const double o[3] = { origin.x, origin.y, origin.z };
+            const Filter f(filter);
+            return One([&](ShardWorldHit* out) { return api && api->sweep_sphere_d(o, radius, d, maxDistance, &f.raw, out) == SHARD_OK; });
+        }
+        static std::optional<WorldHit> SweepBoxWorld(DVec3 origin, Vec3 halfExtent, Quat rotation, Vec3 direction, float maxDistance, const QueryFilter& filter = {})
+        {
+            const ShardPhysicsApi* api = WorldQueries();
+            float h[3], d[3], q[4] = { rotation.x, rotation.y, rotation.z, rotation.w };
+            detail::ToArray(halfExtent, h);
+            detail::ToArray(direction, d);
+            const double o[3] = { origin.x, origin.y, origin.z };
+            const Filter f(filter);
+            return One([&](ShardWorldHit* out) { return api && api->sweep_box_d(o, h, q, d, maxDistance, &f.raw, out) == SHARD_OK; });
+        }
+
     private:
+        static const ShardPhysicsApi* WorldQueries() { return detail::Interface<ShardPhysicsApi>(SHARD_IFACE_PHYSICS, 3); }
+        static WorldHit Convert(const ShardWorldHit& hit)
+        {
+            WorldHit out{ Actor(hit.actor), { hit.point[0], hit.point[1], hit.point[2] }, detail::FromArray(hit.normal), hit.distance };
+            out.collider = hit.collider; out.userData = hit.userData; out.triangle = hit.triangle; out.box = hit.box;
+            return out;
+        }
+        template <typename Call>
+        static std::optional<WorldHit> One(Call&& call)
+        {
+            ShardWorldHit hit{};
+            hit.structSize = sizeof(ShardWorldHit);
+            if (!call(&hit)) return std::nullopt;
+            return Convert(hit);
+        }
+        template <typename Call>
+        static std::vector<WorldHit> Many(Call&& call)
+        {
+            std::vector<WorldHit> out;
+            uint32_t count = 0;
+            if (call(nullptr, 0u, &count) != SHARD_OK || count == 0) return out;
+            std::vector<ShardWorldHit> raw(count);
+            for (ShardWorldHit& r : raw) r.structSize = sizeof(ShardWorldHit);
+            if (call(raw.data(), count, &count) != SHARD_OK) return out;
+            for (uint32_t i = 0; i < count && i < raw.size(); ++i) out.push_back(Convert(raw[i]));
+            return out;
+        }
+
         // The ABI filter over a QueryFilter (the tag text must outlive the call)
         struct Filter {
             explicit Filter(const QueryFilter& q) : tag(q.tag), asProfile(q.asProfile)

@@ -80,6 +80,9 @@ namespace {
             pm().OnEngineSystemsReady(&context, &scheduler, &events);
             pm().OnEngineInitialized();
             ASSERT_EQ(Rec()->state, PluginState::Enabled) << Rec()->error;
+            // The native module stays loaded from one test to the next, and its counters with it (a sandboxed one has no such export)
+            if (auto reset = Rec()->library.Symbol<void (*)()>("game_reset"))
+                reset();
             world = std::make_shared<Worlds::World>("w", Filesystem::Path("w.world"));
             context.worlds.LoadWorld(world);
         }

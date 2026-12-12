@@ -22,22 +22,19 @@ namespace Shard::Editor::Core {
 
         void Read(const json& object, const char* key, bool& value)
         {
-            auto it = object.find(key);
-            if(it != object.end() && it->is_boolean())
+            if(const auto it = object.find(key); it != object.end() && it->is_boolean())
                 value = it->get<bool>();
         }
 
         void Read(const json& object, const char* key, float& value, float min, float max)
         {
-            auto it = object.find(key);
-            if(it != object.end() && it->is_number())
+            if(const auto it = object.find(key); it != object.end() && it->is_number())
                 value = std::clamp(it->get<float>(), min, max);
         }
 
         void Read(const json& object, const char* key, int& value, int min, int max)
         {
-            auto it = object.find(key);
-            if(it != object.end() && it->is_number_integer())
+            if(const auto it = object.find(key); it != object.end() && it->is_number_integer())
                 value = std::clamp(it->get<int>(), min, max);
         }
 
@@ -54,7 +51,7 @@ namespace Shard::Editor::Core {
         const json& Section(const json& data, const char* key)
         {
             static const json empty = json::object();
-            auto it = data.find(key);
+            const auto it = data.find(key);
             return (it != data.end() && it->is_object()) ? *it : empty;
         }
     }

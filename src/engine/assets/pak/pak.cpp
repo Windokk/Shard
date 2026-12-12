@@ -1,3 +1,4 @@
+#include "engine/platform/filesystem/data_folder.hpp"
 #include "engine/assets/pak/pak.hpp"
 
 #include <algorithm>
@@ -204,13 +205,18 @@ namespace Shard::Engine::Pak {
         return true;
     }
 
-    size_t PakWriter::AddFolder(const std::string& folder, const std::string& prefix, std::vector<std::string>* skipped)
+    size_t PakWriter::AddFolder(const std::string& folder, const std::string& prefix, std::vector<std::string>* skipped, std::vector<std::string>* dataFolders)
     {
         std::error_code ec;
         if (!fs::is_directory(folder, ec)) return 0;
         size_t added = 0;
         for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
             if (ec) break;
+            if (it->is_directory(ec) && Core::Platform::DataFolder::IsDataFolder(it->path())) {
+                it.disable_recursion_pending();
+                if (dataFolders) dataFolders->push_back(fs::relative(it->path(), folder, ec).generic_string());
+                continue;
+            }
             if (!it->is_regular_file(ec)) continue;
             std::string rel = fs::relative(it->path(), folder, ec).generic_string();
             if (!prefix.empty()) rel = NormalizePath(prefix) + "/" + rel;

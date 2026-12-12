@@ -33,15 +33,15 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 | [`shard_audio.h`](#shard_audioh) | `shard.audio` 1.0 | sounds |
 | [`shard_collision.h`](#shard_collisionh) | `shard.collision` 1.0 | collision profiles, overlap and hit events, temporary changes and the reason two actors do or do not collide |
 | [`shard_debug.h`](#shard_debugh) | `shard.debug` 1.0 | drawing for the developer, in the world, from anywhere : a navigation mesh, the path an agent follows, a field of view, a voxel chunk's bounds, a bone, a network ghost, the node a graph is running |
-| [`shard_editor.h`](#shard_editorh) | `shard.editor` 1.4 | the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets |
+| [`shard_editor.h`](#shard_editorh) | `shard.editor` 1.5 | the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets |
 | [`shard_experimental.h`](#shard_experimentalh) | `shard.experimental.world_ecs` 0.1 | the engine's entities from the main thread, outside the systems |
 | [`shard_input.h`](#shard_inputh) | `shard.input` 1.1 | keyboard, mouse and gamepads, polled ; and the window system's events, in order |
 | [`shard_jobs.h`](#shard_jobsh) | `shard.jobs` 1.0 | the engine's worker threads, for a plugin's own work |
 | [`shard_net.h`](#shard_neth) | `shard.net` 1.0 | UDP and TCP sockets, for the networking a game builds itself |
-| [`shard_physics.h`](#shard_physicsh) | `shard.physics` 1.1 | the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself |
+| [`shard_physics.h`](#shard_physicsh) | `shard.physics` 1.3 | the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself |
 | [`shard_ragdoll.h`](#shard_ragdollh) | `shard.ragdoll` 1.0 | bodies joined by limited joints, made by a plugin : a character that falls, a hanging chain, a creature whose animation is driven by motors |
 | [`shard_reflect.h`](#shard_reflecth) | `shard.reflect` 1.0 | what exists in the engine and in the other plugins, described at run time ; and functions plugins offer to be called by name |
-| [`shard_render.h`](#shard_renderh) | `shard.render` 1.0 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
+| [`shard_render.h`](#shard_renderh) | `shard.render` 1.2 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
 | [`shard_scripts.h`](#shard_scriptsh) | `shard.scripts` 1.3 | scripts, the components that carry a plugin's gameplay code |
 | [`shard_time.h`](#shard_timeh) | `shard.time` 1.0 | the simulation's clock, and a fingerprint of its state |
 | [`shard_timers.h`](#shard_timersh) | `shard.timers` 1.0 | delays, repeating timers and coroutines, run by the simulation |
@@ -66,7 +66,7 @@ Changing a struct without bumping `SHARD_ABI_MINOR` is a bug : `tests/plugins/ab
 | | Value | |
 |---|---|---|
 | `SHARD_ABI_MAJOR` | `1` |  |
-| `SHARD_ABI_MINOR` | `13` |  |
+| `SHARD_ABI_MINOR` | `16` |  |
 
 Calling convention of every function pointer in the tables. Empty on `x86_64` and arm64.
 
@@ -441,14 +441,18 @@ Field flags. Without any, a field is saved and editable in the inspector.
 |---|---|---|
 | `SHARD_FIELD_RUNTIME` | `1u` | runtime state : shown by the inspector, read only, not saved |
 | `SHARD_FIELD_PRIVATE` | `2u` | neither shown nor saved : the block keeps it, nothing else sees it (not for a string : use a blob) |
-| `SHARD_FIELD_ACCESSOR` | `4u` | a `SHARD_FIELD_STRING` of a script that is not a handle : the plugin's own string at that offset, read and writt |
+| `SHARD_FIELD_ACCESSOR` | `4u` | a `SHARD_FIELD_STRING` of a script that is not a handle : the plugin's own string at that offset, read and written by the script's `text_get` and `text_set` callbacks (`shard_scripts.h`) instead of a blob (1.5) |
+| `SHARD_HINT_ASSET_LIST` | `1u` | `ShardFieldHint::flags` : the text is a list of files, separated by ';' (1.5) |
+
+#### ShardFieldHint
+
+What the inspector accepts in a `SHARD_FIELD_STRING` (1.5) : the files of the project dropped on it, by name. `assets` lists the extensions it takes, separated by ';' (`".fbx;.glb"`) ; a project file with another extension is refused. With `SHARD_HINT_ASSET_LIST` a drop is added to the list, else it replaces the text. Hints go with the description of the type, next to the fields they are about.
 
 ```c
-* by the script's text_get and text_set callbacks (shard_scripts.h) instead of a blob (1.5) */ #define SHARD_HINT_ASSET_LIST 1u typedef struct ShardFieldHint { uint32_t structSize;
+uint32_t structSize;
 uint32_t flags;    // SHARD_HINT_*
 ShardStr field;    // a SHARD_FIELD_STRING of the type
 ShardStr assets;
-} ShardFieldHint;
 ```
 
 #### ShardFieldDesc
@@ -1810,7 +1814,7 @@ void clear(void);
 
 ### shard_editor.h
 
-Interface `"shard.editor"` 1.4 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
+Interface `"shard.editor"` 1.5 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
 
 ImGui has no stable ABI, so a plugin does not draw with it : it adds a panel and draws the contents with the widgets of `ShardUiApi`, which the editor implements with its own ImGui. The panel is a window of the editor's Window menu (hidden until the user opens it). Its draw function runs every frame while the window is open, on the editor's main thread, and may call the widgets then and only then. The same widgets draw an inspector (below a component in the Properties panel) ; `ShardGizmoApi` draws over the viewport.
 
@@ -1825,6 +1829,8 @@ Widgets that take a value change it in place and return `SHARD_TRUE` on the fram
 1.3 added to `ShardEditorApi` (from `add_actor_template` on) : entries of the Create menus, of the content browser's and the world tree's context menus.
 
 1.4 added to `ShardEditorApi` (from `add_drop_handler` on) : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content browser or the Properties panel), and custom asset editors (a window the editor manages for each open asset of a plugin's extension, with a dirty mark, Ctrl+S and close handling).
+
+1.5 added to `ShardEditorApi` (from `add_viewport_tool` on) : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons, wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers.
 
 | | Value | |
 |---|---|---|
@@ -2250,6 +2256,85 @@ ShardAssetEditorEventFn on_save;    // optional : Ctrl+S in the window, or "Save
 void* user;
 ```
 
+Viewport tools (1.5) : a mode of the viewport where the mouse belongs to a plugin (a brush, a path drawer, a measuring tape), chosen with a toggle button of the viewport's toolbar. One tool is active at a time.
+
+| | Value | |
+|---|---|---|
+| `SHARD_VIEWPORT_BUTTON_LEFT` | `1u` |  |
+| `SHARD_VIEWPORT_BUTTON_RIGHT` | `2u` |  |
+| `SHARD_VIEWPORT_BUTTON_MIDDLE` | `4u` |  |
+| `SHARD_VIEWPORT_MOD_CTRL` | `1u` |  |
+| `SHARD_VIEWPORT_MOD_SHIFT` | `2u` |  |
+| `SHARD_VIEWPORT_MOD_ALT` | `4u` |  |
+
+#### ShardViewportInput
+
+What a viewport tool is told about the mouse each editor frame while it is active. Valid for the call. The camera's own controls stay : the right button looks around (with W A S D) while a tool is active, so the left button, the wheel and the modifiers are the tool's.
+
+```c
+uint32_t structSize;
+```
+
+Non zero when the cursor is over the viewport image and nothing else (a window, a menu, a gizmo) is over it. `pressed` only reports a press that began while hovered ; `buttons` and `released` follow a stroke that left the image, so that it ends cleanly.
+
+```c
+uint32_t hovered;
+```
+
+The ray under the cursor, in world space : the camera's position (double : at planet scale a float is a metre off) and a unit direction. In the root reference frame, the one the physics queries use.
+
+```c
+double ray_origin[3];
+float ray_direction[3];
+float mouse[2];    // pixels, from the top left of the viewport image
+float mouse_delta[2];    // pixels moved since the previous frame
+float viewport_size[2];    // pixels
+float scroll;    // wheel ticks this frame, positive away from the user
+uint32_t buttons;    // SHARD_VIEWPORT_BUTTON_* held
+uint32_t pressed;    // went down this frame
+uint32_t released;    // went up this frame
+uint32_t modifiers;    // SHARD_VIEWPORT_MOD_* held
+float delta_time;    // seconds since the previous editor frame
+float reserved;
+```
+
+Returned by `ShardViewportInputFn`
+
+| | Value | |
+|---|---|---|
+| `SHARD_VIEWPORT_PASS` | `0u` | the tool did nothing with the input : a click on an actor still selects it |
+| `SHARD_VIEWPORT_CONSUMED` | `1u` | the tool used it (a stroke began or goes on) : the editor does not select, box select or scroll |
+
+Each editor frame while the tool is active (the editor view only : not in play mode), hovered or not. Return `SHARD_VIEWPORT_*`.
+
+```c
+typedef uint32_t (*ShardViewportInputFn)(void* user, const ShardViewportInput* input);
+```
+
+After the input of the frame, to draw the tool's cursor and what it affects (the brush's circle on the ground) over the viewport with `gizmo`.
+
+```c
+typedef void (*ShardViewportDrawFn)(void* user, const ShardGizmoApi* gizmo, const ShardViewportInput* input);
+```
+
+The tool was switched on or off (by its button, by another tool, or by `set_viewport_tool_active`). Off also ends a stroke the tool had begun.
+
+```c
+typedef void (*ShardViewportActiveFn)(void* user, int32_t active);
+```
+
+#### ShardViewportToolDesc
+
+```c
+uint32_t structSize;
+ShardStr name;    // the label of the toolbar button, unique among this plugin's tools
+ShardStr tooltip;    // shown when the button is hovered, may be empty
+ShardViewportInputFn input;    // required
+ShardViewportDrawFn draw;    // optional
+ShardViewportActiveFn on_active;    // optional
+void* user;
+```
+
 | | Value | |
 |---|---|---|
 | `SHARD_EDITOR_NOTIFY_INFO` | `0` |  |
@@ -2384,6 +2469,20 @@ Opens (or focuses) the window of the asset editor registered for that path's ext
 
 ```c
 ShardResult open_asset_editor(ShardPluginCtx ctx, ShardStr path);
+```
+
+**1.5 : thread : main**
+
+A viewport tool (see `ShardViewportToolDesc`) : adds a toggle button to the viewport's toolbar. `SHARD_E_INVALID_ARG` : no name or no `input`, `SHARD_E_ALREADY_EXISTS` : this plugin has a tool of that name.
+
+```c
+ShardResult add_viewport_tool(ShardPluginCtx ctx, const ShardViewportToolDesc* desc);
+```
+
+Switches one of this plugin's tools on (the active one, if any, is switched off first) or off, as its button does. Takes effect on the next editor frame. `SHARD_E_NOT_FOUND` : no such tool.
+
+```c
+ShardResult set_viewport_tool_active(ShardPluginCtx ctx, ShardStr name, int32_t active);
 ```
 
 ### shard_experimental.h
@@ -2904,11 +3003,15 @@ ShardResult poll(ShardPluginCtx ctx);
 
 ### shard_physics.h
 
-Interface `"shard.physics"` 1.1 : the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself.
+Interface `"shard.physics"` 1.3 : the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself.
 
 A body is the engine's `"physics_body"` component of an actor (add it with `shard.actors`' `add_component`, its shape and mass are fields of the component). These functions move and push the body of an actor : its handle is the actor's. Positions, directions and velocities are in the world, in the units of the project (one unit is one metre unless the project says otherwise), forces in newtons and impulses in newton seconds. Contacts are not asked for here : a script is told about them (on\_contact\_\* in `shard_scripts.h`).
 
 1.1 added, from `raycast_all` on : queries that return every hit (rays, overlaps of a sphere, a box and a capsule, sphere and box sweeps) with a filter (layers, an actor to ignore, a tag), and colliders the plugin builds from triangles or boxes (a voxel chunk, a navigation obstacle, a heightfield cut into a mesh) that exist in the physics world without an actor. A hit on one of them reports its `collider` and `userData`.
+
+1.2 added `SHARD_COLLIDER_HEIGHTFIELD` : a regular grid of heights (a terrain tile) stored as 2 bytes a sample instead of the ~30 a mesh needs, with holes and a material index per cell, that Jolt ray casts and contacts walk with its min / max blocks. The fields it reads sit at the end of `ShardColliderDesc`, so a plugin built for 1.1 keeps working.
+
+1.3 added the double precision queries, the `*_d` functions : the same queries with positions given and reported as doubles, for a world too large for a float (at the radius of the Earth two neighbouring floats are half a metre apart). Prefer them ; the float ones are the same queries, rounded.
 
 thread : script (`shard_actors.h` says where that is). `SHARD_E_NOT_FOUND` : the actor has no physics body, or it has no live body yet. `SHARD_E_UNSUPPORTED` : this host has no physics (an offline tool).
 
@@ -2943,8 +3046,25 @@ float distance;    // from the origin along the ray ; for an overlap, how deep t
 ```c
 ShardCollider collider;    // the plugin collider that was hit, 0 for the body of an actor
 uint64_t userData;    // that collider's userData
-uint32_t triangle;    // a mesh collider : the index of the triangle (its first index is 3 * triangle), otherwise 0
-uint32_t box;    // a box set : the index of the box, otherwise 0
+uint32_t triangle;    // a mesh collider : the index of the triangle (its first index is 3 * triangle) ; a heightfield : the index of the cell (z * (sampleCount - 1) + x), otherwise 0
+uint32_t box;    // a box set : the index of the box ; a heightfield : the material index of the cell (ShardColliderDesc::cellMaterials), otherwise 0
+```
+
+#### ShardWorldHit
+
+1.3 : a hit of the double precision queries (the `*_d` functions), with the meaning of the fields of `ShardRayHit`. Set structSize to sizeof(`ShardWorldHit`) before the call. In an array, set it in every element : the elements are out[0].structSize bytes apart, which is how a plugin built before a field was added keeps working.
+
+```c
+uint32_t structSize;
+uint32_t reserved;
+ShardActor actor;
+double point[3];    // where, in the world, at full precision
+float normal[3];
+float distance;
+ShardCollider collider;
+uint64_t userData;
+uint32_t triangle;
+uint32_t box;
 ```
 
 | | Value | |
@@ -2984,6 +3104,7 @@ A collider built from geometry. Static : it never moves by itself (`collider_set
 |---|---|---|
 | `SHARD_COLLIDER_MESH` | `1u` | triangles : `vertices` (xyz) and `indices` (triangle list). Hollow : a body inside it falls out. |
 | `SHARD_COLLIDER_BOXES` | `2u` | a union of boxes aligned on the collider's axes : `boxes`, 6 floats each (centre xyz, half extent xyz) |
+| `SHARD_COLLIDER_HEIGHTFIELD` | `3u` | 1.2 : a square grid of heights : `heights`, `sampleCount`, `sampleSpacing`, and optionally `cellMaterials`. The grid lies in the collider's local x / z plane, centred on its origin, and a height is a distance along the local +y axis. Solid below the surface, so a body inside it is pushed up (unlike a mesh, which is hollow). |
 
 #### ShardColliderDesc
 
@@ -3003,6 +3124,17 @@ float friction;    // 0.5 is the usual
 float restitution;
 double position[3];    // the pose in the world
 float rotation[4];    // quaternion x, y, z, w
+```
+
+**1.2 : HEIGHTFIELD. A function reads these only when structSize covers them, so a plugin built for 1.1 never sets them.**
+
+```c
+const float* heights;    // sampleCount * sampleCount samples, row after row (x runs fastest), in metres along the local +y axis. A sample that is not finite is a hole : no cell touching it collides.
+const uint8_t* cellMaterials;    // optional : (sampleCount - 1)^2 material indices, one per cell, reported in the `box` of a hit. NULL : every cell is material 0.
+uint32_t sampleCount;    // samples along a side, 8 to 16383. A tile of N cells has N + 1 samples.
+uint32_t reserved2;    // 0
+float sampleSpacing;    // metres between two neighbouring samples, along x and z. The grid is (sampleCount - 1) * sampleSpacing metres wide.
+float reserved3;    // 0
 ```
 
 #### ShardPhysicsApi
@@ -3105,6 +3237,22 @@ Replaces its geometry, keeping the handle and the pose (a voxel chunk was edited
 ```c
 ShardResult collider_update(ShardPluginCtx ctx, ShardCollider collider, const ShardColliderDesc* desc);
 ShardResult collider_destroy(ShardPluginCtx ctx, ShardCollider collider);
+```
+
+**1.3 : double precision queries**
+
+Positions in the world are doubles ; directions, sizes, rotations and distances stay floats. Everything else is as in the float query of the same name, and the results are identical near the origin. thread : script
+
+The first body a ray meets, with a filter (NULL : everything). `SHARD_E_NOT_FOUND` : nothing within `max_distance`.
+
+```c
+ShardResult raycast_d(const double origin[3], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
+ShardResult raycast_all_d(const double origin[3], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+ShardResult overlap_sphere_d(const double center[3], float radius, const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+ShardResult overlap_box_d(const double center[3], const float half_extent[3], const float rotation[4], const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+ShardResult overlap_capsule_d(const double from[3], const double to[3], float radius, const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+ShardResult sweep_sphere_d(const double origin[3], float radius, const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
+ShardResult sweep_box_d(const double origin[3], const float half_extent[3], const float rotation[4], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
 ```
 
 ### shard_ragdoll.h
@@ -3471,7 +3619,7 @@ ShardResult function_call(ShardPluginCtx ctx, ShardStr name, const ShardValue* a
 
 ### shard_render.h
 
-Interface `"shard.render"` 1.0 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
+Interface `"shard.render"` 1.2 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
 
 The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer RESOURCES (a mesh, a texture, a material), and RETAINED things that use them (a render object, a batch of sprites, an overlay), which the host copies into each frame's snapshot. Nothing here draws `"now"` : a call records, the frame draws. The GPU work happens on the render thread ; the plugin never waits for it, and a handle can be used at once even if its upload is not done (what is not uploaded yet is not drawn).
 
@@ -3571,8 +3719,9 @@ const void* vertices;    // vertexCount vertices in the mesh's layout. Copied.
 | `SHARD_TEXTURE_R16F` | `4u` |  |
 | `SHARD_TEXTURE_RGBA16F` | `5u` |  |
 | `SHARD_TEXTURE_R32F` | `6u` |  |
+| `SHARD_TEXTURE_R16` | `7u` | 1.1 : one 16 bit unsigned normalized channel (`uint16_t` texels, 0..65535 reads as 0..1) : heights and masks that 8 bits cannot hold and a float wastes memory on |
 | `SHARD_TEXTURE_SRGB` | `0x01u` | RGBA8 only : the colours are in the sRGB curve (an albedo, a UI image), the GPU converts when sampling |
-| `SHARD_TEXTURE_MIPS` | `0x02u` | a mip chain is generated (and regenerated by `update_texture`) |
+| `SHARD_TEXTURE_MIPS` | `0x02u` | a mip chain is generated (and regenerated by `update_texture` ; an array rebuilds it for all its layers once a frame, so leave the flag off an array that is written every frame) |
 | `SHARD_TEXTURE_NEAREST` | `0x04u` | no filtering : pixel art, a voxel atlas |
 | `SHARD_TEXTURE_CLAMP` | `0x08u` | clamp to the edge instead of repeating |
 | `SHARD_TEXTURE_RENDER_TARGET` | `0x10u` | an overlay can draw into it (`add_overlay` with this target), and a material can sample it |
@@ -3582,7 +3731,7 @@ const void* vertices;    // vertexCount vertices in the mesh's layout. Copied.
 ```c
 uint32_t structSize;
 uint32_t width, height;
-uint32_t layers;    // 0 or 1 : a 2D texture ; more : a 2D array of that many layers (a voxel atlas) -- SHARD_E_UNSUPPORTED on a host that has no texture arrays (this one) : use one big 2D atlas
+uint32_t layers;    // 0 or 1 : a 2D texture ; more : a 2D array of that many layers (up to 2048, a voxel atlas, a bank of terrain materials), sampled by a material whose shader declares a sampler2DArray. Sprites, the overlay and SHARD_TEXTURE_RENDER_TARGET need a 2D texture. SHARD_E_UNSUPPORTED from a host older than 1.16. SHARD_E_OUT_OF_MEMORY : over 2 GiB.
 uint32_t format;    // SHARD_TEXTURE_R8...
 uint32_t flags;    // SHARD_TEXTURE_*
 const void* pixels;    // NULL : zeroes (transparent black). Otherwise width * height * layers texels, rows from the top, copied before returning.
@@ -3818,7 +3967,14 @@ float nearPlane, farPlane;
 double position[3];
 float rotation[4];    // quaternion x, y, z, w
 float view[16];    // relative to `position` : positions are brought to the camera before they are multiplied, so a large world keeps its precision
+```
+
+Column-major. Clip z is in [0, w] on every backend and depth is REVERSED : 1 at the near plane, 0 at the far plane, or at infinity when infiniteFarPlane is set. A depth buffer of the view holds this z, 0 where nothing was drawn ; the distance along the view axis of a depth `d` of a perspective camera is projection[14] / (d + projection[10]).
+
+```c
 float projection[16];
+int32_t infiniteFarPlane;    // since 1.16 : the projection has no far plane (farPlane still bounds lights, shadows and fog)
+int32_t reserved;
 ```
 
 #### ShardRenderApi
@@ -5743,6 +5899,45 @@ std::function<void(std::string_view)> onClose;
 std::function<void(std::string_view)> onSave;
 ```
 
+#### `ViewportInput`
+
+What a viewport tool is told each editor frame while it is active (`ShardViewportInput`, with the types of this header)
+
+```cpp
+/// the cursor is over the viewport image and nothing else is
+bool hovered = false;
+double rayOrigin[3] = {};
+/// unit
+Vec3 rayDirection;
+float mouse[2] = {};
+float mouseDelta[2] = {};
+float viewport[2] = {};
+/// wheel ticks this frame
+float scroll = 0.f;
+/// ViewportInput::Left | Right | Middle
+uint32_t buttons = 0, pressed = 0, released = 0;
+/// Ctrl | Shift | Alt
+uint32_t modifiers = 0;
+float deltaTime = 0.f;
+static constexpr uint32_t Left = SHARD_VIEWPORT_BUTTON_LEFT, Right = SHARD_VIEWPORT_BUTTON_RIGHT, Middle = SHARD_VIEWPORT_BUTTON_MIDDLE;
+static constexpr uint32_t Ctrl = SHARD_VIEWPORT_MOD_CTRL, Shift = SHARD_VIEWPORT_MOD_SHIFT, Alt = SHARD_VIEWPORT_MOD_ALT;
+```
+
+#### `ViewportTool`
+
+A mode of the viewport where the mouse is the plugin's : the editor adds a toggle button named `name` to the viewport's toolbar
+
+```cpp
+std::string name;
+std::string tooltip;
+/// Each frame while active. Return true when the input was used (a stroke) : the editor then does not select, box select or scroll with it.
+std::function<bool(const ViewportInput&)> input;
+/// optional : the tool's cursor, drawn over the viewport
+std::function<void(Gizmo&, const ViewportInput&)> draw;
+/// optional : switched on or off (off ends a stroke)
+std::function<void(bool)> onActive;
+```
+
 #### `Editor`
 
 ```cpp
@@ -5793,6 +5988,11 @@ bool AddAssetEditor(const std::string& extension, AssetEditor editor) const;
 bool SetAssetEditorDirty(std::string_view path, bool dirty) const;
 /// Opens (or focuses) the editor window of that asset, as a double click does. False when no asset editor handles its extension.
 bool OpenAssetEditor(std::string_view path) const;
+/// Adds a viewport tool (a brush, a path drawer) : a toggle button in the toolbar, and while it is active the mouse goes to `tool.input`
+/// with a ray under the cursor. The camera keeps the right button and W A S D. False outside the editor, before 1.5, without `input`, or when this plugin has a tool of that name.
+bool AddViewportTool(ViewportTool tool) const;
+/// Switches one of this plugin's viewport tools on or off, as its button does (the change lands on the next editor frame)
+bool SetViewportToolActive(const std::string& name, bool active) const;
 ```
 
 ```cpp
@@ -6392,6 +6592,22 @@ Vec3 Right() const;
 Vec3 Up() const;
 ```
 
+### shard/cpp/native.hpp
+
+Shard C++ SDK : the wrappers inside a C++ plugin (`"abi"`: `"cpp"`), one that is compiled against the engine's own headers. The engine hands such a plugin the same table as a C plugin (`PluginContext::CHost`), so what has no C++ counterpart in the engine is used through the SDK : colliders, undo entries, viewport tools, instance batches... From the engine side, one call does it :
+
+```cpp
+#include "engine/plugins/sdk.hpp"
+void OnLoad(PluginContext& ctx) override { Shard::Engine::Plugins::AttachSdk(ctx); }
+```
+
+Then `Shard::Collider::Heightfield`(...), `Shard::Editor`(`ShardPluginCtx`(ctx.`Owner()`)).PushUndo(...) and the rest work as in a C plugin.
+
+```cpp
+/// Points the wrappers of this library at the host. Call it in OnLoad, before any of them : it drops what an earlier load of the plugin kept.
+SHARD_SDK_LOCAL inline void Attach(const ShardHostApi* host, ShardPluginCtx ctx)
+```
+
 ### shard/cpp/net.hpp
 
 Shard C++ SDK : UDP and TCP sockets, for the networking a game builds itself (`shard_net.h`).
@@ -6517,9 +6733,32 @@ float distance = 0.f;
 ShardCollider collider = 0;
 /// that collider's userData
 uint64_t userData = 0;
-/// a mesh collider : the index of the triangle
+/// a mesh collider : the index of the triangle ; a height field : the index of the cell (z * (sampleCount - 1) + x)
 uint32_t triangle = 0;
-/// a box set : the index of the box
+/// a box set : the index of the box ; a height field : the material index of the cell
+uint32_t box = 0;
+```
+
+#### `DVec3`
+
+A position in the world at full precision : for worlds too large for a float
+
+```cpp
+double x = 0., y = 0., z = 0.;
+```
+
+#### `WorldHit`
+
+A hit of the double precision queries (ABI 1.16) : the fields of RayHit, with the point at full precision
+
+```cpp
+Actor actor;
+DVec3 point;
+Vec3 normal;
+float distance = 0.f;
+ShardCollider collider = 0;
+uint64_t userData = 0;
+uint32_t triangle = 0;
 uint32_t box = 0;
 ```
 
@@ -6556,9 +6795,15 @@ Collider& operator=(const Collider&) = delete;
 static Collider Mesh(const float* vertices, uint32_t vertexCount, const uint32_t* indices, uint32_t indexCount, Vec3 position = {}, Quat rotation = {}, uint64_t userData = 0, Actor owner = Actor());
 /// A union of boxes aligned on the collider axes : 6 floats each (centre xyz, half extent xyz)
 static Collider Boxes(const float* boxes, uint32_t boxCount, Vec3 position = {}, Quat rotation = {}, uint64_t userData = 0, Actor owner = Actor());
+/// A terrain tile : `sampleCount` x `sampleCount` heights (row after row, x fastest) in metres along the collider's +y axis, `spacing` metres apart,
+/// centred on `position`. A height that is not finite is a hole. `cellMaterials` (optional, (sampleCount - 1)^2 bytes) gives each cell a material index that
+/// a hit reports in `box`. Two bytes a sample in the physics world instead of ~30 for the same ground as a mesh. thread : any. (ABI 1.14)
+static Collider Heightfield(const float* heights, uint32_t sampleCount, float spacing, const uint8_t* cellMaterials = nullptr, Vec3 position = {}, Quat rotation = {}, uint64_t userData = 0, Actor owner = Actor());
 explicit operator bool() const;
 ShardCollider Handle() const;
 bool SetPose(Vec3 position, Quat rotation = {}) const;
+/// Replaces the ground of a height field collider (a tile was sculpted) : the same arguments as Heightfield
+bool UpdateHeightfield(const float* heights, uint32_t sampleCount, float spacing, const uint8_t* cellMaterials = nullptr) const;
 /// Replaces the geometry (a chunk was edited) with a new mesh
 bool UpdateMesh(const float* vertices, uint32_t vertexCount, const uint32_t* indices, uint32_t indexCount) const;
 void Reset();
@@ -6581,6 +6826,15 @@ static std::vector<RayHit> OverlapCapsule(Vec3 from, Vec3 to, float radius, cons
 /// The first body a sphere meets going along `direction` : `distance` is how far it got
 static std::optional<RayHit> SweepSphere(Vec3 origin, float radius, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
 static std::optional<RayHit> SweepBox(Vec3 origin, Vec3 halfExtent, Quat rotation, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
+/// The first body the ray meets
+static std::optional<WorldHit> RaycastWorld(DVec3 origin, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
+/// Every body along the ray, nearest first
+static std::vector<WorldHit> RaycastAllWorld(DVec3 origin, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
+static std::vector<WorldHit> OverlapSphereWorld(DVec3 center, float radius, const QueryFilter& filter = {});
+static std::vector<WorldHit> OverlapBoxWorld(DVec3 center, Vec3 halfExtent, Quat rotation = {}, const QueryFilter& filter = {});
+static std::vector<WorldHit> OverlapCapsuleWorld(DVec3 from, DVec3 to, float radius, const QueryFilter& filter = {});
+static std::optional<WorldHit> SweepSphereWorld(DVec3 origin, float radius, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
+static std::optional<WorldHit> SweepBoxWorld(DVec3 origin, Vec3 halfExtent, Quat rotation, Vec3 direction, float maxDistance, const QueryFilter& filter = {});
 ```
 
 ### shard/cpp/ragdoll.hpp
@@ -6955,11 +7209,16 @@ explicit Texture(ShardTexture handle) : Owned(handle);
 ShardTexture Handle() const;
 /// `pixels` : width * height texels in `format` (SHARD_TEXTURE_*), rows from the top ; null : transparent black
 static Texture Create(uint32_t width, uint32_t height, uint32_t format = SHARD_TEXTURE_RGBA8, uint32_t flags = 0, const void* pixels = nullptr);
+/// A 2D array of `layers` textures of the same size (up to 2048), sampled by a material with a sampler2DArray. `pixels` : the layers one after
+/// the other ; null : transparent black, filled with UpdateLayer. (ABI 1.16)
+static Texture CreateArray(uint32_t width, uint32_t height, uint32_t layers, uint32_t format = SHARD_TEXTURE_RGBA8, uint32_t flags = 0, const void* pixels = nullptr);
 /// An image of the project or a mod:// address (thread : main). Straight alpha.
 static Texture Load(std::string_view path, uint32_t flags = 0);
 static Texture FromAsset(int32_t assetId);
 /// Replaces a rectangle (`rowPitch` bytes between rows, 0 : tight)
 bool Update(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* pixels, uint32_t rowPitch = 0);
+/// Replaces a rectangle of one layer of an array
+bool UpdateLayer(uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* pixels, uint32_t rowPitch = 0) const;
 /// (0, 0) while a loaded image is not decoded yet
 Vec2 Size() const;
 ```
@@ -7112,6 +7371,7 @@ double position[3] = {};
 Quat rotation;
 float view[16] = {};
 float projection[16] = {};
+bool infiniteFarPlane = false;
 ```
 
 #### `Render`

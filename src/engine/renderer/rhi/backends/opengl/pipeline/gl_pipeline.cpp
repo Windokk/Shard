@@ -36,6 +36,7 @@ namespace Shard::Engine::Rendering{
             switch(spec.depthCompare){
                 case DepthCompareOp::Always:      depthFunc = GL_ALWAYS; break;
                 case DepthCompareOp::Greater:     depthFunc = GL_GREATER; break;
+                case DepthCompareOp::GreaterOrEqual: depthFunc = GL_GEQUAL; break;
                 case DepthCompareOp::Less:        depthFunc = GL_LESS; break;
                 case DepthCompareOp::LessOrEqual: depthFunc = GL_LEQUAL; break;
                 case DepthCompareOp::Never:       depthFunc = GL_NEVER; break;

@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "engine/plugins/abi/c_plugin.hpp"
 #include "engine/plugins/manager.hpp"
 #include "apps/editor/gui/plugin_ui.hpp"
@@ -747,7 +748,7 @@ namespace Shard::Editor::Core{
 
         Rendering::RendererAPI* api = Rendering::RendererAPI::Current();
         api->SetClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-        api->Clear(Rendering::ClearBit::Color | Rendering::ClearBit::Depth);
+        api->Clear(Rendering::ClearBit::Color | Rendering::ClearBit::Depth, Rendering::Depth::kViewClear);
 
         if(UsesVulkan())
             ImGui_ImplVulkan_NewFrame();

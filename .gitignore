@@ -5,5 +5,8 @@ build/
 lucide.ttf
 OpenSans-Regular.ttf
 plugins/
+# ...which are plugin folders, not the engine's own sources of that name
+!src/engine/plugins/
+!tests/plugins/
 *.lock
 plugin-trust.json

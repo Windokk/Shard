@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "vk_envmap.hpp"
 
 #include <stb/stb_image.h>
@@ -133,7 +134,7 @@ namespace Shard::Engine::Rendering {
         api->SetTargetOverride(&renderTarget);
         api->SetViewport(0, 0, renderTarget.width, renderTarget.height);
         api->SetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        api->Clear(ClearBit::Color);
+        api->Clear(ClearBit::Color, Depth::kViewClear);
 
         api->BindTextureUnit(0, sourceHandle);
         shader->SetInt(samplerName, 0);
@@ -222,7 +223,7 @@ namespace Shard::Engine::Rendering {
             api->SetTargetOverride(&renderTarget);
             api->SetViewport(0, 0, image.width, image.height);
             api->SetClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-            api->Clear(ClearBit::Color);
+            api->Clear(ClearBit::Color, Depth::kViewClear);
 
             DrawCommand command{};
             command.mesh = m_Quad;

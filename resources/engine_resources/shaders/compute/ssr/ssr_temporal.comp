@@ -1,5 +1,7 @@
 #version 430 core
 
+#include "../../common/depth.glsl"
+
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(binding = 49) uniform sampler2D uCurrent;
@@ -26,8 +28,7 @@ uniform float uBlend;
 
 vec3 ViewPos(vec2 uv, float depth)
 {
-    vec4 v = uInvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    return v.xyz / v.w;
+    return PositionFromDepth(uv, depth, uInvProjection);
 }
 
 vec4 Compress(vec4 c)
@@ -49,7 +50,7 @@ void main()
     vec4 current = Compress(texelFetch(uCurrent, p, 0));
     float depth = texelFetch(uHiZ, p, 0).r;
 
-    if (!uHistoryValid || depth >= 1.0)
+    if (!uHistoryValid || IsEmptyDepth(depth))
     {
         imageStore(uResult, p, Expand(current));
         return;

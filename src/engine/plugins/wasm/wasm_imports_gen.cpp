@@ -165,6 +165,13 @@ namespace Shard::Engine::Plugins::Wasm {
             { "physics.collider_set_pose", { { L, L, I, I }, { I } }, false },
             { "physics.collider_update", { { L, L, I }, { I } }, false },
             { "physics.collider_destroy", { { L, L }, { I } }, false },
+            { "physics.raycast_d", { { I, I, F, I, I }, { I } }, false },
+            { "physics.raycast_all_d", { { I, I, F, I, I, I, I }, { I } }, false },
+            { "physics.overlap_sphere_d", { { I, F, I, I, I, I }, { I } }, false },
+            { "physics.overlap_box_d", { { I, I, I, I, I, I, I }, { I } }, false },
+            { "physics.overlap_capsule_d", { { I, I, F, I, I, I, I }, { I } }, false },
+            { "physics.sweep_sphere_d", { { I, F, I, F, I, I }, { I } }, false },
+            { "physics.sweep_box_d", { { I, I, I, I, F, I, I }, { I } }, false },
             { "collision.subscribe", { { L, L, I, I, F, I, I }, { I } }, false },
             { "collision.unsubscribe", { { L, L }, { I } }, false },
             { "collision.poll_events", { { L, L, I, I, I }, { I } }, false },
@@ -254,6 +261,8 @@ namespace Shard::Engine::Plugins::Wasm {
             { "editor.add_asset_editor", { { L, I }, { I } }, false },
             { "editor.set_asset_editor_dirty", { { L, I, I }, { I } }, false },
             { "editor.open_asset_editor", { { L, I }, { I } }, false },
+            { "editor.add_viewport_tool", { { L, I }, { I } }, false },
+            { "editor.set_viewport_tool_active", { { L, I, I }, { I } }, false },
             { "ui.text", { { I }, {  } }, false },
             { "ui.text_colored", { { I, I }, {  } }, false },
             { "ui.text_wrapped", { { I }, {  } }, false },
@@ -1443,6 +1452,34 @@ namespace Shard::Engine::Plugins::Wasm {
                 r[0] = uint32_t(rv);
                 return true;
             });
+            imports.Add("physics.raycast_d", { { I, I, F, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("physics.raycast_all_d", { { I, I, F, I, I, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("physics.overlap_sphere_d", { { I, F, I, I, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("physics.overlap_box_d", { { I, I, I, I, I, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("physics.overlap_capsule_d", { { I, I, F, I, I, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("physics.sweep_sphere_d", { { I, F, I, F, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("physics.sweep_box_d", { { I, I, I, I, F, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Physics)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
         }
 
         // ---- shard.collision ----
@@ -1917,6 +1954,18 @@ namespace Shard::Engine::Plugins::Wasm {
             imports.Add("editor.open_asset_editor", { { L, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
                 (void)in; (void)a; (void)r;
                 if (true || !s.Allowed(Permission::Editor)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("editor.add_viewport_tool", { { L, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (true || !s.Allowed(Permission::Editor)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+            });
+            imports.Add("editor.set_viewport_tool_active", { { L, I, I }, { I } }, [&s, api](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                if (!api || !SHARD_HAS(api, set_viewport_tool_active) || !s.Allowed(Permission::Editor)) { r[0] = uint32_t(SHARD_E_UNSUPPORTED); return true; }
+                std::string p1; if (!ReadStr(in, a[1], p1)) return false;
+                const auto rv = api->set_viewport_tool_active(s.ctx, ToStr(p1), static_cast<int32_t>(int32_t(uint32_t(a[2]))));
+                r[0] = uint32_t(rv);
+                return true;
             });
         }
 

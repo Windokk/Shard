@@ -1,5 +1,8 @@
+#include "engine/renderer/rhi/shader_compiler/include_paths.hpp"
 #include "engine/c_abi_render.hpp"
 #include "engine/world/engine.hpp"
+#include "engine/core/memory/memory_budget.hpp"
+#include "engine/platform/filesystem/io_scheduler.hpp"
 #include "engine/plugins/manager.hpp"
 #include "engine/assets/asset_importer.hpp"
 
@@ -199,6 +202,7 @@ namespace Shard::Engine{
             }
 
             m_Context.fileManager->Init(m_Context.currentProject->GetProjectResourcesPath(), m_Context.fileManager->GetCurrentExecutablePath() / "engine_resources", m_Context.currentProject->GetProjectRoot());
+            Rendering::ShaderCompiler::SetEngineShaderRoot((m_Context.fileManager->GetEngineResRoot() / "shaders").full);
             
             Rendering::TextureCache::SetDirectory((std::filesystem::path(m_Context.currentProject->GetProjectRoot().full) / ".cache" / "textures").generic_string());
             Rendering::SetLightmapUnwrapCacheDirectory((std::filesystem::path(m_Context.currentProject->GetProjectRoot().full) / ".cache" / "lightmap_uv").generic_string());
@@ -452,6 +456,16 @@ namespace Shard::Engine{
         ThreadPool* EngineInstance::GetThreadPool(PoolKind kind) const
         {
             return m_Context.threadPools ? &m_Context.threadPools->Get(kind) : nullptr;
+        }
+
+        Platform::IOScheduler* EngineInstance::GetIOScheduler() const
+        {
+            return &Platform::IOScheduler::Get();
+        }
+
+        MemoryBudget* EngineInstance::GetMemoryBudget(BudgetCategory category) const
+        {
+            return category < BudgetCategory::Count ? &MemoryBudgets::Get(category) : nullptr;
         }
 
         void EngineInstance::InitSystems()

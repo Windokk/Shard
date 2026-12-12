@@ -19,6 +19,9 @@ namespace Shard::Engine::Plugins {
     // Every entry catches engine exceptions, nothing crosses the boundary
     const ShardHostApi* GetCHostApi();
 
+    // The same table for a C++ plugin : registers its context under its owner id, until the context releases everything
+    const ShardHostApi* OpenCHost(PluginContext& ctx);
+
     std::string ValidateCPluginInfo(const ShardPluginInfo& info, uint32_t hostMinor = SHARD_ABI_MINOR);
 
     IPlugin* CreateCPlugin(PluginOwner owner, const ShardPluginInfo& info);

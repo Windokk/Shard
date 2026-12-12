@@ -2,6 +2,8 @@
 
 // Ground-truth ambient occlusion in R, screen-space contact shadows of the sun in G. Samplers have no layout(binding): this runs through RenderPass::overridePipeline and BindPassData assigns units to customSamplers at run time.
 
+#include "../common/depth.glsl"
+
 in vec2 texCoords;
 out vec2 FragAO;
 
@@ -24,8 +26,7 @@ const int CONTACT_STEPS = 16;
 
 vec3 ViewPos(vec2 uv, float depth)
 {
-    vec4 view = invProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    return view.xyz / view.w;
+    return PositionFromDepth(uv, depth, invProjection);
 }
 
 vec3 FetchViewPos(vec2 uv, vec2 size)
@@ -132,7 +133,7 @@ float ContactShadow(vec3 P, vec3 N, vec2 size, float noise)
 void main()
 {
     float depth = texture(gDepth, texCoords).r;
-    if (depth >= 1.0)
+    if (IsEmptyDepth(depth))
     {
         FragAO = vec2(1.0);
         return;

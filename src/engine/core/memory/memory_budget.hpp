@@ -7,7 +7,8 @@
 
 namespace Shard::Engine::Core {
 
-    enum class BudgetCategory : uint8_t { TextureStreaming = 0, MeshStreaming, StreamingStaging, Count };
+    // PluginStreaming is for what a plugin streams on its own (a terrain's tiles) : the plugin sets its limit and reserves against it, the host reports it with the others.
+    enum class BudgetCategory : uint8_t { TextureStreaming = 0, MeshStreaming, StreamingStaging, PluginStreaming, Count };
 
     // A limit of 0 means no limit. Reservations are cooperative : whoever allocates asks first.
     class MemoryBudget {

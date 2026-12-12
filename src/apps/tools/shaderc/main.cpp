@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "engine/renderer/rhi/shader_compiler/include_paths.hpp"
 #include "engine/renderer/rhi/shader_compiler/shader_compiler.hpp"
 
 namespace fs = std::filesystem;
@@ -99,6 +100,11 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "usage : shaderc <shader root> <output directory> [--define NAME[=VALUE]] [--only name] [--reflect] [--force] [--quiet] [-j n]\n");
         return 2;
     }
+
+    // "engine:" includes : the engine's shaders next to the tool, the folder being compiled when there are none (the engine's own build)
+    std::error_code rootError;
+    const fs::path engineShaders = fs::absolute(argv[0], rootError).parent_path() / "engine_resources" / "shaders";
+    ShaderCompiler::SetEngineShaderRoot(fs::is_directory(engineShaders, rootError) ? engineShaders : args.root);
 
     std::vector<ShaderCompiler::ProgramFiles> programs = ShaderCompiler::FindPrograms(args.root);
     if (!args.only.empty())

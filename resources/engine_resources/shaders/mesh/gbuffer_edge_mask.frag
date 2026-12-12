@@ -8,6 +8,8 @@
 //
 // Only the G-buffer's normals and depth are read, but the sampler names and units are lit.frag's, so the lighting passes and this one share them.
 
+#include "../common/depth.glsl"
+
 layout(binding = 1) uniform sampler2DMS gNormalsTex;
 layout(binding = 10) uniform sampler2DMS gDepthTex;
 
@@ -19,7 +21,7 @@ out vec4 fragColor;
 // Depth is the one thing that changes across a pixel of a plane, so it is compared in 1/z (affine in screen space) : the w of the unprojected point is 1 / view depth.
 float InverseViewDepth(vec2 ndc, float depth)
 {
-    vec4 clip = vec4(ndc, depth * 2.0 - 1.0, 1.0);
+    vec4 clip = vec4(ndc, depth, 1.0);
     return uInvViewProjection[0][3] * clip.x + uInvViewProjection[1][3] * clip.y + uInvViewProjection[2][3] * clip.z + uInvViewProjection[3][3];
 }
 
@@ -29,7 +31,7 @@ void main()
     vec2 ndc = gl_FragCoord.xy / vec2(textureSize(gDepthTex)) * 2.0 - 1.0;
 
     float depth0 = texelFetch(gDepthTex, pixel, 0).r;
-    bool sky0 = depth0 >= 1.0;
+    bool sky0 = IsEmptyDepth(depth0);
     float invZ0 = sky0 ? 0.0 : InverseViewDepth(ndc, depth0);
 
     // .zw : the octahedral vertex normal (.xy is the normal-mapped one).
@@ -39,7 +41,7 @@ void main()
     for (int s = 1; s < uGBufferSamples && !edge; ++s)
     {
         float depth = texelFetch(gDepthTex, pixel, s).r;
-        bool sky = depth >= 1.0;
+        bool sky = IsEmptyDepth(depth);
         if (sky != sky0)
         {
             edge = true;

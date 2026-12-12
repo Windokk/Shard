@@ -32,7 +32,7 @@ namespace Shard {
 
     namespace detail {
         /// The name each script class was registered under (filled by Scripts::Register in OnLoad), so that any file can ask for a class's script
-        inline std::unordered_map<std::type_index, std::string>& ScriptNames()
+        SHARD_SDK_LOCAL inline std::unordered_map<std::type_index, std::string>& ScriptNames()
         {
             static std::unordered_map<std::type_index, std::string> names;
             return names;

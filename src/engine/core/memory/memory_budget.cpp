@@ -59,6 +59,7 @@ namespace Shard::Engine::Core {
                 case BudgetCategory::TextureStreaming: return "streamed textures";
                 case BudgetCategory::MeshStreaming:    return "streamed meshes";
                 case BudgetCategory::StreamingStaging: return "streaming staging";
+                case BudgetCategory::PluginStreaming:  return "plugin streaming";
                 default:                               return "?";
             }
         }

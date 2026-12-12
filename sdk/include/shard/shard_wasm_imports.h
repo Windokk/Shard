@@ -219,6 +219,13 @@ SHARD_WASM_IMPORT("physics.collider_create") ShardResult shard_wasm_physics_coll
 SHARD_WASM_IMPORT("physics.collider_set_pose") ShardResult shard_wasm_physics_collider_set_pose(ShardPluginCtx ctx, ShardCollider collider, const double position[3], const float rotation[4]);
 SHARD_WASM_IMPORT("physics.collider_update") ShardResult shard_wasm_physics_collider_update(ShardPluginCtx ctx, ShardCollider collider, const ShardColliderDesc* desc);
 SHARD_WASM_IMPORT("physics.collider_destroy") ShardResult shard_wasm_physics_collider_destroy(ShardPluginCtx ctx, ShardCollider collider);
+SHARD_WASM_IMPORT("physics.raycast_d") ShardResult shard_wasm_physics_raycast_d(const double origin[3], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
+SHARD_WASM_IMPORT("physics.raycast_all_d") ShardResult shard_wasm_physics_raycast_all_d(const double origin[3], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+SHARD_WASM_IMPORT("physics.overlap_sphere_d") ShardResult shard_wasm_physics_overlap_sphere_d(const double center[3], float radius, const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+SHARD_WASM_IMPORT("physics.overlap_box_d") ShardResult shard_wasm_physics_overlap_box_d(const double center[3], const float half_extent[3], const float rotation[4], const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+SHARD_WASM_IMPORT("physics.overlap_capsule_d") ShardResult shard_wasm_physics_overlap_capsule_d(const double from[3], const double to[3], float radius, const ShardQueryFilter* filter, ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+SHARD_WASM_IMPORT("physics.sweep_sphere_d") ShardResult shard_wasm_physics_sweep_sphere_d(const double origin[3], float radius, const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
+SHARD_WASM_IMPORT("physics.sweep_box_d") ShardResult shard_wasm_physics_sweep_box_d(const double origin[3], const float half_extent[3], const float rotation[4], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
 
 /* ---- shard.collision ---- */
 SHARD_WASM_IMPORT("collision.subscribe") ShardResult shard_wasm_collision_subscribe(ShardPluginCtx ctx, ShardActor actor, uint32_t kinds, ShardStr other, float min_impact_speed, uint32_t flags, ShardCollisionSub* out);
@@ -326,6 +333,8 @@ SHARD_WASM_IMPORT("editor.add_drop_handler") ShardResult shard_wasm_editor_add_d
 SHARD_WASM_IMPORT("editor.add_asset_editor") ShardResult shard_wasm_editor_add_asset_editor(ShardPluginCtx ctx, const ShardAssetEditorDesc* desc);
 SHARD_WASM_IMPORT("editor.set_asset_editor_dirty") ShardResult shard_wasm_editor_set_asset_editor_dirty(ShardPluginCtx ctx, ShardStr path, int32_t dirty);
 SHARD_WASM_IMPORT("editor.open_asset_editor") ShardResult shard_wasm_editor_open_asset_editor(ShardPluginCtx ctx, ShardStr path);
+SHARD_WASM_IMPORT("editor.add_viewport_tool") ShardResult shard_wasm_editor_add_viewport_tool(ShardPluginCtx ctx, const ShardViewportToolDesc* desc);
+SHARD_WASM_IMPORT("editor.set_viewport_tool_active") ShardResult shard_wasm_editor_set_viewport_tool_active(ShardPluginCtx ctx, ShardStr name, int32_t active);
 
 /* ---- shard.ui ---- */
 SHARD_WASM_IMPORT("ui.text") void shard_wasm_ui_text(ShardStr text);
@@ -641,6 +650,13 @@ static const ShardPhysicsApi shard_wasm_api_physics = {
     shard_wasm_physics_collider_set_pose,
     shard_wasm_physics_collider_update,
     shard_wasm_physics_collider_destroy,
+    shard_wasm_physics_raycast_d,
+    shard_wasm_physics_raycast_all_d,
+    shard_wasm_physics_overlap_sphere_d,
+    shard_wasm_physics_overlap_box_d,
+    shard_wasm_physics_overlap_capsule_d,
+    shard_wasm_physics_sweep_sphere_d,
+    shard_wasm_physics_sweep_box_d,
 };
 static const ShardCollisionApi shard_wasm_api_collision = {
     sizeof(ShardCollisionApi),
@@ -757,6 +773,8 @@ static const ShardEditorApi shard_wasm_api_editor = {
     shard_wasm_editor_add_asset_editor,
     shard_wasm_editor_set_asset_editor_dirty,
     shard_wasm_editor_open_asset_editor,
+    shard_wasm_editor_add_viewport_tool,
+    shard_wasm_editor_set_viewport_tool_active,
 };
 
 typedef struct ShardWasmInterface {
@@ -1265,6 +1283,17 @@ SHARD_WASM_ASSERT(offsetof(ShardRayHit, collider) == 48, "ShardRayHit.collider")
 SHARD_WASM_ASSERT(offsetof(ShardRayHit, userData) == 56, "ShardRayHit.userData");
 SHARD_WASM_ASSERT(offsetof(ShardRayHit, triangle) == 64, "ShardRayHit.triangle");
 SHARD_WASM_ASSERT(offsetof(ShardRayHit, box) == 68, "ShardRayHit.box");
+SHARD_WASM_ASSERT(sizeof(ShardWorldHit) == 80 && _Alignof(ShardWorldHit) == 8, "ShardWorldHit");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, structSize) == 0, "ShardWorldHit.structSize");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, reserved) == 4, "ShardWorldHit.reserved");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, actor) == 8, "ShardWorldHit.actor");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, point) == 16, "ShardWorldHit.point");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, normal) == 40, "ShardWorldHit.normal");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, distance) == 52, "ShardWorldHit.distance");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, collider) == 56, "ShardWorldHit.collider");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, userData) == 64, "ShardWorldHit.userData");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, triangle) == 72, "ShardWorldHit.triangle");
+SHARD_WASM_ASSERT(offsetof(ShardWorldHit, box) == 76, "ShardWorldHit.box");
 SHARD_WASM_ASSERT(sizeof(ShardQueryFilter) == 72 && _Alignof(ShardQueryFilter) == 8, "ShardQueryFilter");
 SHARD_WASM_ASSERT(offsetof(ShardQueryFilter, structSize) == 0, "ShardQueryFilter.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardQueryFilter, layers) == 4, "ShardQueryFilter.layers");
@@ -1275,7 +1304,7 @@ SHARD_WASM_ASSERT(offsetof(ShardQueryFilter, as_profile) == 40, "ShardQueryFilte
 SHARD_WASM_ASSERT(offsetof(ShardQueryFilter, as_actor) == 56, "ShardQueryFilter.as_actor");
 SHARD_WASM_ASSERT(offsetof(ShardQueryFilter, hit) == 64, "ShardQueryFilter.hit");
 SHARD_WASM_ASSERT(offsetof(ShardQueryFilter, reserved) == 68, "ShardQueryFilter.reserved");
-SHARD_WASM_ASSERT(sizeof(ShardColliderDesc) == 104 && _Alignof(ShardColliderDesc) == 8, "ShardColliderDesc");
+SHARD_WASM_ASSERT(sizeof(ShardColliderDesc) == 128 && _Alignof(ShardColliderDesc) == 8, "ShardColliderDesc");
 SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, structSize) == 0, "ShardColliderDesc.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, kind) == 4, "ShardColliderDesc.kind");
 SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, vertexCount) == 8, "ShardColliderDesc.vertexCount");
@@ -1291,7 +1320,13 @@ SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, friction) == 56, "ShardColliderDes
 SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, restitution) == 60, "ShardColliderDesc.restitution");
 SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, position) == 64, "ShardColliderDesc.position");
 SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, rotation) == 88, "ShardColliderDesc.rotation");
-SHARD_WASM_ASSERT(sizeof(ShardPhysicsApi) == 96 && _Alignof(ShardPhysicsApi) == 4, "ShardPhysicsApi");
+SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, heights) == 104, "ShardColliderDesc.heights");
+SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, cellMaterials) == 108, "ShardColliderDesc.cellMaterials");
+SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, sampleCount) == 112, "ShardColliderDesc.sampleCount");
+SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, reserved2) == 116, "ShardColliderDesc.reserved2");
+SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, sampleSpacing) == 120, "ShardColliderDesc.sampleSpacing");
+SHARD_WASM_ASSERT(offsetof(ShardColliderDesc, reserved3) == 124, "ShardColliderDesc.reserved3");
+SHARD_WASM_ASSERT(sizeof(ShardPhysicsApi) == 124 && _Alignof(ShardPhysicsApi) == 4, "ShardPhysicsApi");
 SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, structSize) == 0, "ShardPhysicsApi.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, get_velocity) == 4, "ShardPhysicsApi.get_velocity");
 SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, set_velocity) == 8, "ShardPhysicsApi.set_velocity");
@@ -1316,6 +1351,13 @@ SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, collider_create) == 80, "ShardPhysic
 SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, collider_set_pose) == 84, "ShardPhysicsApi.collider_set_pose");
 SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, collider_update) == 88, "ShardPhysicsApi.collider_update");
 SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, collider_destroy) == 92, "ShardPhysicsApi.collider_destroy");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, raycast_d) == 96, "ShardPhysicsApi.raycast_d");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, raycast_all_d) == 100, "ShardPhysicsApi.raycast_all_d");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, overlap_sphere_d) == 104, "ShardPhysicsApi.overlap_sphere_d");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, overlap_box_d) == 108, "ShardPhysicsApi.overlap_box_d");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, overlap_capsule_d) == 112, "ShardPhysicsApi.overlap_capsule_d");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, sweep_sphere_d) == 116, "ShardPhysicsApi.sweep_sphere_d");
+SHARD_WASM_ASSERT(offsetof(ShardPhysicsApi, sweep_box_d) == 120, "ShardPhysicsApi.sweep_box_d");
 SHARD_WASM_ASSERT(sizeof(ShardCollisionEvent) == 152 && _Alignof(ShardCollisionEvent) == 8, "ShardCollisionEvent");
 SHARD_WASM_ASSERT(offsetof(ShardCollisionEvent, structSize) == 0, "ShardCollisionEvent.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardCollisionEvent, kind) == 4, "ShardCollisionEvent.kind");
@@ -1637,7 +1679,30 @@ SHARD_WASM_ASSERT(offsetof(ShardAssetEditorDesc, on_open) == 44, "ShardAssetEdit
 SHARD_WASM_ASSERT(offsetof(ShardAssetEditorDesc, on_close) == 48, "ShardAssetEditorDesc.on_close");
 SHARD_WASM_ASSERT(offsetof(ShardAssetEditorDesc, on_save) == 52, "ShardAssetEditorDesc.on_save");
 SHARD_WASM_ASSERT(offsetof(ShardAssetEditorDesc, user) == 56, "ShardAssetEditorDesc.user");
-SHARD_WASM_ASSERT(sizeof(ShardEditorApi) == 80 && _Alignof(ShardEditorApi) == 4, "ShardEditorApi");
+SHARD_WASM_ASSERT(sizeof(ShardViewportInput) == 96 && _Alignof(ShardViewportInput) == 8, "ShardViewportInput");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, structSize) == 0, "ShardViewportInput.structSize");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, hovered) == 4, "ShardViewportInput.hovered");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, ray_origin) == 8, "ShardViewportInput.ray_origin");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, ray_direction) == 32, "ShardViewportInput.ray_direction");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, mouse) == 44, "ShardViewportInput.mouse");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, mouse_delta) == 52, "ShardViewportInput.mouse_delta");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, viewport_size) == 60, "ShardViewportInput.viewport_size");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, scroll) == 68, "ShardViewportInput.scroll");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, buttons) == 72, "ShardViewportInput.buttons");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, pressed) == 76, "ShardViewportInput.pressed");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, released) == 80, "ShardViewportInput.released");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, modifiers) == 84, "ShardViewportInput.modifiers");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, delta_time) == 88, "ShardViewportInput.delta_time");
+SHARD_WASM_ASSERT(offsetof(ShardViewportInput, reserved) == 92, "ShardViewportInput.reserved");
+SHARD_WASM_ASSERT(sizeof(ShardViewportToolDesc) == 56 && _Alignof(ShardViewportToolDesc) == 8, "ShardViewportToolDesc");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, structSize) == 0, "ShardViewportToolDesc.structSize");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, name) == 8, "ShardViewportToolDesc.name");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, tooltip) == 24, "ShardViewportToolDesc.tooltip");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, input) == 40, "ShardViewportToolDesc.input");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, draw) == 44, "ShardViewportToolDesc.draw");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, on_active) == 48, "ShardViewportToolDesc.on_active");
+SHARD_WASM_ASSERT(offsetof(ShardViewportToolDesc, user) == 52, "ShardViewportToolDesc.user");
+SHARD_WASM_ASSERT(sizeof(ShardEditorApi) == 88 && _Alignof(ShardEditorApi) == 4, "ShardEditorApi");
 SHARD_WASM_ASSERT(offsetof(ShardEditorApi, structSize) == 0, "ShardEditorApi.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardEditorApi, add_panel) == 4, "ShardEditorApi.add_panel");
 SHARD_WASM_ASSERT(offsetof(ShardEditorApi, add_menu_item) == 8, "ShardEditorApi.add_menu_item");
@@ -1658,6 +1723,8 @@ SHARD_WASM_ASSERT(offsetof(ShardEditorApi, add_drop_handler) == 64, "ShardEditor
 SHARD_WASM_ASSERT(offsetof(ShardEditorApi, add_asset_editor) == 68, "ShardEditorApi.add_asset_editor");
 SHARD_WASM_ASSERT(offsetof(ShardEditorApi, set_asset_editor_dirty) == 72, "ShardEditorApi.set_asset_editor_dirty");
 SHARD_WASM_ASSERT(offsetof(ShardEditorApi, open_asset_editor) == 76, "ShardEditorApi.open_asset_editor");
+SHARD_WASM_ASSERT(offsetof(ShardEditorApi, add_viewport_tool) == 80, "ShardEditorApi.add_viewport_tool");
+SHARD_WASM_ASSERT(offsetof(ShardEditorApi, set_viewport_tool_active) == 84, "ShardEditorApi.set_viewport_tool_active");
 SHARD_WASM_ASSERT(sizeof(ShardStr) == 16 && _Alignof(ShardStr) == 8, "ShardStr");
 SHARD_WASM_ASSERT(offsetof(ShardStr, data) == 0, "ShardStr.data");
 SHARD_WASM_ASSERT(offsetof(ShardStr, size) == 8, "ShardStr.size");

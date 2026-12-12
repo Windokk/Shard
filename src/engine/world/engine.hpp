@@ -74,7 +74,11 @@ namespace Shard::Engine{
             class IPlatform;
             class IInput;
             class IWindow;
+            class IOScheduler;
         }
+
+        class MemoryBudget;
+        enum class BudgetCategory : uint8_t;
 
         class ObjectIDManager;
         class JobSystem;
@@ -197,6 +201,11 @@ namespace Shard::Engine{
                 virtual Ecs::Scheduler* GetScheduler() const = 0;
                 virtual Assets::HotReloader* GetHotReloader() const { return nullptr; }
 
+                // What a plugin shares with the host instead of using its own copy. A plugin links its own copy of the engine, so a singleton it reached through its static
+                // accessors (IOScheduler::Get, MemoryBudgets::Get) would be a second one : its own reading threads, a budget the host never sees. Null where there is none.
+                virtual Platform::IOScheduler* GetIOScheduler() const { return nullptr; }
+                virtual MemoryBudget* GetMemoryBudget(BudgetCategory category) const { (void)category; return nullptr; }
+
                 virtual bool IsInPlayMode() const = 0;
                 virtual void SetPlayMode(bool on) = 0;
 
@@ -272,6 +281,9 @@ namespace Shard::Engine{
                 JobSystem* GetJobSystem() const override { return m_Context.jobSystem; }
 
                 ThreadPool* GetThreadPool(PoolKind kind) const override;
+
+                Platform::IOScheduler* GetIOScheduler() const override;
+                MemoryBudget* GetMemoryBudget(BudgetCategory category) const override;
 
                 FrameAllocator* GetFrameAllocator() const override { return m_Context.frameAllocator; }
 

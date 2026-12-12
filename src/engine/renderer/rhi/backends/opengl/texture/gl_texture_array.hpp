@@ -17,6 +17,8 @@ namespace Shard::Engine::Rendering{
 
             uint32_t GetHandle() const override { return m_ID; }
 
+            bool UpdateLayers(const TextureLayerUpload* uploads, size_t count) override;
+
         private:
             uint32_t m_ID = 0;
             int64_t m_GpuBytes = 0;

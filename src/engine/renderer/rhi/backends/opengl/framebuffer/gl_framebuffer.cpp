@@ -247,6 +247,7 @@ namespace Shard::Engine::Rendering{
             {
                 case TextureInternalFormat::RED: return 1;
                 case TextureInternalFormat::RG:
+                case TextureInternalFormat::R16:
                 case TextureInternalFormat::R16F: return 2;
                 case TextureInternalFormat::RGB16F:
                 case TextureInternalFormat::RGBA16F:

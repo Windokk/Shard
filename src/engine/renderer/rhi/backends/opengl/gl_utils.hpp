@@ -64,7 +64,7 @@ namespace Shard::Engine::Rendering{
                 s_VAOValid = true;
             }
 
-            // Depth sweep overrides the pipeline: Prepass writes with LESS, Equal tests EQUAL and writes nothing.
+            // Depth sweep overrides the pipeline: Prepass writes what is nearer (GREATER, the view depth being reversed), Equal tests EQUAL and writes nothing.
             enum class DepthMode { Normal, Prepass, Equal };
 
             static void SetDepthMode(DepthMode mode){
@@ -111,7 +111,7 @@ namespace Shard::Engine::Rendering{
 
             static void SetDepthFunc(GLenum func){
                 if (s_DepthMode == DepthMode::Prepass)
-                    func = GL_LESS;
+                    func = GL_GREATER;
                 else if (s_DepthMode == DepthMode::Equal)
                     func = GL_EQUAL;
                 if (s_DepthFuncValid && s_DepthFunc == func)
@@ -169,7 +169,7 @@ namespace Shard::Engine::Rendering{
                 s_PolygonModeValid = false;
                 if (force){
                     glEnable(GL_POLYGON_OFFSET_LINE);
-                    glPolygonOffset(-1.0f, -1.0f);
+                    glPolygonOffset(1.0f, 1.0f);   // toward the viewer : the greater depth
                 }
                 else{
                     glDisable(GL_POLYGON_OFFSET_LINE);

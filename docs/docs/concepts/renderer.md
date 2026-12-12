@@ -26,6 +26,25 @@ The graph is independent of the graphics API and has its own unit tests.
 - `render.graph [file.dot]` prints the current frame's graph, and can write it as a Graphviz file.
 - A pass that names the passes it runs after reads what they wrote. This is how ping-pong targets work.
 
+## Depth
+
+Both backends write clip z in `[0, 1]` (OpenGL through `glClipControl`), and `engine/renderer/rhi/depth_convention.hpp` is the one place that says what the values mean.
+
+| | Near | Far | Nearer passes | Cleared to |
+|---|---|---|---|---|
+| View passes (scene, prepass, G-buffer, velocity) | 1 | 0, or infinity | `Greater` | 0 |
+| Shadow maps | 0 | 1 | `Less` | 1 |
+
+Views use **reversed Z** in a `D32F` buffer : the precision of a float then spreads evenly over the distance, so a scene can reach the horizon without the far surfaces flickering. Set `infiniteFarPlane` on a camera to stop clipping at all ; `farPlane` still bounds lights, shadows and fog. Shadow maps keep the standard direction, their range being short and their biases tuned for it.
+
+In a pipeline of your own :
+
+- build a view projection with `Depth::ViewPerspective` or `Depth::ViewOrtho`, a shadow one with `Depth::ShadowPerspective` or `Depth::ShadowOrtho` ;
+- use `Depth::kViewNearer` (the default of a pipeline) rather than a literal compare operation ;
+- in a shader, include `common/depth.glsl` : `IsEmptyDepth`, `PositionFromDepth` and `LinearViewDepth`. A depth value is the NDC z itself, with no `* 2 - 1`.
+
+`Camera::GetGizmoProjection` gives a conventional OpenGL projection for libraries that expect one (ImGuizmo).
+
 ## Shaders
 
 Shaders are written in GLSL 4.3. For Vulkan, `ShardShaderCompiler` compiles them with glslang using the relaxed Vulkan rules:
@@ -235,6 +254,84 @@ In the filtered path, reflections follow the normal maps and spread with the rou
 | Edge Fade | 0.1 | Fraction of the screen from its edges over which a reflection fades out. |
 
 Orthographic cameras and the studio views (material previews) have no SSR. The textures are the size of the viewport (Hi-Z, colour pyramid, results and histories : about 520 MB at 4K on Half, 130 MB at 1080p), and the `SSR Hi-Z`, `SSR Colour`, `SSR Surface`, `SSR Trace`, `SSR Reuse`, `SSR Temporal` and `SSR Resolve` GPU scopes show in the profiler.
+
+## Tiled surfaces
+
+A terrain or a planet is drawn by the engine from pages of heights that its owner supplies. The owner (game code, a native plugin) creates it through `IRenderContext::CreateTiledSurface` (`features/tiled_surface/tiled_surface.hpp`) and then only answers page requests, on any thread :
+
+```cpp
+using namespace Shard::Engine::Rendering::TiledSurface;
+
+TiledSurfaceDesc desc;
+desc.topology     = std::make_shared<EllipsoidTopology>(Core::Ellipsoid::Wgs84(), planetCentre);   // or PlaneTopology(origin, size)
+desc.material     = material;                  // any lit or unlit mesh material
+desc.heightOffset = -11000.0f;
+desc.heightScale  = 20000.0f;                  // a sample s is heightOffset + s / 65535 * heightScale metres, unless its page says otherwise
+m_Surface = renderContext->CreateTiledSurface(desc);
+
+// whenever convenient
+for (const TileRequest& request : m_Surface->TakeRequests(8))
+    m_Surface->SupplyPage(request.id, LoadHeights(request.id));      // pageSize x pageSize samples, or FailPage
+```
+
+Releasing the handle removes the surface. A plugin releases it when it is disabled : the topology may be code of its own.
+
+**A range per page.** One range for a whole planet makes steps of 31 cm (20 km over 65536 values). A page may be supplied with the range its own samples stand for, and keeps the steps of its relief (1.5 mm for a page that spans 100 m) :
+
+```cpp
+const PageHeightRange range{ lowest, highest - lowest };              // metres, of this page
+m_Surface->SupplyPage(request.id, Quantize(heights, range), {}, range);
+```
+
+The description's range should still cover everything the surface reaches : a tile is culled within it (widened by every page range supplied since) before its page has arrived. Neighbouring pages with different steps agree at their shared samples only to within one step, which the skirts hide ; pages with the same step, offsets multiples of it, agree exactly.
+
+**Materials of the ground.** Beside its heights, a page may carry up to 4 images of the same size and layout, the *channels* (`ChannelFormat` : `R8`, `RG8`, `RGBA8`, `R16`) : material weights and indices, a wetness, a mask of holes. They are declared in the description and supplied with the heights :
+
+```cpp
+desc.channels    = { ChannelFormat::RGBA8, ChannelFormat::RGBA8, ChannelFormat::R8 };   // weights, material indices, holes
+desc.holeChannel = 2;
+m_Surface->SupplyPage(id, heights, { weights, indices, holes });
+```
+
+The surface's shader writes only the material, inside the engine's `lit` shader, so lighting, shadows, the G-buffer, probes and debug views stay the engine's :
+
+```glsl
+// terrain.vert
+#version 430 core
+#include "engine:mesh/lit.vert"
+
+// terrain.frag
+#version 430 core
+#define SHARD_CUSTOM_SURFACE
+#include "engine:mesh/lit.frag"
+
+layout(binding = 20) uniform sampler2DArray layerAlbedo;      // units 20 to 29 are free
+
+void CustomSurface(inout SurfaceMaterial surface)
+{
+    vec4 weights = TiledSample(0);                            // filtered
+    vec4 layers  = TiledTexel(1, ivec2(0)) * 255.0;           // one sample, unfiltered : indices are not blended
+    surface.baseColor.rgb = texture(layerAlbedo, vec3(texCoord, layers.r)).rgb * weights.r /* + ... */;
+}
+```
+
+`surface` comes in filled from the material's parameters. `TiledTexelPosition`, `TiledUp` (slope : `dot(N, TiledUp())`) and `TiledHeightAboveReference` say where the fragment is (`shaders/common/tiled_surface_material.glsl`). Indices blended by hand read the four samples around the fragment (`ivec2(0, 0)` to `(1, 1)`, weighted by `fract(TiledTexelPosition())`). On an ordinary mesh there is no page and the functions answer zeros : use `TiledHasData()` to give a preview its own look. `engine:` in an `#include` names the engine's shader folder, from any shader.
+
+**Holes** (`holeChannel`, red above 0.5) drop the triangles of the grid that touch such a sample, in every pass, as a height field collider does for a sample without collision. They follow the grid : a hole narrower than the spacing of a distant tile closes there.
+
+**A page** is `pageSize x pageSize` 16 bit samples, `gridQuads * k + 1 + 2 * pageBorder` per side. Inside its border it is aligned on the tile's corners, so neighbours share their edge samples ; the border samples lie outside the tile and give seamless normals. A page should keep every other sample of its children's pages : geomorphing then closes exactly. A tile whose page has not arrived is drawn from its nearest loaded ancestor.
+
+**What the engine does each frame** that the view moves or a page arrives :
+
+- selects the tiles whose sample spacing covers at most `maxScreenError` pixels, frustum and horizon culled, within `maxTiles` ; a second selection, in every direction up to `shadowDistance`, feeds the shadow maps and other views (probe captures) ;
+- uploads the pages that arrived (16 per frame at most) into a `Texture2DArray` of `pageCapacity` layers, evicting the least recently used ones (never a page on screen, never a root page) ;
+- draws the tiles as instances of one grid mesh in the depth pre-pass, shadow, forward or G-buffer, and velocity passes. The material's vertex shader, compiled with `TILED_SURFACE`, places them (`shaders/common/tiled_surface.glsl`) : a biquadratic patch through nine points of the reference surface (round on a planet seen from orbit, precise at the ground : points are relative to the render origin), heights and normals from the page, geomorphing towards the parent's grid with the distance, and a skirt under each edge.
+
+**Shaders.** The engine's `lit` and `unlit` shaders support surfaces. A vertex shader of your own does what `lit.vert` does under `#ifdef TILED_SURFACE` (`#include "engine:common/tiled_surface.glsl"`) ; one that does not is not drawn. Reading the channels needs `lit.vert`, or a copy of its outputs in the same order. Texture coordinates are metres along the surface divided by `texturePeriod`, continuous across the tiles of a face.
+
+**Limits.** No editor outline or picking per tile (`objectId` answers for the whole surface), no lightmaps, and the surface is not part of the ray traced scene (path tracer, probe and lightmap bakes). The C ABI does not offer it yet : sandboxed and C plugins cannot create one. Collision is the owner's (`SHARD_COLLIDER_HEIGHTFIELD`, which a C++ plugin reaches [through the SDK](plugins.md#the-sdk-in-a-c-plugin)).
+
+The CPU parts have no GPU object, are deterministic and are tested without a window : `tile_id.hpp`, `tile_topology.hpp`, `tile_selector.hpp` (`SelectTiles`), `tile_page_cache.hpp` (`TilePageCache`), `tile_instance.hpp` (the 224 byte record a shader reads), `tile_grid.hpp`. `SHARD_TEXTURE_R16` / `TextureInternalFormat::R16` is the 16 bit normalized format for heights ; plugins drawing their own way have texture arrays in `shard.render` 1.2.
 
 ## Texture filtering
 

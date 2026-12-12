@@ -1,5 +1,6 @@
 #if !defined(_WIN32)
 
+#include "engine/platform/filesystem/data_folder.hpp"
 #include "engine/platform/filesystem/file_watcher.hpp"
 #include "engine/platform/filesystem/paths.hpp"
 
@@ -49,9 +50,10 @@ namespace Shard::Engine::Core::Platform {
             if (!recursive)
                 return;
 
+            // The data folder of an asset can hold millions of files : no watch inside, nothing there is an asset of the project
             std::error_code ec;
             for (std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec))
-                if (it->is_directory(ec))
+                if (it->is_directory(ec) && !DataFolder::IsDataFolder(it->path()))
                     AddWatch(Paths::Normalize(it->path().string()));
         }
 
@@ -89,7 +91,7 @@ namespace Shard::Engine::Core::Platform {
 
                     if (event->mask & IN_CREATE)
                     {
-                        if (isDirectory && recursive)
+                        if (isDirectory && recursive && !DataFolder::IsDataFolder(full))
                             AddWatch(full);
                         Push({ FileChangeKind::Created, full, {} });
                     }
@@ -106,7 +108,7 @@ namespace Shard::Engine::Core::Platform {
                     }
                     else if (event->mask & IN_MOVED_TO)
                     {
-                        if (isDirectory && recursive)
+                        if (isDirectory && recursive && !DataFolder::IsDataFolder(full))
                             AddWatch(full);
                         if (event->cookie == movedCookie && !movedFrom.empty())
                         {

@@ -6,6 +6,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include "engine/core/math/ellipsoid.hpp"
 #include "engine/physics/gravity.hpp"
 #include "engine/physics/gravity_field.hpp"
 #include "engine/physics/physics_body.hpp"
@@ -195,6 +196,71 @@ TEST(GravityFields, RadialIsPlanetGravity)
     planet.solidInterior = false;
     ASSERT_TRUE(EvaluateGravityField(planet, glm::dvec3(50.0, 0.0, 0.0), a, coverage));
     ExpectVec3Near(a, glm::vec3(-10.0f, 0.0f, 0.0f), 1e-4f);
+}
+
+// A flattened planet pulls against the normal of its surface, not at its centre
+TEST(GravityFields, FlattenedPlanetPullsAlongTheSurfaceNormal)
+{
+    GravityFieldData earth = Radial(glm::dvec3(0.0), 10.0f, 6378137.0f, 0.0f, GravityFalloff::InverseSquare);
+    earth.polarRadius = 6356752.0f;
+
+    // On the surface at 45 degrees : the strength is the surface's, and the direction leans away from the centre by the angle between geodetic and geocentric latitude
+    const Core::Ellipsoid body(double(earth.radius), double(earth.polarRadius));
+    const glm::dvec3 on = body.FromGeodetic(0.7853981633974483, 0.0, 0.0);
+    glm::vec3 a;
+    float coverage = 0.0f;
+    ASSERT_TRUE(EvaluateGravityField(earth, on, a, coverage));
+    EXPECT_NEAR(glm::length(a), 10.0f, 1e-3f);
+    EXPECT_NEAR(glm::dot(glm::dvec3(a) / double(glm::length(a)), -body.UpAt(on)), 1.0, 1e-6);
+    // ... and it is not the direction of the centre : the two differ by about 0.19 degrees
+    const double toCentre = glm::dot(glm::dvec3(a) / double(glm::length(a)), -on / glm::length(on));
+    EXPECT_LT(toCentre, 1.0 - 1e-6);
+    EXPECT_GT(toCentre, std::cos(0.0040));
+
+    // Higher up it weakens with the height, as the sphere of the mean radius would
+    const glm::dvec3 high = body.FromGeodetic(0.7853981633974483, 0.0, 1.0e6);
+    ASSERT_TRUE(EvaluateGravityField(earth, high, a, coverage));
+    const double mean = body.MeanRadius();
+    EXPECT_NEAR(glm::length(a), 10.0 * (mean / (mean + 1.0e6)) * (mean / (mean + 1.0e6)), 1e-3);
+
+    // Inside it goes to nothing at the centre, and is continuous across the surface
+    ASSERT_TRUE(EvaluateGravityField(earth, glm::dvec3(0.0), a, coverage));
+    EXPECT_NEAR(glm::length(a), 0.0f, 1e-3f);
+    glm::vec3 below, above;
+    ASSERT_TRUE(EvaluateGravityField(earth, body.FromGeodetic(0.3, 1.0, -0.01), below, coverage));
+    ASSERT_TRUE(EvaluateGravityField(earth, body.FromGeodetic(0.3, 1.0, 0.01), above, coverage));
+    EXPECT_LT(glm::length(glm::dvec3(below) - glm::dvec3(above)), 1e-3);
+}
+
+// polarRadius equal to the radius, or left at 0, is the sphere : same numbers as before the field existed
+TEST(GravityFields, PolarRadiusOfASphereChangesNothing)
+{
+    const GravityFieldData sphere = Radial(glm::dvec3(1.0, 2.0, 3.0), 10.0f, 100.0f, 400.0f, GravityFalloff::InverseSquare);
+    GravityFieldData same = sphere;
+    same.polarRadius = sphere.radius;
+    for (const glm::dvec3 p : { glm::dvec3(300.0, 20.0, 0.0), glm::dvec3(-10.0, 40.0, 7.0), glm::dvec3(1.0, 2.0, 3.0) }) {
+        glm::vec3 a, b;
+        float ca = 0, cb = 0;
+        const bool ra = EvaluateGravityField(sphere, p, a, ca), rb = EvaluateGravityField(same, p, b, cb);
+        EXPECT_EQ(ra, rb);
+        EXPECT_EQ(a, b);
+        EXPECT_EQ(ca, cb);
+    }
+}
+
+// The planet turns with the actor : the pole axis is the field's local Y
+TEST(GravityFields, FlattenedPlanetFollowsItsRotation)
+{
+    GravityFieldData planet = Radial(glm::dvec3(0.0), 10.0f, 1000.0f, 0.0f, GravityFalloff::Constant);
+    planet.polarRadius = 500.0f;
+    planet.rotation = glm::angleAxis(glm::radians(90.0), glm::dvec3(0.0, 0.0, 1.0));   // the pole now points along -X
+    glm::vec3 a;
+    float coverage = 0.0f;
+    ASSERT_TRUE(EvaluateGravityField(planet, glm::dvec3(-600.0, 0.0, 0.0), a, coverage));   // 100 m above the pole
+    EXPECT_NEAR(a.x, 10.0f, 1e-3f);                                                          // pulled back towards +X
+    EXPECT_NEAR(a.y, 0.0f, 1e-3f);
+    ASSERT_TRUE(EvaluateGravityField(planet, glm::dvec3(0.0, 1100.0, 0.0), a, coverage));   // 100 m above the equator
+    EXPECT_NEAR(a.y, -10.0f, 1e-3f);
 }
 
 TEST(GravityFields, RadialStopsAtReach)

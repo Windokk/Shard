@@ -335,14 +335,14 @@ namespace Shard::Engine::Rendering::VK {
 
         if (Context::Exists())
         {
-            // Reset the bindless slot to white, a reused id must not show this texture. The descriptor set belongs to the graphics thread, queued writes keep their order with the creation of a texture that reuses the id.
+            // Reset the bindless slot to the dummy texture, a reused id must not show this texture. The descriptor set belongs to the graphics thread, queued writes keep their order with the creation of a texture that reuses the id.
             const uint32_t id = m_Id;
             RenderThread::Get().Post([id] {
                 if (!Context::Exists())
                     return;
-                const Image& white = Context::Get().GetDummyImage(ShaderSamplerType::Texture2D);
-                if (white.IsValid())
-                    Context::Get().WriteBindless(id, white.view, Context::Get().GetDummySampler(ShaderSamplerType::Texture2D), white.RestingLayout());
+                const Image& dummy = Context::Get().GetDummyImage(ShaderSamplerType::Texture2D);
+                if (dummy.IsValid())
+                    Context::Get().WriteBindless(id, dummy.view, Context::Get().GetDummySampler(ShaderSamplerType::Texture2D), dummy.RestingLayout());
             });
 
             image.Destroy();

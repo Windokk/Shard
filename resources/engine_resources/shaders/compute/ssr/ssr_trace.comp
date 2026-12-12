@@ -2,6 +2,8 @@
 
 // Hierarchical-Z march (Uludag, "Hi-Z Screen-Space Cone-Traced Reflections", GPU Pro 5). Mirror ray, or in deferred one GGX-sampled ray per texel and frame, filtered by ssr_reflect and ssr_temporal. Writes the world-space hit (xyz) and confidence (w).
 
+#include "../../common/depth.glsl"
+
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(binding = 50) uniform sampler2D uHiZ;
@@ -42,13 +44,7 @@ const float kInf = 1e30;
 
 vec3 ViewPos(vec2 uv, float depth)
 {
-    vec4 v = uInvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    return v.xyz / v.w;
-}
-
-float LinearDepth(float depth)
-{
-    return uProjection[3][2] / ((depth * 2.0 - 1.0) + uProjection[2][2]);
+    return PositionFromDepth(uv, depth, uInvProjection);
 }
 
 bool March(vec3 o, vec3 dir, float tMax, out float tHit)
@@ -87,11 +83,12 @@ bool March(vec3 o, vec3 dir, float tMax, out float tHit)
         vec2 axis = vec2(abs(dir.x) > 1e-5 ? (target.x - o.x) / dir.x : kInf, abs(dir.y) > 1e-5 ? (target.y - o.y) / dir.y : kInf);
         float tBorder = min(axis.x, axis.y) + tEps;
 
-        if (pos.z >= closest)
+        // Reversed depth : behind the closest surface of the cell is a smaller value
+        if (pos.z <= closest)
         {
             if (level == 0)
             {
-                if (LinearDepth(pos.z) - LinearDepth(closest) <= uThickness)
+                if (LinearViewDepth(pos.z, uProjection) - LinearViewDepth(closest, uProjection) <= uThickness)
                 {
                     tHit = t;
                     return true;
@@ -105,7 +102,7 @@ bool March(vec3 o, vec3 dir, float tMax, out float tHit)
             continue;
         }
 
-        float tDepth = dir.z > 1e-7 ? (closest - o.z) / dir.z : kInf;
+        float tDepth = dir.z < -1e-12 ? (closest - o.z) / dir.z : kInf;
         if (tDepth < tBorder && tDepth < tMax)
         {
             if (level == 0)
@@ -194,14 +191,14 @@ vec4 Trace(ivec2 pix, float depth)
     vec3 ndcS = clipS.xyz / clipS.w;
     vec3 ndcE = clipE.xyz / clipE.w;
 
-    vec3 o = vec3((ndcS.xy * 0.5 + 0.5) * vec2(uFullSize), ndcS.z * 0.5 + 0.5);
-    vec3 e = vec3((ndcE.xy * 0.5 + 0.5) * vec2(uFullSize), ndcE.z * 0.5 + 0.5);
+    vec3 o = vec3((ndcS.xy * 0.5 + 0.5) * vec2(uFullSize), ndcS.z);
+    vec3 e = vec3((ndcE.xy * 0.5 + 0.5) * vec2(uFullSize), ndcE.z);
     vec3 dir = e - o;
 
     float tMax = 1.0;
     if (dir.x > 0.0) tMax = min(tMax, (float(uFullSize.x) - o.x) / dir.x); else if (dir.x < 0.0) tMax = min(tMax, -o.x / dir.x);
     if (dir.y > 0.0) tMax = min(tMax, (float(uFullSize.y) - o.y) / dir.y); else if (dir.y < 0.0) tMax = min(tMax, -o.y / dir.y);
-    if (dir.z > 0.0) tMax = min(tMax, (1.0 - o.z) / dir.z);
+    if (dir.z < 0.0) tMax = min(tMax, o.z / -dir.z);   // the far end of the depth range is 0
     if (tMax <= 0.0)
         return vec4(0.0);
 
@@ -240,7 +237,7 @@ void main()
     float depth = texelFetch(uHiZ, pix, 0).r;
 
     vec4 result = vec4(0.0);
-    if (depth < 1.0)
+    if (!IsEmptyDepth(depth))
     {
         vec4 hit = Trace(pix, depth);
         if (hit.w > 0.0)

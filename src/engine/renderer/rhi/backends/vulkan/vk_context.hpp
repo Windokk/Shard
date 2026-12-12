@@ -54,7 +54,6 @@ namespace Shard::Engine::Rendering::VK {
     struct Capabilities
     {
         bool blockCompression = false;
-        bool depthClipControl = false;
         bool conservativeRaster = false;
         bool memoryBudget = false;
         bool debugUtils = false;

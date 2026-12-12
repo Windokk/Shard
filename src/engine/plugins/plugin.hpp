@@ -30,6 +30,7 @@ namespace Shard::Engine::Worlds { class World; }
 
 struct ShardUiApi;
 struct ShardGizmoApi;
+struct ShardViewportInput;
 
 namespace Shard::Engine::Plugins {
 
@@ -184,6 +185,23 @@ namespace Shard::Engine::Plugins {
     struct EditorActorGizmoItem {
         std::string name;
         std::function<void(const ShardGizmoApi* gizmo, const std::shared_ptr<Objects::Actor>& actor)> draw;
+    };
+
+    // A mode of the editor's viewport where the mouse belongs to a plugin (ShardViewportToolDesc's engine side). The editor shows a toggle button
+    // for it, calls `input` each frame while it is active, then `draw` to paint its cursor. At most one tool is active, the editor owns that state :
+    // a plugin asks for a change with `request`, the editor applies it at the start of its next frame.
+    struct EditorViewportToolItem {
+        std::string name;
+        std::string tooltip;
+        // True : the tool used the input (a stroke), so the editor does not select, box select or scroll with it.
+        std::function<bool(const ShardViewportInput& input)> input;
+        std::function<void(const ShardGizmoApi* gizmo, const ShardViewportInput& input)> draw;
+        // Called when the tool is switched on or off. Off also ends a stroke it had begun.
+        std::function<void(bool active)> onActive;
+
+        enum class Request : int8_t { None = -1, Deactivate = 0, Activate = 1 };
+        Request request = Request::None;   // written by the plugin, read and cleared by the editor
+        bool active = false;               // written by the editor only
     };
 
     struct ToolValidatorItem {

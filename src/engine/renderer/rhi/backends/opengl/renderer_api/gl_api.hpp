@@ -42,7 +42,8 @@ namespace Shard::Engine::Rendering{
 
             glm::vec4 GetClearColor() override;
 
-            void Clear(ClearBit clearBits) override;
+            void Clear(ClearBit clearBits, float depth) override;
+            void ApplyDefaultState() override;
 
             void SetIndirectDrawBuffer(uint32_t bufferHandle) override;
 
@@ -94,8 +95,17 @@ namespace Shard::Engine::Rendering{
             void DrawIndexedIndirect(const std::shared_ptr<Pipeline> pipeline, uint32_t slot);
 
             uint32_t m_IndirectBuffer = 0;
-                
+
+            // No attributes : the shaders of the full screen and procedural draws build their vertices. The core profile still refuses a draw with no vertex array bound,
+            // which is what a frame with no mesh in view would leave. Made at the first such draw.
+            uint32_t m_EmptyVertexArray = 0;
+
+            void BindEmptyVertexArray();
+
             void DrawFullScreenTriangle();
+
+            // The instances of a tiled surface's grid, with the pipeline bound
+            void DrawSurface(const DrawCommand& command, const std::shared_ptr<Pipeline>& pipeline);
 
             void ExecuteDepthOnlyDraw(const DrawCommand& command);
 

@@ -63,7 +63,7 @@ void main()
     vec3 color = (axisColor * axisAlpha + gridColor * cellAlpha) / (axisAlpha + cellAlpha);
 
     vec4 clip = uProjection * uView * vec4(world, 1.0);
-    gl_FragDepth = clamp((clip.z / clip.w) * 0.5 + 0.5, 0.0, 1.0);
+    gl_FragDepth = clamp(clip.z / clip.w, 0.0, 1.0);
 
     FragColor = vec4(color, alpha);
 }

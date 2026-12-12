@@ -20,6 +20,7 @@
 #include "engine/assets/asset_references.hpp"
 #include "engine/core/diagnostics/logger.hpp"
 #include "engine/renderer/rhi/resources/texture/texture_settings.hpp"
+#include "engine/platform/filesystem/data_folder.hpp"
 
 namespace Shard::Editor::GUI::AssetOperations
 {
@@ -139,6 +140,18 @@ namespace Shard::Editor::GUI::AssetOperations
             return fs::path(Engine::Rendering::TextureSettingsPath(Path(file)).full);
         }
 
+        // The data folder of an asset (<file>.d : a landscape's packs) goes where its asset goes, whatever its size, and holds no asset itself
+        fs::path DataFolderOf(const std::string& file)
+        {
+            return fs::path(Engine::Core::Platform::DataFolder::FolderOf(file));
+        }
+
+        bool HasDataFolder(const std::string& file)
+        {
+            std::error_code ec;
+            return fs::is_regular_file(file, ec) && fs::is_directory(DataFolderOf(file), ec);
+        }
+
         void RegisterTree(const fs::path& root)
         {
             auto* fileManager = Engine::Core::GetEngine().GetFileManager();
@@ -148,9 +161,14 @@ namespace Shard::Editor::GUI::AssetOperations
                 return;
             }
 
-            for(auto& entry : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied)){
-                if(entry.is_regular_file())
-                    fileManager->RegisterAsset(Path(entry.path().string(), true));
+            std::error_code ec;
+            for(fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)){
+                if(it->is_directory(ec) && Engine::Core::Platform::DataFolder::IsDataFolder(it->path())){
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                if(it->is_regular_file(ec))
+                    fileManager->RegisterAsset(Path(it->path().string(), true));
             }
         }
     }
@@ -191,6 +209,10 @@ namespace Shard::Editor::GUI::AssetOperations
         if(isDirectory && IsUnder(newName, oldName))
             return Fail("A folder cannot be moved into itself.");
 
+        const bool hasData = !isDirectory && HasDataFolder(from.full);
+        if(hasData && fs::exists(DataFolderOf(to.full)))
+            return Fail("\"" + newName + Engine::Core::Platform::DataFolder::kSuffix.data() + "\" already exists.");
+
         AssetList affected = AssetsAt(oldName, isDirectory);
 
         std::string busy = FirstInUse(affected);
@@ -211,6 +233,17 @@ namespace Shard::Editor::GUI::AssetOperations
             std::error_code sidecarError;
             fs::remove(SidecarOf(to.full), sidecarError);
             fs::rename(SidecarOf(from.full), SidecarOf(to.full), sidecarError);
+        }
+
+        if(hasData){
+            std::error_code dataError;
+            fs::rename(DataFolderOf(from.full), DataFolderOf(to.full), dataError);
+            if(dataError){
+                // Not on the same volume (a rename cannot cross one) or busy : put the asset back, its data must not be left behind
+                std::error_code undoError;
+                fs::rename(to.full, from.full, undoError);
+                return Fail("Couldn't move the data of \"" + oldName + "\" : " + dataError.message());
+            }
         }
 
         // The asset keeps its ID so dependency lists stay valid.
@@ -246,6 +279,10 @@ namespace Shard::Editor::GUI::AssetOperations
         if(isDirectory && IsUnder(newName, oldName))
             return Fail("A folder cannot be copied into itself.");
 
+        const bool hasData = !isDirectory && HasDataFolder(from.full);
+        if(hasData && fs::exists(DataFolderOf(to.full)))
+            return Fail("\"" + newName + Engine::Core::Platform::DataFolder::kSuffix.data() + "\" already exists.");
+
         std::error_code ec;
         fs::create_directories(fs::path(to.full).parent_path(), ec);
         fs::copy(from.full, to.full, fs::copy_options::recursive, ec);
@@ -255,6 +292,17 @@ namespace Shard::Editor::GUI::AssetOperations
         if(!isDirectory && fs::exists(SidecarOf(from.full))){
             std::error_code sidecarError;
             fs::copy_file(SidecarOf(from.full), SidecarOf(to.full), fs::copy_options::overwrite_existing, sidecarError);
+        }
+
+        if(hasData){
+            std::error_code dataError;
+            fs::copy(DataFolderOf(from.full), DataFolderOf(to.full), fs::copy_options::recursive, dataError);
+            if(dataError){
+                std::error_code cleanup;
+                fs::remove_all(DataFolderOf(to.full), cleanup);
+                fs::remove(to.full, cleanup);
+                return Fail("Couldn't copy the data of \"" + oldName + "\" : " + dataError.message());
+            }
         }
 
         RegisterTree(fs::path(to.full));
@@ -309,6 +357,9 @@ namespace Shard::Editor::GUI::AssetOperations
         for(auto& [id, info] : affected)
             resources->TryUnloadAsset(info->baseInfos.nameInProject);
 
+        // Asked before the asset goes : once it is gone, the folder beside it is no longer its data
+        const bool hasData = !isDirectory && HasDataFolder(path.full);
+
         std::error_code ec;
         fs::remove_all(path.full, ec);
         if(ec)
@@ -319,6 +370,8 @@ namespace Shard::Editor::GUI::AssetOperations
         if(!isDirectory){
             std::error_code sidecarError;
             fs::remove(SidecarOf(path.full), sidecarError);
+            if(hasData)
+                fs::remove_all(DataFolderOf(path.full), sidecarError);
         }
 
         auto* assetManager = Engine::Core::GetEngine().GetAssetIDManager();
@@ -583,12 +636,16 @@ namespace Shard::Editor::GUI::AssetOperations
 
         int added = 0;
         std::error_code ec;
-        for(auto& entry : fs::recursive_directory_iterator(dir.full, fs::directory_options::skip_permission_denied, ec)){
-            if(!entry.is_regular_file() || entry.path().filename().string().front() == '.')
+        for(fs::recursive_directory_iterator it(dir.full, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)){
+            if(it->is_directory(ec) && Engine::Core::Platform::DataFolder::IsDataFolder(it->path())){
+                it.disable_recursion_pending();
+                continue;
+            }
+            if(!it->is_regular_file(ec) || it->path().filename().string().front() == '.')
                 continue;
 
             size_t count = assetManager->AssetIDMap.size();
-            engine->GetFileManager()->RegisterAsset(Path(entry.path().string(), true));
+            engine->GetFileManager()->RegisterAsset(Path(it->path().string(), true));
             if(assetManager->AssetIDMap.size() > count)
                 added++;
         }

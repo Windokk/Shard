@@ -85,7 +85,12 @@ namespace Shard::Engine::Objects::Components {
 
             bool IsInFrustum(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
-            glm::vec3 ScreenToWorld(float X, float Y, float depth);
+            // The ray under a pixel of the camera's view, in world space : from the near plane, unit direction
+            void ScreenRay(float x, float y, glm::vec3& origin, glm::vec3& direction) const;
+
+            // The same view as OpenGL's conventional projection (z in [-w, w], finite far plane), for CPU tools written for it, such as the transform gizmo.
+            // It places things on screen exactly as the render projection does : only the depth differs.
+            glm::mat4 GetGizmoProjection() const;
 
             glm::mat4 GetMatrix()
             {
@@ -109,8 +114,11 @@ namespace Shard::Engine::Objects::Components {
 
             static constexpr float MIN_NEAR_PLANE = 0.01f;
 
-            FIELD(Editable, tooltip=Farthest distance that is rendered)
+            FIELD(Editable, tooltip=Farthest distance that is rendered. With an infinite far plane it only bounds lights, shadows and fog)
             float farPlane = 100.0f;
+
+            FIELD(Editable, tooltip=Render to any distance, for planets and very large worlds. Perspective only)
+            bool infiniteFarPlane = false;
 
             FIELD(Editable, tooltip=Closest distance that is rendered. Too small a value causes depth precision artifacts)
             float nearPlane = 0.1f;

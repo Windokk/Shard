@@ -28,6 +28,57 @@ namespace Shard::Engine::Rendering {
             image.Transition(cmd, image.RestingLayout());
         }
 
+        void GlobalBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+        {
+            VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            barrier.srcStageMask = srcStage;
+            barrier.srcAccessMask = srcAccess;
+            barrier.dstStageMask = dstStage;
+            barrier.dstAccessMask = dstAccess;
+
+            VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dependency.memoryBarrierCount = 1;
+            dependency.pMemoryBarriers = &barrier;
+            vkCmdPipelineBarrier2(cmd, &dependency);
+        }
+
+        // vkCmdResolveImage does not take depth : an empty rendering pass resolves it. Sample zero is the only mode every device has, and what OpenGL's blit
+        // keeps ; it is a depth that was really drawn whatever the direction of the buffer, where min or max would grow the far or the near side of each edge.
+        void ResolveDepth(VkCommandBuffer cmd, Image& source, Image& destination)
+        {
+            constexpr VkPipelineStageFlags2 kDepthStages = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            constexpr VkAccessFlags2 kDepthAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            // A resolve, of a depth attachment too, runs in the colour output stage with colour accesses
+            constexpr VkPipelineStageFlags2 kResolveStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            constexpr VkAccessFlags2 kResolveAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+
+            source.Transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            destination.Transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            GlobalBarrier(cmd, kDepthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kDepthStages | kResolveStage, kDepthAccess | kResolveAccess);
+
+            VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            attachment.imageView = source.SubView(0, 1, 0, 1, VK_IMAGE_VIEW_TYPE_2D);
+            attachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            attachment.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+            attachment.resolveImageView = destination.SubView(0, 1, 0, 1, VK_IMAGE_VIEW_TYPE_2D);
+            attachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+            VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            info.renderArea = {{0, 0}, {source.width, source.height}};
+            info.layerCount = 1;
+            info.pDepthAttachment = &attachment;
+            vkCmdBeginRendering(cmd, &info);
+            vkCmdEndRendering(cmd);
+
+            // The transitions below wait on the depth stages, which the resolve's write has to reach first
+            GlobalBarrier(cmd, kResolveStage, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, kDepthStages, kDepthAccess);
+
+            ClearToResting(cmd, source);
+            ClearToResting(cmd, destination);
+        }
+
         // Missing channels read 0 and alpha 1, like glReadPixels.
         void TexelToRGBA(const uint8_t* in, VkFormat format, uint32_t texel, float out[4])
         {
@@ -45,6 +96,13 @@ namespace Shard::Engine::Rendering {
                 case VK_FORMAT_B8G8R8A8_UNORM:
                     out[0] = in[2] / 255.0f; out[1] = in[1] / 255.0f; out[2] = in[0] / 255.0f; out[3] = in[3] / 255.0f;
                     break;
+                case VK_FORMAT_R16_UNORM:
+                {
+                    uint16_t value;
+                    std::memcpy(&value, in, sizeof(value));
+                    out[0] = value / 65535.0f;
+                    break;
+                }
                 case VK_FORMAT_R16_SFLOAT:
                 case VK_FORMAT_R16G16_SFLOAT:
                 case VK_FORMAT_R16G16B16A16_SFLOAT:
@@ -377,31 +435,35 @@ namespace Shard::Engine::Rendering {
 
     void VKFramebuffer::ResolveMultisampled()
     {
-        if (!m_Specifications.multisampled || !m_ResolveColor || !m_Color)
+        const bool color = m_Color && m_ResolveColor && m_Color->image.IsValid() && m_ResolveColor->image.IsValid();
+        const bool depth = m_Depth && m_ResolveDepth && m_Depth->image.IsValid() && m_ResolveDepth->image.IsValid();
+        if (!m_Specifications.multisampled || (!color && !depth))
             return;
 
         Context& context = Context::Get();
         context.EnsureOutsideRendering();
         VkCommandBuffer cmd = context.Cmd();
 
-        Image& source = m_Color->image;
-        Image& destination = m_ResolveColor->image;
-        if (!source.IsValid() || !destination.IsValid())
-            return;
+        if (color)
+        {
+            Image& source = m_Color->image;
+            Image& destination = m_ResolveColor->image;
 
-        source.Transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        destination.Transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            source.Transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            destination.Transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-        VkImageResolve region{};
-        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.extent = {source.width, source.height, 1};
-        vkCmdResolveImage(cmd, source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            VkImageResolve region{};
+            region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.extent = {source.width, source.height, 1};
+            vkCmdResolveImage(cmd, source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-        ClearToResting(cmd, source);
-        ClearToResting(cmd, destination);
+            ClearToResting(cmd, source);
+            ClearToResting(cmd, destination);
+        }
 
-        // A depth image cannot be resolved by an API command, so readers of single-sample depth read the samples.
+        if (depth)
+            ResolveDepth(cmd, m_Depth->image, m_ResolveDepth->image);
     }
 
     void VKFramebuffer::CopyFrom(std::shared_ptr<Framebuffer> src)
@@ -516,6 +578,7 @@ namespace Shard::Engine::Rendering {
             case VK_FORMAT_R8G8B8A8_UNORM:
             case VK_FORMAT_R8G8B8A8_SRGB:
             case VK_FORMAT_B8G8R8A8_UNORM:
+            case VK_FORMAT_R16_UNORM:
             case VK_FORMAT_R16_SFLOAT:
             case VK_FORMAT_R16G16_SFLOAT:
             case VK_FORMAT_R16G16B16A16_SFLOAT:

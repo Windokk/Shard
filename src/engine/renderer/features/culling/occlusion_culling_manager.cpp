@@ -75,6 +75,7 @@ namespace Shard::Engine::Rendering {
     {
         return !command.fullscreenTri
             && command.mesh
+            && !command.surface          // its tiles are instanced, and already selected for the frustum
             && command.material
             && command.indexCount > 0
             && command.material->GetOpacity() != Opacity::Translucent;

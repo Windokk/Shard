@@ -40,7 +40,7 @@ namespace Shard::Engine::Objects{
     {
         Rendering::PipelineSpecifications specs;
         specs.vertexLayout = {};
-        specs.depthCompare = Rendering::DepthCompareOp::LessOrEqual;
+        specs.depthCompare = Rendering::DepthCompareOp::GreaterOrEqual;
         specs.depthWrite = false;
         specs.cullMode = Rendering::CullMode::Front;
         specs.shader = m_Material->GetShader();

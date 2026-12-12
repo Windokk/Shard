@@ -12,6 +12,9 @@
 
 #include <shard/shard_render.h>
 
+#include "engine/renderer/rhi/depth_convention.hpp"
+#include "engine/renderer/rhi/render_thread.hpp"
+#include "engine/renderer/rhi/resources/texture/texture_array.hpp"
 #include "engine/assets/resources_manager.hpp"
 #include "engine/c_abi_render.hpp"
 #include "engine/c_abi_render_internal.hpp"
@@ -431,11 +434,15 @@ namespace Shard::Engine::Plugins::CAbi {
             return gMeshes.Remove(PluginOwner(handle), mesh) ? SHARD_OK : SHARD_E_STALE_HANDLE;
         }
 
+        // Array limits : what every desktop GPU accepts, and a total a plugin cannot reach by mistake
+        constexpr uint32_t kMaxTextureLayers = 2048;
+        constexpr size_t kMaxTextureArrayBytes = size_t(2) << 30;
+
         uint32_t PixelBytes(uint32_t format)
         {
             switch (format) {
                 case SHARD_TEXTURE_R8: return 1;
-                case SHARD_TEXTURE_RG8: case SHARD_TEXTURE_R16F: return 2;
+                case SHARD_TEXTURE_RG8: case SHARD_TEXTURE_R16F: case SHARD_TEXTURE_R16: return 2;
                 case SHARD_TEXTURE_RGBA8: case SHARD_TEXTURE_R32F: return 4;
                 case SHARD_TEXTURE_RGBA16F: return 8;
                 default: return 0;
@@ -454,6 +461,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 case SHARD_TEXTURE_R16F: spec.format = TextureFormat::RED; spec.internalFormat = TextureInternalFormat::R16F; spec.halfFloatPixelData = true; break;
                 case SHARD_TEXTURE_RGBA16F: spec.format = TextureFormat::RGBA; spec.internalFormat = TextureInternalFormat::RGBA16F; spec.halfFloatPixelData = true; break;
                 case SHARD_TEXTURE_R32F: spec.format = TextureFormat::RED; spec.internalFormat = TextureInternalFormat::R32F; break;
+                case SHARD_TEXTURE_R16: spec.format = TextureFormat::RED; spec.internalFormat = TextureInternalFormat::R16; break;
             }
             spec.generateMips = (r.flags & SHARD_TEXTURE_MIPS) != 0;
             spec.srgb = (r.flags & SHARD_TEXTURE_SRGB) != 0;
@@ -488,10 +496,12 @@ namespace Shard::Engine::Plugins::CAbi {
             if (r.failed) return;
             if (!r.decoded) DecodeFile(r);
             if (r.failed) return;
-            if (!r.texture && !r.framebuffer) {
+            if (!r.texture && !r.array && !r.framebuffer) {
                 if (gUploads >= kUploadsPerFrame * 4) return;
                 ++gUploads;
-                if (r.flags & SHARD_TEXTURE_RENDER_TARGET) {
+                if (r.layers > 1) {
+                    r.array = Texture2DArray::Create(SpecsOf(r), r.layers);
+                } else if (r.flags & SHARD_TEXTURE_RENDER_TARGET) {
                     FramebufferSpecifications specs;
                     specs.width = r.width;
                     specs.height = r.height;
@@ -514,6 +524,15 @@ namespace Shard::Engine::Plugins::CAbi {
                     r.texture->UpdateRegion(region.x, region.y, region.w, region.h, region.bytes.data(), 0);
                 r.regions.clear();
             }
+            if (r.array && !r.regions.empty()) {
+                // Everything queued since the last frame goes in one call : one state change on the GPU and one rebuild of the mips
+                std::vector<TextureLayerUpload> uploads;
+                uploads.reserve(r.regions.size());
+                for (const TextureRec::Region& region : r.regions)
+                    uploads.push_back({ region.layer, region.x, region.y, region.w, region.h, region.bytes.data(), 0 });
+                OnGraphicsThread([&] { return r.array->UpdateLayers(uploads.data(), uploads.size()); });
+                r.regions.clear();
+            }
         }
 
         ShardResult SHARD_CALL TextureCreate(ShardPluginCtx handle, const ShardTextureDesc* desc, ShardTexture* out)
@@ -527,7 +546,11 @@ namespace Shard::Engine::Plugins::CAbi {
                 if (desc->structSize < offsetof(ShardTextureDesc, name)) return SHARD_E_INVALID_ARG;
                 const uint32_t pixel = PixelBytes(desc->format);
                 if (!pixel || desc->width == 0 || desc->height == 0 || desc->width > 16384 || desc->height > 16384) return SHARD_E_INVALID_ARG;
-                if (desc->layers > 1) { ctx->Error("texture : this host has no texture arrays yet"); return SHARD_E_UNSUPPORTED; }
+                const uint32_t layers = std::max(desc->layers, 1u);
+                if (layers > kMaxTextureLayers) { ctx->Error("texture : an array has at most " + std::to_string(kMaxTextureLayers) + " layers"); return SHARD_E_INVALID_ARG; }
+                if (layers > 1 && (desc->flags & SHARD_TEXTURE_RENDER_TARGET)) { ctx->Error("texture : an array cannot be a render target"); return SHARD_E_INVALID_ARG; }
+                const size_t layerBytes = size_t(desc->width) * desc->height * pixel;
+                if (layers > 1 && layerBytes > kMaxTextureArrayBytes / layers) { ctx->Error("texture : the array is over " + std::to_string(kMaxTextureArrayBytes >> 20) + " MiB"); return SHARD_E_OUT_OF_MEMORY; }
                 if ((desc->flags & SHARD_TEXTURE_RENDER_TARGET) && desc->format != SHARD_TEXTURE_RGBA8) return SHARD_E_INVALID_ARG;
                 auto rec = std::make_shared<TextureRec>();
                 rec->owner = PluginOwner(handle);
@@ -535,7 +558,13 @@ namespace Shard::Engine::Plugins::CAbi {
                 rec->height = desc->height;
                 rec->format = desc->format;
                 rec->flags = desc->flags;
-                if (desc->pixels) rec->pixels.assign(static_cast<const uint8_t*>(desc->pixels), static_cast<const uint8_t*>(desc->pixels) + size_t(desc->width) * desc->height * pixel);
+                rec->layers = layers;
+                if (const uint8_t* source = static_cast<const uint8_t*>(desc->pixels)) {
+                    if (layers == 1) rec->pixels.assign(source, source + layerBytes);
+                    // The layers of an array are queued like updates : the GPU array starts zeroed, so nothing is staged for one created empty
+                    else for (uint32_t layer = 0; layer < layers; ++layer)
+                        rec->regions.push_back({ 0, 0, desc->width, desc->height, std::vector<uint8_t>(source + layer * layerBytes, source + (layer + 1) * layerBytes), layer });
+                }
                 *out = gTextures.Add(PluginOwner(handle), rec);
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
@@ -548,7 +577,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 std::shared_ptr<TextureRec> r = gTextures.Get(PluginOwner(handle), texture);
                 if (!r) return SHARD_E_STALE_HANDLE;
                 if (r->flags & SHARD_TEXTURE_RENDER_TARGET) return SHARD_E_INVALID_ARG;
-                if (region->layer != 0 || region->width == 0 || region->height == 0 || uint64_t(region->x) + region->width > r->width || uint64_t(region->y) + region->height > r->height) return SHARD_E_INVALID_ARG;
+                if (region->layer >= r->layers || region->width == 0 || region->height == 0 || uint64_t(region->x) + region->width > r->width || uint64_t(region->y) + region->height > r->height) return SHARD_E_INVALID_ARG;
                 const uint32_t pixel = PixelBytes(r->format);
                 const uint32_t pitch = region->rowPitch ? region->rowPitch : region->width * pixel;
                 if (pitch < region->width * pixel) return SHARD_E_INVALID_ARG;
@@ -559,7 +588,10 @@ namespace Shard::Engine::Plugins::CAbi {
                 copy.bytes.resize(size_t(region->width) * region->height * pixel);
                 for (uint32_t row = 0; row < region->height; ++row)
                     std::memcpy(copy.bytes.data() + size_t(row) * region->width * pixel, static_cast<const uint8_t*>(region->pixels) + size_t(row) * pitch, size_t(region->width) * pixel);
-                if (!r->texture) {
+                copy.layer = region->layer;
+                if (r->layers > 1) {
+                    r->regions.push_back(std::move(copy));
+                } else if (!r->texture) {
                     if (r->pixels.empty()) r->pixels.assign(size_t(r->width) * r->height * pixel, 0);
                     for (uint32_t row = 0; row < region->height; ++row)
                         std::memcpy(r->pixels.data() + (size_t(region->y + row) * r->width + region->x) * pixel, copy.bytes.data() + size_t(row) * region->width * pixel, size_t(region->width) * pixel);
@@ -702,6 +734,17 @@ namespace Shard::Engine::Plugins::CAbi {
             return gMaterials.Remove(PluginOwner(handle), material) ? SHARD_OK : SHARD_E_STALE_HANDLE;
         }
 
+        // What a sampler of a material is given : the 2D texture or the array, 0 while it is not there yet
+        uint32_t SampledTextureOf(PluginOwner owner, ShardTexture handle)
+        {
+            std::shared_ptr<TextureRec> r = gTextures.Get(owner, handle);
+            if (!r) return 0;
+            EnsureTexture(*r);
+            std::lock_guard<std::mutex> lock(r->mutex);
+            if (r->array) return r->array->GetHandle();
+            return r->texture ? r->texture->GetHandle() : 0;
+        }
+
         std::shared_ptr<Material> ResolveMaterial(PluginOwner owner, ShardMaterial handle)
         {
             std::shared_ptr<MaterialRec> r = gMaterials.Get(owner, handle);
@@ -716,7 +759,7 @@ namespace Shard::Engine::Plugins::CAbi {
                     uint64_t native = 0;
                     if (texture) {
                         if (std::shared_ptr<Framebuffer> fb = ResolveRenderTarget(owner, texture)) native = fb->GetColorAttachment();
-                        else if (std::shared_ptr<Texture2D> t = ResolveTexture(owner, texture)) native = t->GetHandle();
+                        else if (const uint32_t sampled = SampledTextureOf(owner, texture)) native = sampled;
                         else pending = true;
                     }
                     r->material->SetTextureParameter(name, native);
@@ -824,7 +867,11 @@ namespace Shard::Engine::Plugins::CAbi {
                 ShardResult prepared;
                 if (!Prepare(handle, prepared)) return prepared;
                 if (desc->maxSprites == 0 || desc->maxSprites > 262144 || desc->facing > SHARD_SPRITE_FACE_FIXED || desc->blend > SHARD_BLEND_PREMULTIPLIED) return SHARD_E_INVALID_ARG;
-                if (desc->texture && !gTextures.Get(PluginOwner(handle), desc->texture)) return SHARD_E_STALE_HANDLE;
+                if (desc->texture) {
+                    const std::shared_ptr<TextureRec> texture = gTextures.Get(PluginOwner(handle), desc->texture);
+                    if (!texture) return SHARD_E_STALE_HANDLE;
+                    if (texture->layers > 1) return SHARD_E_INVALID_ARG;     // sprites sample a 2D texture
+                }
                 auto rec = std::make_shared<SpriteBatchRec>();
                 rec->owner = PluginOwner(handle);
                 rec->desc = *desc;
@@ -949,6 +996,7 @@ namespace Shard::Engine::Plugins::CAbi {
                     info.fovDegrees = c.fovDegrees;
                     info.orthoSize = c.orthoSize;
                     info.nearPlane = c.nearPlane; info.farPlane = c.farPlane;
+                    info.infiniteFarPlane = c.infiniteFarPlane && !c.orthographic ? SHARD_TRUE : SHARD_FALSE;
                     for (int i = 0; i < 3; ++i) info.position[i] = frame.position[i];
                     const glm::quat q = glm::quat_cast(glm::transpose(glm::mat3(c.view)));
                     info.rotation[0] = q.x; info.rotation[1] = q.y; info.rotation[2] = q.z; info.rotation[3] = q.w;
@@ -990,11 +1038,12 @@ namespace Shard::Engine::Plugins::CAbi {
                 if (!GetCameraFrame(frame)) return SHARD_E_UNSUPPORTED;
                 const glm::vec2 ndc((x / float(frame.width)) * 2.0f - 1.0f, 1.0f - (y / float(frame.height)) * 2.0f);
                 const glm::mat4 inverse = glm::inverse(frame.projection);
-                glm::vec4 near = inverse * glm::vec4(ndc, -1.0f, 1.0f), far = inverse * glm::vec4(ndc, 1.0f, 1.0f);
-                near /= near.w; far /= far.w;
+                // Reversed depth : the near plane is at NDC z = 1. The second point is half way down the depth range, never at 0 which may be infinity.
+                glm::vec4 near = inverse * glm::vec4(ndc, Depth::kViewNear, 1.0f), further = inverse * glm::vec4(ndc, 0.5f, 1.0f);
+                near /= near.w; further /= further.w;
                 const glm::mat3 toWorld = glm::transpose(glm::mat3(frame.rotationView));
                 const glm::vec3 nearWorld = toWorld * glm::vec3(near);
-                glm::vec3 dir = toWorld * glm::normalize(glm::vec3(far) - glm::vec3(near));
+                glm::vec3 dir = toWorld * glm::normalize(glm::vec3(further) - glm::vec3(near));
                 if (frame.proxy->orthographic) {
                     for (int i = 0; i < 3; ++i) origin[i] = frame.position[i] + double(nearWorld[i]);
                 } else {

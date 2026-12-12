@@ -2,6 +2,7 @@
 #include "apps/editor/gui/plugin_ui.hpp"
 #include "engine/c_abi_render.hpp"
 #include "engine/plugins/plugin.hpp"
+#include <shard/shard_editor.h>
 
 #include "engine/world/engine.hpp"
 #include "engine/platform/windowing/iplatform.hpp"
@@ -295,6 +296,11 @@ namespace Shard::Editor::GUI {
         viewportImageMin = ImGui::GetItemRectMin();
         viewportImageMax = ImGui::GetItemRectMax();
 
+        // A tool of a plugin owns the mouse in the editor view : the selection gizmo would only get in its way
+        pluginToolActive = ApplyPluginViewportToolRequests() && !gameView && !Engine::Core::GetEngine().IsInPlayMode();
+        if (!pluginToolActive)
+            pluginToolStroke = 0;
+
         // Plugin overlays draw in this image, their UI maps window positions of input events into it.
         {
             const ImVec2 windowPos = ImGui::GetMainViewport()->Pos;
@@ -308,7 +314,7 @@ namespace Shard::Editor::GUI {
             HandleShortcuts();
         }
 
-        if(!gameView && parent && parent->GetSelectedActor() && parent->settings.showGizmos)
+        if(!gameView && !pluginToolActive && parent && parent->GetSelectedActor() && parent->settings.showGizmos)
             DrawObjectGizmo();
 
         if(!gameView && parent && parent->HasSelection() && parent->settings.showGizmos && camera)
@@ -316,6 +322,8 @@ namespace Shard::Editor::GUI {
             const float low[2] = { viewportImageMin.x, viewportImageMin.y }, high[2] = { viewportImageMax.x, viewportImageMax.y };
             DrawPluginGizmos(camera->GetProjection() * camera->GetView(), low, high, parent->GetSelectedActors());
         }
+
+        UpdatePluginTool(gameView);
 
         DrawCollisionOverlay(gameView);
 
@@ -413,6 +421,7 @@ namespace Shard::Editor::GUI {
         DrawSnapControls();
 
         DrawPluginToolbar();
+        DrawPluginViewportToolButtons();
 
         ImGui::SameLine();
 
@@ -591,7 +600,7 @@ namespace Shard::Editor::GUI {
             imageSize.y
         );
         glm::mat4 view = cam->GetView();
-        glm::mat4 proj = cam->GetProjection();
+        glm::mat4 proj = cam->GetGizmoProjection();
 
         // ImGuizmo works in world space (driven by the camera's world view matrix). Give it the actor's world matrix and convert back to local on write.
         glm::mat4 transform = selected->transform->GetWorldMatrix();
@@ -842,7 +851,7 @@ namespace Shard::Editor::GUI {
 
             origin.y += startOffset;
 
-            Engine::Physics::RaycastRequest request{origin, glm::vec3(0, -1, 0), maxDistance};
+            Engine::Physics::RaycastRequest request{glm::dvec3(origin), glm::vec3(0, -1, 0), maxDistance};
             request.bodyFilter = &ignoreSelf;
             Engine::Physics::RaycastResult hit = Engine::Core::GetEngine().GetPhysicsManager()->RayCast(request);
             float floorDistance = hit.hit ? hit.hitDistance : FLT_MAX;
@@ -904,9 +913,8 @@ namespace Shard::Editor::GUI {
                 float localX = mouse.x - viewportImageMin.x;
                 float localY = mouse.y - viewportImageMin.y;
 
-                glm::vec3 nearPoint = camera->ScreenToWorld(localX, localY, 0.0f);
-                glm::vec3 farPoint  = camera->ScreenToWorld(localX, localY, 1.0f);
-                glm::vec3 dir = glm::normalize(farPoint - nearPoint);
+                glm::vec3 nearPoint, dir;
+                camera->ScreenRay(localX, localY, nearPoint, dir);
 
                 Engine::Physics::RaycastResult hit = Engine::Core::GetEngine().GetPhysicsManager()->RayCast({nearPoint, dir, 10000.0f});
                 glm::vec3 spawnPos = nearPoint + dir * (hit.hit ? hit.hitDistance : 15.0f);
@@ -1289,6 +1297,65 @@ namespace Shard::Editor::GUI {
         ImGui::End();
     }
 
+    void ViewportWindow::UpdatePluginTool(bool gameView)
+    {
+        if (!pluginToolActive || gameView || !camera || !cameraActor)
+            return;
+
+        const ImGuiIO& io = ImGui::GetIO();
+        const bool hovered = viewportHovered && !uiHovered && !ImGuizmo::IsUsing() && !isUsingViewGizmo;
+
+        // A stroke belongs to the tool from the press over the image to the release, wherever the cursor goes in between
+        constexpr uint32_t kButtonBits[3] = { SHARD_VIEWPORT_BUTTON_LEFT, SHARD_VIEWPORT_BUTTON_RIGHT, SHARD_VIEWPORT_BUTTON_MIDDLE };
+        constexpr int kImGuiButtons[3] = { ImGuiMouseButton_Left, ImGuiMouseButton_Right, ImGuiMouseButton_Middle };
+        uint32_t held = 0, pressed = 0, released = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            const uint32_t bit = kButtonBits[i];
+            const int button = kImGuiButtons[i];
+            if (hovered && ImGui::IsMouseClicked(button, false))
+            {
+                pluginToolStroke |= bit;
+                pressed |= bit;
+            }
+            if (!(pluginToolStroke & bit))
+                continue;
+            if (ImGui::IsMouseDown(button))
+                held |= bit;
+            else
+            {
+                pluginToolStroke &= ~bit;
+                released |= bit;
+            }
+        }
+
+        const float localX = io.MousePos.x - viewportImageMin.x;
+        const float localY = io.MousePos.y - viewportImageMin.y;
+        glm::vec3 nearPoint, direction;
+        camera->ScreenRay(localX, localY, nearPoint, direction);
+        const glm::dvec3 origin = cameraActor->transform->GetWorldPositionD();
+
+        ShardViewportInput input{};
+        input.structSize = sizeof(input);
+        input.hovered = hovered ? 1u : 0u;
+        input.ray_origin[0] = origin.x; input.ray_origin[1] = origin.y; input.ray_origin[2] = origin.z;
+        input.ray_direction[0] = direction.x; input.ray_direction[1] = direction.y; input.ray_direction[2] = direction.z;
+        input.mouse[0] = localX; input.mouse[1] = localY;
+        input.mouse_delta[0] = io.MouseDelta.x; input.mouse_delta[1] = io.MouseDelta.y;
+        input.viewport_size[0] = viewportSize.x; input.viewport_size[1] = viewportSize.y;
+        input.scroll = hovered ? io.MouseWheel : 0.0f;
+        input.buttons = held;
+        input.pressed = pressed;
+        input.released = released;
+        input.modifiers = (io.KeyCtrl ? SHARD_VIEWPORT_MOD_CTRL : 0u) | (io.KeyShift ? SHARD_VIEWPORT_MOD_SHIFT : 0u) | (io.KeyAlt ? SHARD_VIEWPORT_MOD_ALT : 0u);
+        input.delta_time = io.DeltaTime;
+
+        RunPluginViewportTool(input);
+
+        const float low[2] = { viewportImageMin.x, viewportImageMin.y }, high[2] = { viewportImageMax.x, viewportImageMax.y };
+        DrawPluginViewportTool(camera->GetProjection() * camera->GetView(), low, high, input);
+    }
+
     void ViewportWindow::ProcessInputs()
     {
         Engine::Core::Platform::IInput* input = Engine::Core::GetEngine().GetInputManager();
@@ -1305,8 +1372,11 @@ namespace Shard::Editor::GUI {
 
         const bool gameView = parent && parent->IsGameView();
 
-        if (HandleMarquee(canStartInteraction && !isDragging && !gameView))
+        if (HandleMarquee(canStartInteraction && !isDragging && !gameView && !pluginToolActive))
             return;
+
+        // The left button is a plugin tool's while one is active : the camera looks with the right one
+        const Engine::Input::MouseButton lookButton = pluginToolActive ? Engine::Input::MouseButton::Right : Engine::Input::MouseButton::Left;
 
         if (!cameraActor || (!isDragging && !canStartInteraction))
             return;
@@ -1318,10 +1388,11 @@ namespace Shard::Editor::GUI {
 
         if (input->IsKeyDown(Engine::Input::Key::W) || input->IsKeyDown(Engine::Input::Key::A) ||
             input->IsKeyDown(Engine::Input::Key::S) || input->IsKeyDown(Engine::Input::Key::D) ||
-            input->IsMouseDown(Engine::Input::MouseButton::Left))
+            input->IsMouseDown(lookButton))
             focusAnimating = false;
 
-        const bool moveKeys = !ImGui::GetIO().KeyCtrl;
+        // Under a tool the keys are the tool's too, unless the camera is flying
+        const bool moveKeys = !ImGui::GetIO().KeyCtrl && (!pluginToolActive || input->IsMouseDown(lookButton));
 
         if(moveKeys && input->IsKeyDown(Engine::Input::Key::W)){
             cameraActor->transform->Translate(cameraActor->transform->GetForward() * cameraSpeed * time->GetDeltaTime());
@@ -1336,7 +1407,7 @@ namespace Shard::Editor::GUI {
             cameraActor->transform->Translate(glm::normalize(glm::cross(cameraActor->transform->GetForward(), cameraActor->transform->GetUp())) * cameraSpeed * time->GetDeltaTime());
         }
         
-        if (input->IsMouseDown(Engine::Input::MouseButton::Left))
+        if (input->IsMouseDown(lookButton))
         {
             if (firstClick)
             {
@@ -1366,14 +1437,14 @@ namespace Shard::Editor::GUI {
             
             cameraActor->transform->SetRotation(rotation);
         }
-        if(input->IsMouseUp(Engine::Input::MouseButton::Left))
+        if(input->IsMouseUp(lookButton))
         {
             if (!firstClick)
                 input->SetCursorVisibility(Engine::Core::Platform::CursorVisibility::Visible);
             firstClick = true;
         }
     
-        if(!gameView && input->WasMouseReleased(Engine::Input::MouseButton::Left)){
+        if(!gameView && !pluginToolActive && input->WasMouseReleased(Engine::Input::MouseButton::Left)){
             
             if(Engine::Core::GetEngine().GetTimeManager()->CurrentAppTime().seconds - firstClickTime > 0.3f){
                 return;
@@ -1402,11 +1473,8 @@ namespace Shard::Editor::GUI {
     {
         Engine::Core::IEngineContext* engine = &Engine::Core::GetEngine();
 
-        glm::vec3 nearPoint = camera->ScreenToWorld(localX, localY, 0.0f);
-        glm::vec3 farPoint  = camera->ScreenToWorld(localX, localY, 1.0f);
-
-        glm::vec3 dir = glm::normalize(farPoint - nearPoint);
-        glm::vec3 origin = nearPoint;
+        glm::vec3 origin, dir;
+        camera->ScreenRay(localX, localY, origin, dir);
 
         // The ray is in the camera's frame, physics works in the root frame. Only ask physics when the camera is there, otherwise every model goes through the bounds test.
         const Engine::Core::ReferenceFrameTree* frames = cameraActor && cameraActor->transform ? cameraActor->transform->GetFrameTree() : nullptr;

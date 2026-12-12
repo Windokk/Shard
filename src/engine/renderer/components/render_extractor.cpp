@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "render_extractor.hpp"
 
 #include <algorithm>
@@ -292,6 +293,7 @@ namespace Shard::Engine::Rendering {
             proxy.up = transform->GetWorldUp();
             proxy.nearPlane = camera.nearPlane;
             proxy.farPlane = camera.farPlane;
+            proxy.infiniteFarPlane = camera.infiniteFarPlane && !camera.orthographic;
             proxy.fovDegrees = camera.fov;
             proxy.orthoSize = camera.orthoSize;
             proxy.width = int(camera.GetSize().x);
@@ -318,7 +320,8 @@ namespace Shard::Engine::Rendering {
                 proxy.view = glm::lookAt(view->position, view->target, proxy.up);
                 if (view->fovDegrees > 0.0f && !proxy.orthographic) {
                     proxy.fovDegrees = view->fovDegrees;
-                    proxy.projection = glm::perspective(glm::radians(proxy.fovDegrees), proxy.AspectRatio(), proxy.nearPlane, proxy.farPlane);
+                    proxy.projection = Depth::ViewPerspective(glm::radians(proxy.fovDegrees), proxy.AspectRatio(), proxy.nearPlane,
+                                                              proxy.infiniteFarPlane ? 0.0f : proxy.farPlane);
                 }
                 proxy.viewProjection = proxy.projection * proxy.view;
             }
@@ -341,7 +344,7 @@ namespace Shard::Engine::Rendering {
                    a.projection != b.projection || a.position != b.position || a.nearPlane != b.nearPlane ||
                    a.farPlane != b.farPlane || a.fovDegrees != b.fovDegrees || a.orthoSize != b.orthoSize ||
                    a.width != b.width || a.height != b.height || a.orthographic != b.orthographic ||
-                   a.frustumCulling != b.frustumCulling;
+                   a.frustumCulling != b.frustumCulling || a.infiniteFarPlane != b.infiniteFarPlane;
         }
 
         bool Differs(const LightProxy& a, const LightProxy& b)

@@ -77,7 +77,7 @@ namespace Shard::Engine::Rendering {
             void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
             void SetClearColor(float r, float g, float b, float a) override { m_ClearColor = glm::vec4(r, g, b, a); }
             glm::vec4 GetClearColor() override { return m_ClearColor; }
-            void Clear(ClearBit clearBits) override;
+            void Clear(ClearBit clearBits, float depth) override;
             void SetIndirectDrawBuffer(uint32_t bufferHandle) override { m_IndirectBuffer = bufferHandle; }
             void InvalidateStateCache() override;
             void SetDepthSweep(DepthSweep sweep) override;
@@ -194,7 +194,8 @@ namespace Shard::Engine::Rendering {
             bool m_DynamicStateValid = false;
             VkCullModeFlags m_CullMode = 0;
             bool m_DepthTest = false, m_DepthWrite = false;
-            VkCompareOp m_DepthCompare = VK_COMPARE_OP_LESS;
+            VkCompareOp m_DepthCompare = VK_COMPARE_OP_GREATER;
+            float m_PendingClearDepth = 0.0f;   // what the next depth clear writes
             VkPrimitiveTopology m_Topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
             VkViewport m_BoundViewport{};
             bool m_BoundViewportValid = false;

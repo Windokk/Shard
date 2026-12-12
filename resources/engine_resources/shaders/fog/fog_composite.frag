@@ -3,6 +3,8 @@
 in vec2 texCoords;
 out vec4 fragColor;
 
+#include "../common/depth.glsl"
+
 layout(binding = 0) uniform sampler2D depthTexture;
 layout(binding = 1) uniform sampler2D sceneTexture;
 layout(binding = 2) uniform sampler2D fogTexture;
@@ -15,8 +17,7 @@ float Distance(ivec2 pixel)
     ivec2 full = textureSize(depthTexture, 0);
     float depth = texelFetch(depthTexture, pixel, 0).r;
     vec2 uv = (vec2(pixel) + 0.5) / vec2(full);
-    vec4 world = invViewProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    return length(world.xyz / world.w - cameraPosition);
+    return length(PositionFromDepth(uv, depth, invViewProjection) - cameraPosition);
 }
 
 void main()

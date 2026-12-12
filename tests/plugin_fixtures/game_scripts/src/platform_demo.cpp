@@ -77,6 +77,22 @@ SHARD_ON_LOAD(PlatformDemo, ctx)
         Shard::Editor(Shard::detail::PluginHandle()).PushUndo("document edit", [] {}, [] {});
     };
     ctx.Editor().AddAssetEditor(".probedoc", std::move(document));
+    Shard::ViewportTool brush;
+    brush.name = "Probe Brush";
+    brush.tooltip = "records what the viewport tells it";
+    brush.input = [](const Shard::ViewportInput& in) {
+        ++Results()["toolInputs"];
+        Results()["toolHovered"] = in.hovered ? 1 : 0;
+        Results()["toolRayOriginX"] = in.rayOrigin[0];
+        Results()["toolRayDirZ"] = in.rayDirection.z;
+        Results()["toolScroll"] = in.scroll;
+        Results()["toolLeftHeld"] = (in.buttons & Shard::ViewportInput::Left) ? 1 : 0;
+        Results()["toolShift"] = (in.modifiers & Shard::ViewportInput::Shift) ? 1 : 0;
+        return (in.buttons & Shard::ViewportInput::Left) != 0;
+    };
+    brush.draw = [](Shard::Gizmo&, const Shard::ViewportInput&) { ++Results()["toolDraws"]; };
+    brush.onActive = [](bool on) { Results()["toolActive"] = on ? 1 : 0; };
+    ctx.Editor().AddViewportTool(std::move(brush));
     ctx.Commands().Add("platform.echo", "platform.echo <text> : prints it", [](const std::vector<std::string_view>& args, std::string& out) {
         if (args.empty()) { out = "nothing"; return false; }
         out = "echo " + std::string(args[0]);

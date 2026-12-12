@@ -17,6 +17,7 @@
 
 namespace Shard::Engine::Rendering {
     class Texture2D;
+    class Texture2DArray;
     class Framebuffer;
     class Material;
     class Mesh;
@@ -27,14 +28,16 @@ namespace Shard::Engine::Plugins::CAbi {
     struct TextureRec {
         PluginOwner owner = 0;
         uint32_t width = 0, height = 0, format = 0, flags = 0;
+        uint32_t layers = 1;            // more than one : `array` is what is uploaded, not `texture`
         std::string path;
         std::vector<uint8_t> pixels;
         bool decoded = true;
         bool failed = false;
         std::shared_ptr<Rendering::Texture2D> texture;
+        std::shared_ptr<Rendering::Texture2DArray> array;
         std::shared_ptr<Rendering::Framebuffer> framebuffer;
         std::mutex mutex;
-        struct Region { uint32_t x, y, w, h; std::vector<uint8_t> bytes; };
+        struct Region { uint32_t x, y, w, h; std::vector<uint8_t> bytes; uint32_t layer = 0; };
         std::vector<Region> regions;
     };
 

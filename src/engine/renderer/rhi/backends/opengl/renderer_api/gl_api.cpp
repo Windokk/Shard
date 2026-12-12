@@ -60,7 +60,14 @@ namespace Shard::Engine::Rendering{
         return color;
     }
 
-    void GLRendererAPI::Clear(ClearBit clearBits)
+    void GLRendererAPI::ApplyDefaultState()
+    {
+        SHARD_ASSERT_GRAPHICS_THREAD();
+        // z in [0, w], as Vulkan : what a reversed depth buffer needs to be worth anything
+        glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+    }
+
+    void GLRendererAPI::Clear(ClearBit clearBits, float depth)
     {
         SHARD_ASSERT_GRAPHICS_THREAD();
         GLStateCache::Reset();
@@ -73,6 +80,7 @@ namespace Shard::Engine::Rendering{
 
         if ((uint32_t)clearBits & (uint32_t)ClearBit::Depth){
             glDepthMask(GL_TRUE);
+            glClearDepth(depth);
             bits |= GL_DEPTH_BUFFER_BIT;
         }
 
@@ -294,8 +302,29 @@ namespace Shard::Engine::Rendering{
         );
     }
 
+    void GLRendererAPI::DrawSurface(const DrawCommand& command, const std::shared_ptr<Pipeline>& pipeline)
+    {
+        const SurfaceDraw& surface = *command.surface;
+        const bool around = command.surfaceAround || (m_Scene && !m_Scene->IsMainView());
+        // After the material : it binds every sampler of the shader, the page atlas too
+        const uint32_t instances = BindSurfaceDraw(*this, surface, around ? surface.around : surface.view, *pipeline->GetSpecifications().shader);
+        if (instances == 0)
+            return;
+
+        glDrawElementsInstanced(PrimitiveTopologyToGL(pipeline->GetSpecifications().topology), GLsizei(command.indexCount), GL_UNSIGNED_INT,
+            (void*)(command.indexOffset * sizeof(uint32_t)), GLsizei(instances));
+    }
+
+    void GLRendererAPI::BindEmptyVertexArray()
+    {
+        if (m_EmptyVertexArray == 0)
+            glGenVertexArrays(1, &m_EmptyVertexArray);
+        GLStateCache::BindVertexArray(m_EmptyVertexArray);
+    }
+
     void GLRendererAPI::DrawFullScreenTriangle()
     {
+        BindEmptyVertexArray();
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -354,15 +383,19 @@ namespace Shard::Engine::Rendering{
         if (command.mesh && !command.mesh->IsResident())
             return;
 
+        std::shared_ptr<Pipeline> pipeline;
         {
             SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::StateBinding);
 
             BindMesh(command.mesh);
 
-            std::shared_ptr<Pipeline> pipeline = command.material->GetPipeline();
+            pipeline = command.material->GetPipeline();
             if (command.skin)
                 if (std::shared_ptr<Pipeline> skinned = pipeline->GetVariant("SKINNED"))
                     pipeline = skinned;
+            if (command.surface)
+                if (std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
+                    pipeline = tiled;
             BindPipeline(pipeline);
 
             std::shared_ptr<Shader> shader = pipeline->GetSpecifications().shader;
@@ -400,7 +433,9 @@ namespace Shard::Engine::Rendering{
         if (command.indexCount == 0)
             return;
 
-        if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
+        if (command.surface)
+            DrawSurface(command, pipeline);
+        else if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
             DrawIndexedIndirect(command.material->GetPipeline(), (uint32_t)command.cullSlot);
         else
             DrawIndexed(command.material->GetPipeline(), command.indexCount, command.indexOffset);
@@ -469,6 +504,10 @@ namespace Shard::Engine::Rendering{
             if(command.skin)
                 if(std::shared_ptr<Pipeline> skinned = pipeline->GetVariant("SKINNED"))
                     pipeline = skinned;
+            // The tiles of a tiled surface are placed by the vertex shader
+            if(command.surface)
+                if(std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
+                    pipeline = tiled;
             BindPipeline(pipeline);
 
             if(!command.fullscreenTri && command.material && command.material->IsDoubleSided())
@@ -552,7 +591,10 @@ namespace Shard::Engine::Rendering{
             if(command.proceduralVertexCount > 0)
             {
                 if(command.instanceCount > 0)
+                {
+                    BindEmptyVertexArray();
                     glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(command.proceduralVertexCount), GLsizei(command.instanceCount));
+                }
             }
             else
                 DrawFullScreenTriangle();
@@ -560,7 +602,9 @@ namespace Shard::Engine::Rendering{
         else{
             if (command.indexCount == 0) return;
 
-            if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
+            if (command.surface)
+                DrawSurface(command, pipeline);
+            else if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
                 DrawIndexedIndirect(pipeline, (uint32_t)command.cullSlot);
             else
                 DrawIndexed(pipeline, command.indexCount, command.indexOffset);

@@ -1,4 +1,4 @@
-/* Interface "shard.editor" 1.4 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
+/* Interface "shard.editor" 1.5 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
  *
  * ImGui has no stable ABI, so a plugin does not draw with it : it adds a panel and draws the contents with the widgets of ShardUiApi, which
  * the editor implements with its own ImGui. The panel is a window of the editor's Window menu (hidden until the user opens it). Its draw
@@ -24,7 +24,10 @@
  *
  * 1.4 added to ShardEditorApi (from add_drop_handler on) : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content
  * browser or the Properties panel), and custom asset editors (a window the editor manages for each open asset of a plugin's extension, with
- * a dirty mark, Ctrl+S and close handling). */
+ * a dirty mark, Ctrl+S and close handling).
+ *
+ * 1.5 added to ShardEditorApi (from add_viewport_tool on) : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons,
+ * wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers. */
 #ifndef SHARD_EDITOR_H
 #define SHARD_EDITOR_H
 
@@ -287,6 +290,60 @@ typedef struct ShardAssetEditorDesc {
     void* user;
 } ShardAssetEditorDesc;
 
+/* Viewport tools (1.5) : a mode of the viewport where the mouse belongs to a plugin (a brush, a path drawer, a measuring tape), chosen with a toggle
+ * button of the viewport's toolbar. One tool is active at a time. */
+#define SHARD_VIEWPORT_BUTTON_LEFT    1u
+#define SHARD_VIEWPORT_BUTTON_RIGHT   2u
+#define SHARD_VIEWPORT_BUTTON_MIDDLE  4u
+
+#define SHARD_VIEWPORT_MOD_CTRL   1u
+#define SHARD_VIEWPORT_MOD_SHIFT  2u
+#define SHARD_VIEWPORT_MOD_ALT    4u
+
+/* What a viewport tool is told about the mouse each editor frame while it is active. Valid for the call. The camera's own controls stay : the
+ * right button looks around (with W A S D) while a tool is active, so the left button, the wheel and the modifiers are the tool's. */
+typedef struct ShardViewportInput {
+    uint32_t structSize;
+    /* Non zero when the cursor is over the viewport image and nothing else (a window, a menu, a gizmo) is over it. `pressed` only reports a press
+     * that began while hovered ; `buttons` and `released` follow a stroke that left the image, so that it ends cleanly. */
+    uint32_t hovered;
+    /* The ray under the cursor, in world space : the camera's position (double : at planet scale a float is a metre off) and a unit direction.
+     * In the root reference frame, the one the physics queries use. */
+    double   ray_origin[3];
+    float    ray_direction[3];
+    float    mouse[2];           /* pixels, from the top left of the viewport image */
+    float    mouse_delta[2];     /* pixels moved since the previous frame */
+    float    viewport_size[2];   /* pixels */
+    float    scroll;             /* wheel ticks this frame, positive away from the user */
+    uint32_t buttons;            /* SHARD_VIEWPORT_BUTTON_* held */
+    uint32_t pressed;            /* went down this frame */
+    uint32_t released;           /* went up this frame */
+    uint32_t modifiers;          /* SHARD_VIEWPORT_MOD_* held */
+    float    delta_time;         /* seconds since the previous editor frame */
+    float    reserved;
+} ShardViewportInput;
+
+/* Returned by ShardViewportInputFn */
+#define SHARD_VIEWPORT_PASS      0u  /* the tool did nothing with the input : a click on an actor still selects it */
+#define SHARD_VIEWPORT_CONSUMED  1u  /* the tool used it (a stroke began or goes on) : the editor does not select, box select or scroll */
+
+/* Each editor frame while the tool is active (the editor view only : not in play mode), hovered or not. Return SHARD_VIEWPORT_*. */
+typedef uint32_t (SHARD_CALL *ShardViewportInputFn)(void* user, const ShardViewportInput* input);
+/* After the input of the frame, to draw the tool's cursor and what it affects (the brush's circle on the ground) over the viewport with `gizmo`. */
+typedef void (SHARD_CALL *ShardViewportDrawFn)(void* user, const ShardGizmoApi* gizmo, const ShardViewportInput* input);
+/* The tool was switched on or off (by its button, by another tool, or by set_viewport_tool_active). Off also ends a stroke the tool had begun. */
+typedef void (SHARD_CALL *ShardViewportActiveFn)(void* user, int32_t active);
+
+typedef struct ShardViewportToolDesc {
+    uint32_t structSize;
+    ShardStr name;                  /* the label of the toolbar button, unique among this plugin's tools */
+    ShardStr tooltip;               /* shown when the button is hovered, may be empty */
+    ShardViewportInputFn input;     /* required */
+    ShardViewportDrawFn draw;       /* optional */
+    ShardViewportActiveFn on_active;/* optional */
+    void* user;
+} ShardViewportToolDesc;
+
 #define SHARD_EDITOR_NOTIFY_INFO     0
 #define SHARD_EDITOR_NOTIFY_WARNING  1
 #define SHARD_EDITOR_NOTIFY_ERROR    2
@@ -359,6 +416,13 @@ typedef struct ShardEditorApi {
     /* Opens (or focuses) the window of the asset editor registered for that path's extension, as a double click does.
      * SHARD_E_NOT_FOUND : no asset editor is registered for that extension. */
     ShardResult (SHARD_CALL *open_asset_editor)(ShardPluginCtx ctx, ShardStr path);
+    /* ---- 1.5 : thread : main ---- */
+    /* A viewport tool (see ShardViewportToolDesc) : adds a toggle button to the viewport's toolbar. SHARD_E_INVALID_ARG : no name or no `input`,
+     * SHARD_E_ALREADY_EXISTS : this plugin has a tool of that name. */
+    ShardResult (SHARD_CALL *add_viewport_tool)(ShardPluginCtx ctx, const ShardViewportToolDesc* desc);
+    /* Switches one of this plugin's tools on (the active one, if any, is switched off first) or off, as its button does. Takes effect on the next
+     * editor frame. SHARD_E_NOT_FOUND : no such tool. */
+    ShardResult (SHARD_CALL *set_viewport_tool_active)(ShardPluginCtx ctx, ShardStr name, int32_t active);
 } ShardEditorApi;
 
 #ifdef __cplusplus

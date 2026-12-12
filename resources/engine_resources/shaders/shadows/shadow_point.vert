@@ -7,6 +7,7 @@ out vec2 geomTexCoord;
 #endif
 
 #include "../common/skinning.glsl"
+#include "../common/tiled_surface.glsl"
 
 uniform mat4 model;
 
@@ -18,6 +19,13 @@ void main() {
 #endif
 #ifdef ALPHA_TEST
     geomTexCoord = aTexCoord;
+#endif
+#ifdef TILED_SURFACE
+    TiledVertex tiled = TiledSurfaceVertex(aPos);
+    localPos = tiled.position;
+#ifdef ALPHA_TEST
+    geomTexCoord = tiled.texCoord;
+#endif
 #endif
     gl_Position = model * vec4(localPos, 1.0);
 }

@@ -66,7 +66,7 @@ void main()
     vec3 current = vec3(0.0);
     vec3 moment1 = vec3(0.0);
     vec3 moment2 = vec3(0.0);
-    float closestDepth = 2.0;
+    float closestDepth = -1.0;
     ivec2 closest = pixel;
 
     for (int y = -1; y <= 1; y++)
@@ -81,7 +81,7 @@ void main()
                 current = c;
 
             float depth = texelFetch(depthTexture, p, 0).r;
-            if (depth < closestDepth)
+            if (depth > closestDepth)
             {
                 closestDepth = depth;
                 closest = p;

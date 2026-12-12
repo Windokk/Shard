@@ -27,6 +27,8 @@
 
 #include <ufbx/ufbx.h>
 
+#include "engine/renderer/rhi/surface_draw.hpp"
+
 namespace Shard::Engine::Rendering {
 
     struct SubMesh {
@@ -80,6 +82,10 @@ namespace Shard::Engine::Rendering {
 
         // Set for a skinned mesh that is posed : the draw uses the "SKINNED" variant of its shader and reads its bones from the palette
         std::shared_ptr<SkinPalette> skin;
+
+        // Set for the tiles of a tiled surface : the draw uses the "TILED_SURFACE" variant of its shader and draws one instance of the mesh (a grid) per tile
+        std::shared_ptr<const SurfaceDraw> surface;
+        bool surfaceAround = false;     // the tiles of every direction (the shadow list) rather than those in the camera's frustum
 
         glm::vec3 boundsMin = glm::vec3(0);
         glm::vec3 boundsMax = glm::vec3(0);

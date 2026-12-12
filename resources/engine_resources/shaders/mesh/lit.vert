@@ -8,6 +8,7 @@ layout (location = 4) in vec3 aTangent;
 layout (location = 5) in vec2 aLightmapUV;
 
 #include "../common/skinning.glsl"
+#include "../common/tiled_surface.glsl"
 
 uniform mat4 model;
 uniform mat4 uProjection;
@@ -21,6 +22,12 @@ out mat4 viewMatrix;
 out vec3 T;
 out vec3 B;
 out vec3 N_in;
+#ifdef TILED_SURFACE
+// common/tiled_surface_material.glsl
+flat out int vTiledLayer;
+out vec2 vTiledTexel;
+out vec4 vTiledUpHeight;
+#endif
 
 
 void main()
@@ -34,6 +41,17 @@ void main()
     localNormal = mat3(skin) * localNormal;
     localTangent = mat3(skin) * localTangent;
 #endif
+    vec2 uv = aTexCoord;
+#ifdef TILED_SURFACE
+    TiledVertex tiled = TiledSurfaceVertex(aPos);
+    localPos = tiled.position;
+    localNormal = tiled.normal;
+    localTangent = tiled.tangent;
+    uv = tiled.texCoord;
+    vTiledLayer = tiled.pageLayer;
+    vTiledTexel = tiled.texel;
+    vTiledUpHeight = vec4(tiled.up, tiled.height);
+#endif
 
     vec3 T_world = normalize(mat3(model) * localTangent);
     vec3 N_world = normalize(transpose(inverse(mat3(model))) * localNormal);
@@ -44,7 +62,7 @@ void main()
     B = B_world;
     N_in = N_world;
 
-    texCoord = aTexCoord;
+    texCoord = uv;
     lightmapUV = aLightmapUV;
     color = aColor;
     viewMatrix = uView;

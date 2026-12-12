@@ -368,6 +368,33 @@ namespace Shard {
         std::function<void(std::string_view)> onSave;       ///< Ctrl+S, or Save when closing a dirty window : write the file, then SetAssetEditorDirty(path, false)
     };
 
+    /// What a viewport tool is told each editor frame while it is active (ShardViewportInput, with the types of this header)
+    struct ViewportInput {
+        bool hovered = false;      ///< the cursor is over the viewport image and nothing else is
+        double rayOrigin[3] = {};  ///< the camera's position in the world, in doubles (planet scale)
+        Vec3 rayDirection;         ///< unit
+        float mouse[2] = {};       ///< pixels from the top left of the image
+        float mouseDelta[2] = {};
+        float viewport[2] = {};    ///< size of the image in pixels
+        float scroll = 0.f;        ///< wheel ticks this frame
+        uint32_t buttons = 0, pressed = 0, released = 0;   ///< ViewportInput::Left | Right | Middle
+        uint32_t modifiers = 0;                             ///< Ctrl | Shift | Alt
+        float deltaTime = 0.f;
+
+        static constexpr uint32_t Left = SHARD_VIEWPORT_BUTTON_LEFT, Right = SHARD_VIEWPORT_BUTTON_RIGHT, Middle = SHARD_VIEWPORT_BUTTON_MIDDLE;
+        static constexpr uint32_t Ctrl = SHARD_VIEWPORT_MOD_CTRL, Shift = SHARD_VIEWPORT_MOD_SHIFT, Alt = SHARD_VIEWPORT_MOD_ALT;
+    };
+
+    /// A mode of the viewport where the mouse is the plugin's : the editor adds a toggle button named `name` to the viewport's toolbar
+    struct ViewportTool {
+        std::string name;
+        std::string tooltip;
+        /// Each frame while active. Return true when the input was used (a stroke) : the editor then does not select, box select or scroll with it.
+        std::function<bool(const ViewportInput&)> input;
+        std::function<void(Gizmo&, const ViewportInput&)> draw;  ///< optional : the tool's cursor, drawn over the viewport
+        std::function<void(bool)> onActive;                        ///< optional : switched on or off (off ends a stroke)
+    };
+
     class Editor {
     public:
         explicit Editor(ShardPluginCtx ctx) : m_Ctx(ctx) {}
@@ -567,7 +594,64 @@ namespace Shard {
             return api && api->open_asset_editor && api->open_asset_editor(m_Ctx, Str(path)) == SHARD_OK;
         }
 
+        // ---- shard.editor 1.5 ----
+
+        /// Adds a viewport tool (a brush, a path drawer) : a toggle button in the toolbar, and while it is active the mouse goes to `tool.input`
+        /// with a ray under the cursor. The camera keeps the right button and W A S D. False outside the editor, before 1.5, without `input`, or when this plugin has a tool of that name.
+        bool AddViewportTool(ViewportTool tool) const
+        {
+            const ShardEditorApi* api = Api15();
+            if (!api || !api->add_viewport_tool || !tool.input) return false;
+            ViewportTool* kept = detail::Keep(std::move(tool));
+            std::string* name = detail::Keep(std::string(kept->name));
+            std::string* tooltip = detail::Keep(std::string(kept->tooltip));
+            ShardViewportToolDesc desc = {};
+            desc.structSize = sizeof(desc);
+            desc.name = Str(*name);
+            desc.tooltip = Str(*tooltip);
+            desc.input = &ViewportToolInput;
+            desc.draw = kept->draw ? &ViewportToolDraw : nullptr;
+            desc.on_active = kept->onActive ? &ViewportToolActive : nullptr;
+            desc.user = kept;
+            return api->add_viewport_tool(m_Ctx, &desc) == SHARD_OK;
+        }
+
+        /// Switches one of this plugin's viewport tools on or off, as its button does (the change lands on the next editor frame)
+        bool SetViewportToolActive(const std::string& name, bool active) const
+        {
+            const ShardEditorApi* api = Api15();
+            return api && api->set_viewport_tool_active && api->set_viewport_tool_active(m_Ctx, Str(name), active ? 1 : 0) == SHARD_OK;
+        }
+
     private:
+        static const ShardEditorApi* Api15() { return detail::Interface<ShardEditorApi>(SHARD_IFACE_EDITOR, 5); }
+        static ViewportInput Convert(const ShardViewportInput& raw)
+        {
+            ViewportInput in;
+            in.hovered = raw.hovered != 0;
+            for (int i = 0; i < 3; ++i) in.rayOrigin[i] = raw.ray_origin[i];
+            in.rayDirection = { raw.ray_direction[0], raw.ray_direction[1], raw.ray_direction[2] };
+            for (int i = 0; i < 2; ++i) { in.mouse[i] = raw.mouse[i]; in.mouseDelta[i] = raw.mouse_delta[i]; in.viewport[i] = raw.viewport_size[i]; }
+            in.scroll = raw.scroll;
+            in.buttons = raw.buttons; in.pressed = raw.pressed; in.released = raw.released; in.modifiers = raw.modifiers;
+            in.deltaTime = raw.delta_time;
+            return in;
+        }
+        static uint32_t SHARD_CALL ViewportToolInput(void* user, const ShardViewportInput* raw)
+        {
+            bool used = false;
+            Guarded("a viewport tool", [&] { used = static_cast<ViewportTool*>(user)->input(Convert(*raw)); });
+            return used ? SHARD_VIEWPORT_CONSUMED : SHARD_VIEWPORT_PASS;
+        }
+        static void SHARD_CALL ViewportToolDraw(void* user, const ShardGizmoApi* api, const ShardViewportInput* raw)
+        {
+            Gizmo gizmo(api);
+            Guarded("a viewport tool", [&] { static_cast<ViewportTool*>(user)->draw(gizmo, Convert(*raw)); });
+        }
+        static void SHARD_CALL ViewportToolActive(void* user, int32_t on)
+        {
+            Guarded("a viewport tool", [&] { static_cast<ViewportTool*>(user)->onActive(on != 0); });
+        }
         static const ShardEditorApi* Api14() { return detail::Interface<ShardEditorApi>(SHARD_IFACE_EDITOR, 4); }
         static const ShardEditorApi* Api13() { return detail::Interface<ShardEditorApi>(SHARD_IFACE_EDITOR, 3); }
         static const ShardEditorApi* Api11() { return detail::Interface<ShardEditorApi>(SHARD_IFACE_EDITOR, 1); }

@@ -49,6 +49,9 @@ namespace Shard::Engine::Physics
         glm::vec3 direction = glm::vec3(0.0f, -1.0f, 0.0f);
 
         float radius = 10.0f;
+        // Radial only : the semi-axis along the field's local Y. 0 (or equal to `radius`) is a sphere ; otherwise `radius` is the equatorial one and the planet is
+        // flattened (or stretched) along its axis, and gravity points against the surface's normal, not at the centre.
+        float polarRadius = 0.0f;
         float reach = 0.0f;
         float fadeDistance = 0.0f;
         GravityFalloff falloff = GravityFalloff::InverseSquare;
@@ -64,7 +67,7 @@ namespace Shard::Engine::Physics
         {
             return kind == o.kind && blend == o.blend && priority == o.priority && strength == o.strength && order == o.order
                 && position == o.position && rotation == o.rotation && scale == o.scale && direction == o.direction
-                && radius == o.radius && reach == o.reach && fadeDistance == o.fadeDistance && falloff == o.falloff
+                && radius == o.radius && polarRadius == o.polarRadius && reach == o.reach && fadeDistance == o.fadeDistance && falloff == o.falloff
                 && referenceDistance == o.referenceDistance && minDistance == o.minDistance && solidInterior == o.solidInterior
                 && shape == o.shape && volumeDirection == o.volumeDirection && halfExtent == o.halfExtent;
         }

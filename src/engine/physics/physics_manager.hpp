@@ -218,7 +218,7 @@ namespace Shard::Engine::Physics
 
     struct RaycastRequest
     {
-        glm::vec3 origin;
+        glm::dvec3 origin;      // double : a float origin is half a metre off at the radius of a planet
         glm::vec3 direction;
         float maxDistance;
 
@@ -234,7 +234,7 @@ namespace Shard::Engine::Physics
         bool hit = false;
         Objects::Components::PhysicsBody* hitBody = nullptr;
         float hitDistance = -1.0f;
-        glm::vec3 point = glm::vec3(0.0f);
+        glm::dvec3 point = glm::dvec3(0.0);
         glm::vec3 normal = glm::vec3(0.0f, 1.0f, 0.0f);
         bool onMesh = false;
         uint32_t submesh = 0;

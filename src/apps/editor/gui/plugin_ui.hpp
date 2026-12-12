@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 struct ShardUiApi;
+struct ShardViewportInput;
 namespace Shard::Engine::Objects { class Actor; }
 namespace Shard::Engine::Plugins { struct EditorDropEvent; }
 namespace Shard::Editor::Core { class EditorMainWindow; }
@@ -49,4 +50,15 @@ namespace Shard::Editor::GUI {
 
     void DrawPluginGizmos(const glm::mat4& viewProjection, const float min[2], const float max[2],
                           const std::vector<std::shared_ptr<Engine::Objects::Actor>>& selected);
+
+    // ---- Viewport tools of plugins (ShardViewportToolDesc) : a mode where the mouse of the viewport belongs to one plugin ----
+    // The viewport calls them in this order each editor frame : ApplyPluginViewportToolRequests, then (when a tool is active) RunPluginViewportTool and DrawPluginViewportTool.
+    /// Applies what plugins asked with set_viewport_tool_active, and drops the activation of a tool whose plugin went away. True when a tool is active.
+    bool ApplyPluginViewportToolRequests();
+    /// The toggle buttons, in the viewport's toolbar. Clicking one switches it on (and the active one off), clicking the active one switches it off.
+    void DrawPluginViewportToolButtons();
+    /// Gives the active tool the input of this frame. True when it used it (the viewport then neither selects nor box selects).
+    bool RunPluginViewportTool(const ShardViewportInput& input);
+    /// The active tool's cursor and overlay, drawn in the viewport image [min, max] with the camera's view-projection
+    void DrawPluginViewportTool(const glm::mat4& viewProjection, const float min[2], const float max[2], const ShardViewportInput& input);
 }

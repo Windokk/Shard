@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "vk_api.hpp"
 
 #include <algorithm>
@@ -483,7 +484,7 @@ namespace Shard::Engine::Rendering {
             depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             depthAttachment.loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
             depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            depthAttachment.clearValue.depthStencil = {1.0f, 0};
+            depthAttachment.clearValue.depthStencil = {m_PendingClearDepth, 0};
         }
 
         VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -536,7 +537,7 @@ namespace Shard::Engine::Rendering {
         m_BoundPipeline = VK_NULL_HANDLE;
     }
 
-    void VKRendererAPI::Clear(ClearBit clearBits)
+    void VKRendererAPI::Clear(ClearBit clearBits, float depth)
     {
         m_LastDraw = LastDraw{};
         for (bool& valid : m_PassGlobalsValid)
@@ -551,6 +552,8 @@ namespace Shard::Engine::Rendering {
         if (!m_RenderingActive)
         {
             m_PendingClear = m_PendingClear | clearBits;
+            if ((clearBits & ClearBit::Depth) != ClearBit::None)
+                m_PendingClearDepth = depth;
             return;
         }
 
@@ -573,7 +576,7 @@ namespace Shard::Engine::Rendering {
         if ((clearBits & ClearBit::Depth) != ClearBit::None && m_ActiveTarget.depth)
         {
             attachments[count].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            attachments[count].clearValue.depthStencil = {1.0f, 0};
+            attachments[count].clearValue.depthStencil = {depth, 0};
             count++;
         }
 
@@ -754,6 +757,9 @@ namespace Shard::Engine::Rendering {
         if (command.skin)
             if (std::shared_ptr<Pipeline> skinned = pipeline->GetVariant("SKINNED"))
                 pipeline = skinned;
+        if (command.surface)
+            if (std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
+                pipeline = tiled;
         std::shared_ptr<Shader> shader = pipeline->GetSpecifications().shader;
         VKShader* vkShader = static_cast<VKShader*>(shader.get());
         const uint32_t program = vkShader->Program().GetId();
@@ -819,6 +825,10 @@ namespace Shard::Engine::Rendering {
         if (command.skin)
             if (std::shared_ptr<Pipeline> skinned = pipeline->GetVariant("SKINNED"))
                 pipeline = skinned;
+        // The tiles of a tiled surface are placed by the vertex shader
+        if (command.surface)
+            if (std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
+                pipeline = tiled;
 
         VKShader* vkShader = static_cast<VKShader*>(pipeline->GetSpecifications().shader.get());
         if (!vkShader || !vkShader->Program().IsValid())
@@ -917,6 +927,17 @@ namespace Shard::Engine::Rendering {
         if (fullscreen && command.proceduralVertexCount > 0 && command.instanceCount == 0)
             return;
 
+        // The tiles of a tiled surface : after the material, which binds every sampler of the shader, and before the sampled images are prepared
+        uint32_t meshInstances = 1;
+        if (command.surface && !fullscreen)
+        {
+            const SurfaceDraw& surface = *command.surface;
+            const bool around = command.surfaceAround || (m_Scene && !m_Scene->IsMainView());
+            meshInstances = BindSurfaceDraw(*this, surface, around ? surface.around : surface.view, *pipelineBase->GetSpecifications().shader);
+            if (meshInstances == 0)
+                return;
+        }
+
         VKMesh* mesh = fullscreen ? nullptr : static_cast<VKMesh*>(command.mesh.get());
         if (!fullscreen && (!mesh || mesh->GetVertexBuffer() == VK_NULL_HANDLE))
             return;
@@ -962,7 +983,7 @@ namespace Shard::Engine::Rendering {
         {
             depthTest = true;
             depthWrite = true;
-            depthCompare = VK_COMPARE_OP_LESS;
+            depthCompare = ToVkCompare(Depth::kViewNearer);
         }
         else if (m_DepthEqual)
         {
@@ -1055,7 +1076,7 @@ namespace Shard::Engine::Rendering {
         if (indirect)
             vkCmdDrawIndexedIndirect(cmd, indirect->GetBuffer(), VkDeviceSize(command.cullSlot) * 5 * sizeof(uint32_t), 1, 0);
         else
-            vkCmdDrawIndexed(cmd, command.indexCount, 1, command.indexOffset, 0, 0);
+            vkCmdDrawIndexed(cmd, command.indexCount, meshInstances, command.indexOffset, 0, 0);
     }
 
     void VKRendererAPI::ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipelineBase, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ)

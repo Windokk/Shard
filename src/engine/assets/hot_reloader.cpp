@@ -1,3 +1,4 @@
+#include "engine/platform/filesystem/data_folder.hpp"
 #include "hot_reloader.hpp"
 
 #include <algorithm>
@@ -51,6 +52,12 @@ namespace Shard::Engine::Assets {
         {
             const size_t slash = path.find_last_of('/');
             return slash == std::string::npos ? path : path.substr(slash + 1);
+        }
+
+        // Whatever happens inside the data folder of an asset (a landscape being sculpted writes there all the time) is the plugin's business
+        bool IsDataFolderContent(const std::string& path)
+        {
+            return Core::Platform::DataFolder::IsInsideDataFolder(fs::u8path(path));
         }
 
         bool IsTransient(const std::string& path)
@@ -213,6 +220,10 @@ namespace Shard::Engine::Assets {
 
     void HotReloader::Ingest(const FileChange& change, bool engine)
     {
+        // Dropped here, before the queue : a landscape being sculpted writes thousands of events, and finding an entry is linear
+        if(IsDataFolderContent(change.path))
+            return;
+
         const auto now = std::chrono::steady_clock::now();
 
         auto find = [&](const std::string& path) -> Entry* {
@@ -423,6 +434,10 @@ namespace Shard::Engine::Assets {
             for(auto it = fs::recursive_directory_iterator(fs::u8path(path), fs::directory_options::skip_permission_denied, ec);
                 !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
             {
+                if(it->is_directory(ec) && Core::Platform::DataFolder::IsDataFolder(it->path())){
+                    it.disable_recursion_pending();
+                    continue;
+                }
                 if(it->is_regular_file(ec))
                     registerFile(it->path().generic_u8string());
             }

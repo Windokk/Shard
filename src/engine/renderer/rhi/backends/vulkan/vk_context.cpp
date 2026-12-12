@@ -208,22 +208,12 @@ namespace Shard::Engine::Rendering::VK {
 
         vkb::PhysicalDevice physical = physicalResult.value();
 
-        VkPhysicalDeviceDepthClipControlFeaturesEXT depthClip{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT};
-        depthClip.depthClipControl = VK_TRUE;
-        m_Caps.depthClipControl = physical.enable_extension_features_if_present(depthClip);
-
         VkPhysicalDeviceRobustness2FeaturesEXT robustness{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
         robustness.nullDescriptor = VK_TRUE;
         m_Caps.nullDescriptor = physical.enable_extension_features_if_present(robustness);
 
         m_Caps.conservativeRaster = physical.enable_extension_if_present(VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
         m_Caps.memoryBudget = physical.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
-
-        if (!m_Caps.depthClipControl)
-        {
-            DEBUG_ERROR("This GPU does not have VK_EXT_depth_clip_control : the Vulkan backend needs it to keep the clip space of the shaders (OpenGL's, z from -1 to 1).");
-            return false;
-        }
 
         m_PhysicalDevice = physical.physical_device;
         m_Properties = physical.properties;
@@ -492,8 +482,9 @@ namespace Shard::Engine::Rendering::VK {
                 }
                 else
                 {
+                    // Opaque black, what OpenGL reads from a unit with nothing bound : the sky's cubemaps of a world without a skybox must add no light.
                     VkClearColorValue value{};
-                    value.float32[0] = value.float32[1] = value.float32[2] = value.float32[3] = 1.0f;
+                    value.float32[3] = 1.0f;
                     vkCmdClearColorImage(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
                 }
 
@@ -501,12 +492,12 @@ namespace Shard::Engine::Rendering::VK {
             }
         });
 
-        const Image& white = GetDummyImage(ShaderSamplerType::Texture2D);
+        const Image& dummy = GetDummyImage(ShaderSamplerType::Texture2D);
         VkSampler sampler = GetDummySampler(ShaderSamplerType::Texture2D);
-        if (white.IsValid() && sampler != VK_NULL_HANDLE && m_BindlessSet != VK_NULL_HANDLE)
+        if (dummy.IsValid() && sampler != VK_NULL_HANDLE && m_BindlessSet != VK_NULL_HANDLE)
         {
             const uint32_t count = std::max<uint32_t>(m_Caps.maxBindlessTextures, 1024);
-            std::vector<VkDescriptorImageInfo> infos(count, VkDescriptorImageInfo{sampler, white.view, white.RestingLayout()});
+            std::vector<VkDescriptorImageInfo> infos(count, VkDescriptorImageInfo{sampler, dummy.view, dummy.RestingLayout()});
 
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet = m_BindlessSet;

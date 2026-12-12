@@ -183,6 +183,7 @@ namespace Shard::Engine::Rendering{
             equirectangularToCubemapShader->Bind();
             equirectangularToCubemapShader->SetInt("uEquirectangularMap", 0);
             equirectangularToCubemapShader->SetMat4("uProjection", captureProjection);
+            GLStateCache::SetDepthTest(false);   // the faces of a cube seen from inside never overlap, and the last pipeline's depth function must not apply
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, hdrTex->GetHandle());
 
@@ -362,6 +363,7 @@ namespace Shard::Engine::Rendering{
         irradianceShader->Bind();
         irradianceShader->SetInt("uEnvironmentMap", 0);
         irradianceShader->SetMat4("uProjection", captureProjection);
+        GLStateCache::SetDepthTest(false);   // the faces of a cube seen from inside never overlap, and the last pipeline's depth function must not apply
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_CUBE_MAP, cubemap->GetHandle());
 
@@ -393,6 +395,7 @@ namespace Shard::Engine::Rendering{
         prefilterShader->Bind();
         prefilterShader->SetInt("uEnvironmentMap", 0);
         prefilterShader->SetMat4("uProjection", captureProjection);
+        GLStateCache::SetDepthTest(false);   // the faces of a cube seen from inside never overlap, and the last pipeline's depth function must not apply
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_CUBE_MAP, cubemap->GetHandle());
 

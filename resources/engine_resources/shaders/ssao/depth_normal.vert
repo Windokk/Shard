@@ -4,6 +4,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 2) in vec3 aNormal;
 
 #include "../common/skinning.glsl"
+#include "../common/tiled_surface.glsl"
 
 uniform mat4 model;
 uniform mat4 view;
@@ -19,6 +20,11 @@ void main()
     mat4 skin = SkinMatrix();
     localPos = (skin * vec4(localPos, 1.0)).xyz;
     localNormal = mat3(skin) * localNormal;
+#endif
+#ifdef TILED_SURFACE
+    TiledVertex tiled = TiledSurfaceVertex(aPos);
+    localPos = tiled.position;
+    localNormal = tiled.normal;
 #endif
 
     mat3 viewModel = mat3(view * model);

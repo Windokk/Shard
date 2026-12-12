@@ -24,8 +24,11 @@ void main()
     vec2 p = positions[gl_VertexID];
     mat4 invViewProj = inverse(uProjection * uView);
 
-    nearPoint = Unproject(p, -1.0, invViewProj);
-    farPoint  = Unproject(p,  1.0, invViewProj);
+    // Reversed depth : the near plane is at 1, the far plane at 0. An infinite far plane has no points : the grid then stops at kGridReach.
+    const float kGridReach = 10000.0;
+    bool infinite = uProjection[3][3] == 0.0 && uProjection[2][2] == 0.0;
+    nearPoint = Unproject(p, 1.0, invViewProj);
+    farPoint  = Unproject(p, infinite ? uProjection[3][2] / kGridReach : 0.0, invViewProj);
 
     gl_Position = vec4(p, 0.0, 1.0);
 }

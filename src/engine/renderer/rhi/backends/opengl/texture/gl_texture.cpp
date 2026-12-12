@@ -77,6 +77,7 @@ namespace Shard::Engine::Rendering{
                 case TextureInternalFormat::RGB9E5: bytesPerTexel = 4; break;
                 case TextureInternalFormat::RG:
                 case TextureInternalFormat::R16F:
+                case TextureInternalFormat::R16:
                 case TextureInternalFormat::Depth16: bytesPerTexel = 2; break;
                 case TextureInternalFormat::RGB16F:
                 case TextureInternalFormat::RGBA16F: bytesPerTexel = 8; break;
@@ -383,6 +384,12 @@ namespace Shard::Engine::Rendering{
                 glSpecs.internalFormat = GL_R16F;
                 glSpecs.format = GL_RED;
                 glSpecs.type = spec.halfFloatPixelData ? GL_HALF_FLOAT : GL_FLOAT;
+                break;
+
+            case TextureInternalFormat::R16:
+                glSpecs.internalFormat = GL_R16;
+                glSpecs.format = GL_RED;
+                glSpecs.type = GL_UNSIGNED_SHORT;
                 break;
 
             case TextureInternalFormat::R32F:

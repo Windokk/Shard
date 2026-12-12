@@ -2,6 +2,8 @@
 
 // Spatial reuse of the stochastic hits of neighbouring texels, reweighted by this pixel's GGX lobe. Writes premultiplied reflected radiance and confidence.
 
+#include "../../common/depth.glsl"
+
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(binding = 49) uniform sampler2D uColor;
@@ -32,8 +34,7 @@ const int kSamples = 12;
 
 vec3 ViewPos(vec2 uv, float depth)
 {
-    vec4 v = uInvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    return v.xyz / v.w;
+    return PositionFromDepth(uv, depth, uInvProjection);
 }
 
 float D(float NoH, float alpha)
@@ -56,7 +57,7 @@ void main()
 
     float depth = texelFetch(uHiZ, p, 0).r;
     vec4 surface = texelFetch(uSurface, p, 0);
-    if (depth >= 1.0 || surface.a > uMaxRoughness)
+    if (IsEmptyDepth(depth) || surface.a > uMaxRoughness)
     {
         imageStore(uResult, p, vec4(0.0));
         return;
@@ -91,7 +92,7 @@ void main()
         ivec2 rep = min(tp * uDivisor + uDivisor / 2, uFullSize - 1);
 
         float repDepth = texelFetch(uHiZ, rep, 0).r;
-        if (repDepth >= 1.0)
+        if (IsEmptyDepth(repDepth))
             continue;
 
         vec4 repSurface = texelFetch(uSurface, rep, 0);

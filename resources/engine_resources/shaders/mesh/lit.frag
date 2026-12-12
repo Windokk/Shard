@@ -6,6 +6,7 @@
 #include "../common/cluster.glsl"
 #include "../common/normal_map.glsl"
 #include "../common/tonemap.glsl"
+#include "../common/depth.glsl"
 
 layout(std430, binding = 0) buffer LightBuffer {
     Light lights[];
@@ -47,6 +48,22 @@ in mat4 viewMatrix;
 in vec3 T;
 in vec3 B;
 in vec3 N_in;
+#include "../common/tiled_surface_material.glsl"
+#endif
+
+// A shader of its own blends its materials and keeps everything else of this one, in every pass : it defines SHARD_CUSTOM_SURFACE, includes this file
+// ("engine:mesh/lit.frag") and writes CustomSurface. `surface` comes in filled from the material's parameters ; texCoord, worldPos (render space), the
+// geometric normal N and the functions of common/tiled_surface_material.glsl are there to read. Texture units 20 to 29 are free for its own textures.
+#if defined(SHARD_CUSTOM_SURFACE) && !defined(SHARD_DEFERRED_LIGHTING)
+struct SurfaceMaterial {
+    vec4 baseColor;          // linear ; a is the opacity
+    vec3 normal;             // in tangent space
+    float metallic;
+    float roughness;
+    float occlusion;
+    vec3 emission;
+};
+void CustomSurface(inout SurfaceMaterial surface);
 #endif
 
 vec3 N;
@@ -378,7 +395,7 @@ float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, ve
     float scaleZ = length(vec3(M[0][2], M[1][2], M[2][2]));
     vec2 mapSize = vec2(textureSize(dirShadowMapArray, 0).xy);
     float texelWorld = 2.0 / (scaleX * mapSize.x);
-    float zPerWorld = 0.5 * scaleZ;
+    float zPerWorld = scaleZ;   // a shadow map stores the NDC z
 
     vec3 n = normalize(worldNormal);
     float NdotL = dot(n, lightDir);
@@ -390,7 +407,7 @@ float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, ve
     vec4 fragLS = lightSpaceMatrix * vec4(biasedPos, 1.0);
     vec3 proj = fragLS.xyz / fragLS.w;
 
-    proj = proj * 0.5 + 0.5;
+    proj.xy = proj.xy * 0.5 + 0.5;
 
     if (proj.x < 0.0 || proj.x > 1.0 ||
         proj.y < 0.0 || proj.y > 1.0 ||
@@ -401,7 +418,8 @@ float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, ve
     vec3 nLS = transpose(inverse(M)) * n;
     vec2 depthSlope = vec2(0.0);
     if (abs(nLS.z) > 1e-4)
-        depthSlope = clamp(-nLS.xy / nLS.z, vec2(-8.0), vec2(8.0)) * dirShadowSlopeBias;
+        // Depth per unit of uv : uv is half the NDC xy, the depth is the NDC z
+        depthSlope = clamp(-2.0 * nLS.xy / nLS.z, vec2(-8.0), vec2(8.0)) * dirShadowSlopeBias;
 
     float constBias = texelWorld * dirShadowDepthBias * zPerWorld;
 
@@ -463,7 +481,7 @@ float SpotShadowTap(vec2 uv, int slot, float compareDepth) {
 float ShadowCalculationSpot(int slot, vec3 lightDir, mat4 lightSpaceMatrix, vec3 worldNormal) {
     vec4 fragPosLightSpace = lightSpaceMatrix * vec4(worldPos, 1.0);
     vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
-    projCoords = projCoords * 0.5 + 0.5;
+    projCoords.xy = projCoords.xy * 0.5 + 0.5;
 
     if (projCoords.x < 0.0 || projCoords.x > 1.0 ||
         projCoords.y < 0.0 || projCoords.y > 1.0 ||
@@ -872,7 +890,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
             float visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N), l.sourceSize);
 
             vec4 ls = dirLightSpaceMatrices[cascadeIdx] * vec4(worldPos, 1.0);
-            vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
+            vec3 proj = ls.xyz / ls.w;
+            proj.xy = proj.xy * 0.5 + 0.5;
             if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0)
                 return vec4(1.0);
 
@@ -1141,10 +1160,10 @@ void main() {
 #endif
 
     float depth = GBUFFER_FETCH(gDepthTex, pixel).r;
-    if (depth >= 1.0)
+    if (IsEmptyDepth(depth))
         discard;
 
-    vec4 clip = vec4(gl_FragCoord.xy / vec2(GBUFFER_SIZE(gDepthTex)) * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec4 clip = vec4(gl_FragCoord.xy / vec2(GBUFFER_SIZE(gDepthTex)) * 2.0 - 1.0, FiniteDepth(depth), 1.0);
     vec4 world = uInvViewProjection * clip;
     worldPos = world.xyz / world.w;
 
@@ -1195,13 +1214,26 @@ void main() {
 
     baseColor.a *= texture(opacityMask, texCoord).r * opacity;
 
-    if (masked && baseColor.a < alphaCutoff)
-        discard;
-
     float metallicValue = texture(metallicMap, texCoord).r * metallic;
     float roughnessValue = texture(roughnessMap, texCoord).r * roughness;
 
     vec3 normalFromMap = DecodeTangentNormal(texture(normalMap, texCoord), normalStrength);
+    vec3 emission = texture(emissiveMap, texCoord).rgb * emissive;
+    materialAO = texture(aoMap, texCoord).r;
+
+#ifdef SHARD_CUSTOM_SURFACE
+    SurfaceMaterial surface = SurfaceMaterial(baseColor, normalFromMap, metallicValue, roughnessValue, materialAO, emission);
+    CustomSurface(surface);
+    baseColor = surface.baseColor;
+    normalFromMap = normalize(surface.normal);
+    metallicValue = surface.metallic;
+    roughnessValue = surface.roughness;
+    materialAO = surface.occlusion;
+    emission = surface.emission;
+#endif
+
+    if (masked && baseColor.a < alphaCutoff)
+        discard;
 
     float handedness = TangentHandedness(B, dFdx(worldPos), dFdy(worldPos), dFdx(texCoord), dFdy(texCoord));
     mat3 TBN = mat3(T, B * handedness, N);
@@ -1223,9 +1255,6 @@ void main() {
         bakedIrradiance = SampleLightmap(lightmapUV);
     }
 
-    vec3 emission = texture(emissiveMap, texCoord).rgb * emissive;
-
-    materialAO = texture(aoMap, texCoord).r;
     coatAmount = clamp(clearcoat, 0.0, 1.0);
     coatRoughness = clamp(clearcoatRoughness, 0.045, 1.0);
     transmissionAmount = clamp(transmission, 0.0, 1.0);

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/core/math/ellipsoid.hpp"
+
 namespace Shard::Engine::Physics
 {
     namespace
@@ -64,6 +66,7 @@ namespace Shard::Engine::Physics
             return coverage > 0.0f;
         }
 
+        // A sphere : the planet pulls towards its centre. Kept as its own path : it is the common case, and the numbers of a project made before ellipsoids stay what they were.
         bool EvaluateRadial(const GravityFieldData& f, const glm::dvec3& p, glm::vec3& acceleration, float& coverage)
         {
             const double surface = std::max(double(f.radius), 1e-4);
@@ -89,6 +92,43 @@ namespace Shard::Engine::Physics
             }
 
             acceleration = Scaled(toCenter, strength);
+            return coverage > 0.0f;
+        }
+
+        // A flattened planet. Gravity points against the normal of the nearest surface point (what "down" is for someone standing there, so a ball rolls down the
+        // geoid), and the strength follows the height above the surface. Inside, the pull goes to nothing at the centre like in the sphere, along the normal of the
+        // surface point straight out from the centre, which keeps the field continuous across the surface.
+        bool EvaluateEllipsoid(const GravityFieldData& f, const glm::dvec3& p, glm::vec3& acceleration, float& coverage)
+        {
+            const Core::Ellipsoid body(double(f.radius), double(f.polarRadius));
+            const glm::dquat inverse = glm::inverse(f.rotation);
+            const glm::dvec3 local = inverse * (p - f.position);
+
+            const Core::EllipsoidProjection nearest = body.Project(local);
+            if (f.reach > 0.0f && nearest.height >= double(f.reach))
+                return false;
+
+            glm::dvec3 down;
+            float strength;
+            if (nearest.height < 0.0)
+            {
+                // The ellipsoid's own radial coordinate : 1 on the surface, 0 at the centre
+                const double rho = std::sqrt((local.x * local.x + local.z * local.z) / (body.Equatorial() * body.Equatorial()) + (local.y * local.y) / (body.Polar() * body.Polar()));
+                strength = f.solidInterior ? f.strength * float(rho) : f.strength;
+                down = rho > kEpsilon ? -body.NormalAtSurface(local / rho) : glm::dvec3(0.0, -1.0, 0.0);
+                coverage = 1.0f;
+            }
+            else
+            {
+                // The falloff law is written for a sphere : the ellipsoid is measured as the sphere of its mean radius, so a sphere gives back the same numbers
+                const double mean = body.MeanRadius();
+                strength = FalloffStrength(f.falloff, f.strength, f.falloff == GravityFalloff::InverseSquare ? mean + nearest.height : nearest.height,
+                                           double(f.reach), mean, 0.0);
+                down = -nearest.up;
+                coverage = f.reach > 0.0f ? EdgeCoverage(double(f.reach) - nearest.height, f.fadeDistance) : 1.0f;
+            }
+
+            acceleration = Scaled(f.rotation * down, strength);
             return coverage > 0.0f;
         }
 
@@ -154,7 +194,10 @@ namespace Shard::Engine::Physics
         {
             case GravityFieldKind::Uniform: return EvaluateUniform(field, acceleration, coverage);
             case GravityFieldKind::Point:   return EvaluatePoint(field, position, acceleration, coverage);
-            case GravityFieldKind::Radial:  return EvaluateRadial(field, position, acceleration, coverage);
+            case GravityFieldKind::Radial:
+                // polarRadius 0 or equal to the radius : a sphere
+                return field.polarRadius > 0.0f && field.polarRadius != field.radius ? EvaluateEllipsoid(field, position, acceleration, coverage)
+                                                                                    : EvaluateRadial(field, position, acceleration, coverage);
             case GravityFieldKind::Volume:  return EvaluateVolume(field, position, acceleration, coverage);
         }
         return false;

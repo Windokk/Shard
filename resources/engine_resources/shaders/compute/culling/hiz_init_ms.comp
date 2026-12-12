@@ -17,9 +17,9 @@ void main()
     if (p.x >= sizeX || p.y >= sizeY)
         return;
 
-    float farthest = 0.0;
+    float farthest = 1.0;
     for (int s = 0; s < sampleCount; s++)
-        farthest = max(farthest, texelFetch(uDepth, p, s).r);
+        farthest = min(farthest, texelFetch(uDepth, p, s).r);   // reversed depth : the farthest is the smallest
 
     imageStore(uHiZ0, p, vec4(farthest));
 }

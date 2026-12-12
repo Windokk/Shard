@@ -390,7 +390,7 @@ namespace Shard::Engine::Rendering{
             return false;
 
         PipelineSpecifications specs;
-        specs.depthCompare = DepthCompareOp::LessOrEqual;
+        specs.depthCompare = DepthCompareOp::GreaterOrEqual;
         specs.depthWrite = false;
         specs.shader = shader;
         specs.topology = PrimitiveTopology::Triangles;

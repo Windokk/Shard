@@ -20,7 +20,7 @@ uniform vec2 screenSize;
 vec3 ScreenToView(vec2 screenCoord)
 {
     vec2 ndc = (screenCoord / screenSize) * 2.0 - 1.0;
-    vec4 clip = vec4(ndc, -1.0, 1.0);
+    vec4 clip = vec4(ndc, 1.0, 1.0);   // on the near plane (reversed depth)
     vec4 view = invProjection * clip;
     view /= view.w;
     return view.xyz;

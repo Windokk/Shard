@@ -42,7 +42,10 @@ namespace Shard::Engine::Pak {
         // Reads a file of the disk and adds it.
         bool AddFile(const std::string& path, const std::string& diskFile);
         // Adds every regular file of a folder (recursive) under an optional prefix. Returns the number added, skipped names go to `skipped`.
-        size_t AddFolder(const std::string& folder, const std::string& prefix = {}, std::vector<std::string>* skipped = nullptr);
+        // The data folders of assets (data_folder.hpp : "earth.landscape.d", gigabytes the pak would load whole in memory to pack and unpack) are not packed :
+        // their path, relative to `folder` with '/', is added to `dataFolders` for the caller to ship beside the pak.
+        size_t AddFolder(const std::string& folder, const std::string& prefix = {}, std::vector<std::string>* skipped = nullptr,
+                         std::vector<std::string>* dataFolders = nullptr);
 
         // On by default. A file is stored raw when compressing does not make it smaller (already compressed formats).
         void SetCompression(bool on) { m_Compress = on; }

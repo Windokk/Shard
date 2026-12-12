@@ -16,6 +16,7 @@ namespace Shard::Engine::Rendering::ImageExport{
         switch (format)
         {
             case TextureInternalFormat::RED:
+            case TextureInternalFormat::R16:
             case TextureInternalFormat::R16F:
             case TextureInternalFormat::R32F:
                 return 1;

@@ -27,6 +27,17 @@ shard_add_plugin(
 )
 
 shard_add_plugin(
+    NAME         ShardTestNativeSdk
+    ID           shard.test.nativesdk
+    VERSION      1.0.0
+    KIND         module
+    MODULE_KIND  code
+    HOSTS        engine
+    SOURCES      ${CMAKE_CURRENT_SOURCE_DIR}/plugin_fixtures/native_sdk/native_sdk.cpp
+    OUTPUT_DIR   ${CMAKE_BINARY_DIR}/test_plugins
+)
+
+shard_add_plugin(
     NAME         ShardTestCPlugin
     ID           shard.test.cplugin
     VERSION      1.0.0
@@ -92,7 +103,7 @@ add_executable(ShardTests ${SHARD_TEST_SOURCES})
 target_include_directories(ShardTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ShardTests PRIVATE Engine gtest gtest_main)
 target_compile_definitions(ShardTests PRIVATE BUILD_ENGINE SHARD_SOURCE_DIR="${CMAKE_SOURCE_DIR}" SHARD_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test_plugins" SHARD_GAME_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins/game")
-add_dependencies(ShardTests ShardTestPlugin ShardTestEditorPlugin ShardTestCPlugin ShardTestCConsumer ShardTestSdkSpin ShardTestGameScripts ShardTestAbi10 GameModule)
+add_dependencies(ShardTests ShardTestPlugin ShardTestNativeSdk ShardTestEditorPlugin ShardTestCPlugin ShardTestCConsumer ShardTestSdkSpin ShardTestGameScripts ShardTestAbi10 GameModule)
 
 include(GoogleTest)
 # PRE_TEST: a missing runtime DLL fails a test run instead of the build (a failed post-build discovery also deletes ShardTests.exe).

@@ -1,3 +1,4 @@
+#include "engine/platform/filesystem/data_folder.hpp"
 #include "resources_manager.hpp"
 
 #include <algorithm>
@@ -81,6 +82,12 @@ namespace Shard::Engine::Core::Resources{
         std::vector<fs::path> found;
         fs::recursive_directory_iterator it(fs::u8path(directory.full), fs::directory_options::skip_permission_denied, ec), end;
         for(; !ec && it != end; it.increment(ec)){
+            // The data folder of an asset (a landscape's packs) is not made of assets : leave it alone, whatever it holds
+            if(it->is_directory(ec) && Core::Platform::DataFolder::IsDataFolder(it->path())){
+                it.disable_recursion_pending();
+                continue;
+            }
+
             const std::string name = it->path().filename().u8string();
             const std::string extension = it->path().extension().u8string();
             if(name.empty() || name.front() == '.' || name.front() == '~' || name.back() == '~' ||

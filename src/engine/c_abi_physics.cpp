@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -16,7 +18,9 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -38,8 +42,8 @@ namespace Shard::Engine::Plugins::CAbi {
 
         glm::vec3 Vec(const float v[3]) { return glm::vec3(v[0], v[1], v[2]); }
         void Out(const glm::vec3& v, float out[3]) { out[0] = v.x; out[1] = v.y; out[2] = v.z; }
-        bool Finite(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
-        bool FiniteD(const double v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
+        template <typename Scalar>
+        bool Finite(const Scalar* v) { return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
         bool FiniteQ(const float q[4]) { return std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]) && std::isfinite(q[3]) && (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) > 1e-12f; }
 
         Physics::PhysicsManager* Manager()
@@ -143,6 +147,7 @@ namespace Shard::Engine::Plugins::CAbi {
             uint32_t kind = 0;
             JPH::RefConst<JPH::Shape> shape;
             JPH::BodyID body;
+            uint32_t sampleCount = 0;   // HEIGHTFIELD : samples per side as the plugin gave them (Jolt rounds its own up to a block), to turn a hit's cell into an index
             ShardActor owner = 0;
             uint64_t userData = 0;
             std::string profile;
@@ -160,49 +165,99 @@ namespace Shard::Engine::Plugins::CAbi {
         std::mutex gReleaseMutex;
         std::unordered_map<PluginOwner, bool> gReleaseHooked;
 
+        // The most samples along a side Jolt's hierarchical grid can address (14 bits)
+        constexpr uint32_t kMaxHeightfieldSamples = 16383;
+
+        // Jolt cuts a height field into blocks of blockSize * blockSize cells and needs at least two blocks along a side. 4 is the compromise the
+        // Jolt documentation suggests for terrain : half the memory of 2 for a ray cast cost that is hardly measurable.
+        constexpr uint32_t kHeightfieldBlockSize = 4;
+
+        JPH::RefConst<JPH::Shape> BuildMesh(const ShardColliderDesc& desc, std::string& why)
+        {
+            if (!desc.vertices || !desc.indices || desc.vertexCount == 0 || desc.indexCount == 0 || desc.indexCount % 3 != 0) { why = "a mesh collider needs vertices and a multiple of 3 indices"; return nullptr; }
+            for (uint32_t i = 0; i < desc.indexCount; ++i)
+                if (desc.indices[i] >= desc.vertexCount) { why = "an index of the mesh collider is out of range"; return nullptr; }
+            for (uint32_t i = 0; i < desc.vertexCount * 3; ++i)
+                if (!std::isfinite(desc.vertices[i])) { why = "a vertex of the mesh collider is not finite"; return nullptr; }
+            JPH::VertexList vertices;
+            vertices.reserve(desc.vertexCount);
+            for (uint32_t i = 0; i < desc.vertexCount; ++i) vertices.push_back(JPH::Float3(desc.vertices[i * 3], desc.vertices[i * 3 + 1], desc.vertices[i * 3 + 2]));
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(desc.indexCount / 3);
+            for (uint32_t t = 0; t < desc.indexCount / 3; ++t)
+                triangles.push_back(JPH::IndexedTriangle(desc.indices[t * 3], desc.indices[t * 3 + 1], desc.indices[t * 3 + 2], 0, t));
+            JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+            settings.mPerTriangleUserData = true;
+            const JPH::ShapeSettings::ShapeResult result = settings.Create();
+            if (result.HasError()) { why = std::string("Jolt refused the mesh : ") + result.GetError().c_str(); return nullptr; }
+            return result.Get();
+        }
+
+        JPH::RefConst<JPH::Shape> BuildBoxes(const ShardColliderDesc& desc, std::string& why)
+        {
+            if (!desc.boxes || desc.boxCount == 0) { why = "a box collider needs boxes"; return nullptr; }
+            JPH::StaticCompoundShapeSettings settings;
+            for (uint32_t i = 0; i < desc.boxCount; ++i) {
+                const float* b = desc.boxes + i * 6;
+                for (int k = 0; k < 6; ++k) if (!std::isfinite(b[k])) { why = "a box of the collider is not finite"; return nullptr; }
+                const JPH::Vec3 half(std::max(std::abs(b[3]), 0.001f), std::max(std::abs(b[4]), 0.001f), std::max(std::abs(b[5]), 0.001f));
+                const float radius = std::min(0.05f, std::min(half.GetX(), std::min(half.GetY(), half.GetZ())));
+                settings.AddShape(JPH::Vec3(b[0], b[1], b[2]), JPH::Quat::sIdentity(), new JPH::BoxShape(half, radius));
+            }
+            const JPH::ShapeSettings::ShapeResult result = settings.Create();
+            if (result.HasError()) { why = std::string("Jolt refused the boxes : ") + result.GetError().c_str(); return nullptr; }
+            return result.Get();
+        }
+
+        // A terrain tile : sampleCount * sampleCount heights on a regular grid centred on the collider's origin. Jolt quantises them per block (8 bits relative to
+        // the block's own min / max : flat ground is exact, a steep block is off by at most 1/255 of its own relief), and a ray or a contact walks
+        // the blocks' bounds instead of testing triangles : about 2 bytes a sample against ~30 for the same ground as a mesh.
+        JPH::RefConst<JPH::Shape> BuildHeightfield(const ShardColliderDesc& desc, std::string& why)
+        {
+            if (desc.structSize < offsetof(ShardColliderDesc, sampleSpacing) + sizeof(float)) { why = "a height field needs a descriptor that has the 1.2 fields"; return nullptr; }
+            const uint32_t n = desc.sampleCount;
+            if (n < 2 * kHeightfieldBlockSize || n > kMaxHeightfieldSamples) { why = "a height field has " + std::to_string(2 * kHeightfieldBlockSize) + " to " + std::to_string(kMaxHeightfieldSamples) + " samples a side, not " + std::to_string(n); return nullptr; }
+            if (!desc.heights) { why = "a height field needs heights"; return nullptr; }
+            if (!(desc.sampleSpacing > 0.0f) || !std::isfinite(desc.sampleSpacing)) { why = "a height field needs a positive sample spacing"; return nullptr; }
+
+            const size_t samples = size_t(n) * n;
+            JPH::HeightFieldShapeSettings settings;
+            settings.mSampleCount = n;
+            settings.mBlockSize = kHeightfieldBlockSize;
+            settings.mBitsPerSample = 8;
+            settings.mScale = JPH::Vec3(desc.sampleSpacing, 1.0f, desc.sampleSpacing);
+            const float half = -0.5f * desc.sampleSpacing * float(n - 1);
+            settings.mOffset = JPH::Vec3(half, 0.0f, half);
+            settings.mHeightSamples.resize(samples);
+            for (size_t i = 0; i < samples; ++i)
+                settings.mHeightSamples[i] = std::isfinite(desc.heights[i]) ? desc.heights[i] : JPH::HeightFieldShapeConstants::cNoCollisionValue;
+
+            if (desc.cellMaterials) {
+                const size_t cells = size_t(n - 1) * (n - 1);
+                settings.mMaterialIndices.assign(desc.cellMaterials, desc.cellMaterials + cells);
+                const uint8_t highest = *std::max_element(desc.cellMaterials, desc.cellMaterials + cells);
+                // The shape only stores the index of each cell, but Jolt wants a material object behind every index it may meet.
+                for (uint32_t m = 0; m <= highest; ++m) settings.mMaterials.push_back(new JPH::PhysicsMaterialSimple());
+            }
+            const JPH::ShapeSettings::ShapeResult result = settings.Create();
+            if (result.HasError()) { why = std::string("Jolt refused the height field : ") + result.GetError().c_str(); return nullptr; }
+            return result.Get();
+        }
+
         JPH::RefConst<JPH::Shape> BuildShape(const ShardColliderDesc& desc, std::string& why)
         {
-            if (desc.kind == SHARD_COLLIDER_MESH) {
-                if (!desc.vertices || !desc.indices || desc.vertexCount == 0 || desc.indexCount == 0 || desc.indexCount % 3 != 0) { why = "a mesh collider needs vertices and a multiple of 3 indices"; return nullptr; }
-                for (uint32_t i = 0; i < desc.indexCount; ++i)
-                    if (desc.indices[i] >= desc.vertexCount) { why = "an index of the mesh collider is out of range"; return nullptr; }
-                for (uint32_t i = 0; i < desc.vertexCount * 3; ++i)
-                    if (!std::isfinite(desc.vertices[i])) { why = "a vertex of the mesh collider is not finite"; return nullptr; }
-                JPH::VertexList vertices;
-                vertices.reserve(desc.vertexCount);
-                for (uint32_t i = 0; i < desc.vertexCount; ++i) vertices.push_back(JPH::Float3(desc.vertices[i * 3], desc.vertices[i * 3 + 1], desc.vertices[i * 3 + 2]));
-                JPH::IndexedTriangleList triangles;
-                triangles.reserve(desc.indexCount / 3);
-                for (uint32_t t = 0; t < desc.indexCount / 3; ++t)
-                    triangles.push_back(JPH::IndexedTriangle(desc.indices[t * 3], desc.indices[t * 3 + 1], desc.indices[t * 3 + 2], 0, t));
-                JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
-                settings.mPerTriangleUserData = true;
-                const JPH::ShapeSettings::ShapeResult result = settings.Create();
-                if (result.HasError()) { why = std::string("Jolt refused the mesh : ") + result.GetError().c_str(); return nullptr; }
-                return result.Get();
+            switch (desc.kind) {
+                case SHARD_COLLIDER_MESH:        return BuildMesh(desc, why);
+                case SHARD_COLLIDER_BOXES:       return BuildBoxes(desc, why);
+                case SHARD_COLLIDER_HEIGHTFIELD: return BuildHeightfield(desc, why);
+                default: why = "unknown collider kind " + std::to_string(desc.kind); return nullptr;
             }
-            if (desc.kind == SHARD_COLLIDER_BOXES) {
-                if (!desc.boxes || desc.boxCount == 0) { why = "a box collider needs boxes"; return nullptr; }
-                JPH::StaticCompoundShapeSettings settings;
-                for (uint32_t i = 0; i < desc.boxCount; ++i) {
-                    const float* b = desc.boxes + i * 6;
-                    for (int k = 0; k < 6; ++k) if (!std::isfinite(b[k])) { why = "a box of the collider is not finite"; return nullptr; }
-                    const JPH::Vec3 half(std::max(std::abs(b[3]), 0.001f), std::max(std::abs(b[4]), 0.001f), std::max(std::abs(b[5]), 0.001f));
-                    const float radius = std::min(0.05f, std::min(half.GetX(), std::min(half.GetY(), half.GetZ())));
-                    settings.AddShape(JPH::Vec3(b[0], b[1], b[2]), JPH::Quat::sIdentity(), new JPH::BoxShape(half, radius));
-                }
-                const JPH::ShapeSettings::ShapeResult result = settings.Create();
-                if (result.HasError()) { why = std::string("Jolt refused the boxes : ") + result.GetError().c_str(); return nullptr; }
-                return result.Get();
-            }
-            why = "unknown collider kind " + std::to_string(desc.kind);
-            return nullptr;
         }
 
         ShardResult ColliderDescriptor(PluginContext& ctx, const ShardColliderDesc* desc, JPH::RefConst<JPH::Shape>& shape)
         {
             if (!desc || desc->structSize < offsetof(ShardColliderDesc, rotation) + sizeof(float) * 4) return SHARD_E_INVALID_ARG;
-            if (!FiniteD(desc->position) || !FiniteQ(desc->rotation)) return SHARD_E_INVALID_ARG;
+            if (!Finite(desc->position) || !FiniteQ(desc->rotation)) return SHARD_E_INVALID_ARG;
             std::string why;
             shape = BuildShape(*desc, why);
             if (!shape) { ctx.Error("collider : " + why); return SHARD_E_INVALID_ARG; }
@@ -246,6 +301,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 collider->plugin = PluginOwner(handle);
                 collider->kind = desc->kind;
                 collider->shape = shape;
+                collider->sampleCount = desc->kind == SHARD_COLLIDER_HEIGHTFIELD ? desc->sampleCount : 0;
                 collider->owner = desc->owner;
                 collider->userData = desc->userData;
                 collider->friction = std::isfinite(desc->friction) ? std::max(desc->friction, 0.0f) : 0.5f;
@@ -267,7 +323,7 @@ namespace Shard::Engine::Plugins::CAbi {
         ShardResult SHARD_CALL ColliderSetPose(ShardPluginCtx handle, ShardCollider collider, const double position[3], const float rotation[4])
         {
             try {
-                if (!position || !rotation || !FiniteD(position) || !FiniteQ(rotation)) return SHARD_E_INVALID_ARG;
+                if (!position || !rotation || !Finite(position) || !FiniteQ(rotation)) return SHARD_E_INVALID_ARG;
                 if (!OnScriptThread()) return SHARD_E_WRONG_THREAD;
                 std::shared_ptr<Collider> c = gColliders.Get(PluginOwner(handle), collider);
                 if (!c) return SHARD_E_STALE_HANDLE;
@@ -293,6 +349,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 std::lock_guard<std::mutex> lock(gColliderMutex);
                 c->shape = shape;
                 c->kind = desc->kind;
+                c->sampleCount = desc->kind == SHARD_COLLIDER_HEIGHTFIELD ? desc->sampleCount : 0;
                 if (!c->shapeDirty) { c->shapeDirty = true; gToApply.push_back(c); }
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
@@ -383,13 +440,6 @@ namespace Shard::Engine::Plugins::CAbi {
             if (layers & SHARD_LAYER_MOVING) { objectMask |= Physics::ObjectLayer_Moving; broadMask |= Physics::BroadPhase_Moving; }
         }
 
-        void Store(const ShardRayHit& hit, ShardRayHit* out)
-        {
-            const uint32_t asked = out->structSize;
-            std::memcpy(out, &hit, std::min<size_t>(asked, sizeof(ShardRayHit)));
-            out->structSize = asked;
-        }
-
         ShardRayHit Describe(Physics::PhysicsManager& manager, JPH::BodyID id, JPH::SubShapeID subShape)
         {
             ShardRayHit hit{};
@@ -418,6 +468,15 @@ namespace Shard::Engine::Plugins::CAbi {
             if (shape->GetSubType() == JPH::EShapeSubType::Mesh) {
                 JPH::SubShapeID remainder;
                 hit.triangle = static_cast<const JPH::MeshShape*>(shape)->GetTriangleUserData(subShape);
+            } else if (shape->GetSubType() == JPH::EShapeSubType::HeightField && c->sampleCount > 1) {
+                // The cell the hit is in, and the material index the plugin gave it
+                uint x = 0, y = 0, triangle = 0;
+                const auto* field = static_cast<const JPH::HeightFieldShape*>(shape);
+                field->GetSubShapeCoordinates(subShape, x, y, triangle);
+                hit.triangle = y * (c->sampleCount - 1) + x;
+                uint8_t material = 0;
+                if (!field->GetMaterialList().empty()) field->GetMaterials(x, y, 1, 1, &material, 1);
+                hit.box = material;
             } else if (shape->GetType() == JPH::EShapeType::Compound) {
                 JPH::SubShapeID remainder;
                 hit.box = static_cast<const JPH::CompoundShape*>(shape)->GetSubShapeIndexFromID(subShape, remainder);
@@ -491,76 +550,165 @@ namespace Shard::Engine::Plugins::CAbi {
             return ResolveAs(p);
         }
 
-        void StoreMany(const std::vector<ShardRayHit>& hits, ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        // ---- Results : every query finds Hits in double precision and writes them as the caller asked ----
+
+        struct Hit {
+            ShardRayHit info{};                     // everything but the point
+            JPH::RVec3 point = JPH::RVec3::sZero();
+        };
+
+        // The smallest structSize a result can have : the fields of the version that introduced it
+        template <typename Out> constexpr size_t kSmallestHit = 0;
+        template <> constexpr size_t kSmallestHit<ShardRayHit> = offsetof(ShardRayHit, distance) + sizeof(float);
+        template <> constexpr size_t kSmallestHit<ShardWorldHit> = offsetof(ShardWorldHit, box) + sizeof(uint32_t);
+
+        // Fills what fits in out->structSize
+        template <typename Out>
+        void Copy(const Out& value, Out* out)
         {
-            *count = uint32_t(hits.size());
-            for (uint32_t i = 0; i < capacity && i < hits.size(); ++i) {
-                if (out[i].structSize < offsetof(ShardRayHit, distance) + sizeof(float)) continue;
-                Store(hits[i], &out[i]);
-            }
+            const uint32_t asked = out->structSize;
+            std::memcpy(out, &value, std::min<size_t>(asked, sizeof(Out)));
+            out->structSize = asked;
         }
 
-        bool ValidOut(ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        void Write(const Hit& hit, ShardRayHit* out)
+        {
+            ShardRayHit value = hit.info;
+            value.point[0] = float(hit.point.GetX()); value.point[1] = float(hit.point.GetY()); value.point[2] = float(hit.point.GetZ());
+            Copy(value, out);
+        }
+
+        void Write(const Hit& hit, ShardWorldHit* out)
+        {
+            ShardWorldHit value{};
+            value.structSize = sizeof(ShardWorldHit);
+            value.actor = hit.info.actor;
+            value.point[0] = double(hit.point.GetX()); value.point[1] = double(hit.point.GetY()); value.point[2] = double(hit.point.GetZ());
+            std::copy_n(hit.info.normal, 3, value.normal);
+            value.distance = hit.info.distance;
+            value.collider = hit.info.collider;
+            value.userData = hit.info.userData;
+            value.triangle = hit.info.triangle;
+            value.box = hit.info.box;
+            Copy(value, out);
+        }
+
+        // Bytes between two elements of a caller's array. ShardRayHit has always been laid out with the host's size ; ShardWorldHit is as large as the caller says.
+        size_t StrideOf(const ShardRayHit*) { return sizeof(ShardRayHit); }
+        size_t StrideOf(const ShardWorldHit* first) { return first->structSize; }
+
+        template <typename Out>
+        Out* Element(Out* array, uint32_t index, size_t stride)
+        {
+            return reinterpret_cast<Out*>(reinterpret_cast<std::byte*>(array) + size_t(index) * stride);
+        }
+
+        template <typename Out>
+        bool ValidOne(const Out* out) { return out && out->structSize >= kSmallestHit<Out>; }
+
+        template <typename Out>
+        bool ValidArray(Out* out, uint32_t capacity, const uint32_t* count)
         {
             if (!count || (capacity && !out)) return false;
-            for (uint32_t i = 0; i < capacity; ++i) if (out[i].structSize < offsetof(ShardRayHit, distance) + sizeof(float)) return false;
+            if (!capacity) return true;
+            const size_t stride = StrideOf(out);
+            if (stride < kSmallestHit<Out> || stride % alignof(Out) != 0) return false;
+            for (uint32_t i = 0; i < capacity; ++i) if (!ValidOne(Element(out, i, stride))) return false;
             return true;
         }
 
-        ShardResult SHARD_CALL Raycast(const float origin[3], const float direction[3], float maxDistance, uint32_t layers, ShardActor ignore, ShardRayHit* out)
+        template <typename Out>
+        void WriteAll(const std::vector<Hit>& hits, Out* out, uint32_t capacity, uint32_t* count)
+        {
+            *count = uint32_t(hits.size());
+            if (!capacity || hits.empty()) return;
+            const size_t stride = StrideOf(out);
+            for (uint32_t i = 0; i < capacity && i < hits.size(); ++i) Write(hits[i], Element(out, i, stride));
+        }
+
+        // ---- Inputs ----
+
+        template <typename Scalar>
+        JPH::RVec3 PositionOf(const Scalar v[3]) { return JPH::RVec3(double(v[0]), double(v[1]), double(v[2])); }
+
+        // The unit direction of a ray or a sweep and how far it goes. False : not finite, a null direction or no length.
+        bool MoveOf(const float direction[3], float maxDistance, JPH::Vec3& unit)
+        {
+            if (!Finite(direction) || !(maxDistance > 0.0f) || !std::isfinite(maxDistance)) return false;
+            const glm::vec3 d = Vec(direction);
+            if (glm::dot(d, d) < 1e-12f) return false;
+            const glm::vec3 n = glm::normalize(d);
+            unit = JPH::Vec3(n.x, n.y, n.z);
+            return true;
+        }
+
+        // ---- Ray casts ----
+
+        Hit RayHitOf(Physics::PhysicsManager& manager, const JPH::RRayCast& ray, const JPH::RayCastResult& r, float maxDistance)
+        {
+            Hit hit;
+            hit.info = Describe(manager, r.mBodyID, r.mSubShapeID2);
+            hit.point = ray.GetPointOnRay(r.mFraction);
+            hit.info.distance = r.mFraction * maxDistance;
+            JPH::BodyLockRead lock(manager.GetPhysicsSystem().GetBodyLockInterface(), r.mBodyID);
+            if (lock.Succeeded()) {
+                const JPH::Vec3 normal = lock.GetBody().GetWorldSpaceSurfaceNormal(r.mSubShapeID2, hit.point);
+                hit.info.normal[0] = normal.GetX(); hit.info.normal[1] = normal.GetY(); hit.info.normal[2] = normal.GetZ();
+            }
+            return hit;
+        }
+
+        bool Named(const Hit& hit) { return hit.info.actor || hit.info.collider; }   // a body nobody can be told about is not a hit
+
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL RaycastClosest(const Scalar origin[3], const float direction[3], float maxDistance, const ShardQueryFilter* filter, Out* out)
         {
             try {
-                if (!origin || !direction || !out || !Finite(origin) || !Finite(direction) || !(maxDistance > 0.0f) || !std::isfinite(maxDistance)) return SHARD_E_INVALID_ARG;
-                if (out->structSize < offsetof(ShardRayHit, distance) + sizeof(float)) return SHARD_E_INVALID_ARG;
-                const glm::vec3 d = Vec(direction);
-                if (glm::dot(d, d) < 1e-12f) return SHARD_E_INVALID_ARG;
-                ShardQueryFilter filter{};
-                filter.structSize = sizeof(ShardQueryFilter);
-                filter.layers = layers;
-                filter.ignore = ignore;
+                JPH::Vec3 unit;
+                if (!Finite(origin) || !MoveOf(direction, maxDistance, unit) || !ValidOne(out)) return SHARD_E_INVALID_ARG;
                 Prepared p;
-                const ShardResult prepared = Prepare(&filter, p);
+                const ShardResult prepared = Prepare(filter, p);
                 if (prepared != SHARD_OK) return prepared;
                 if (!p.objectMask) return SHARD_E_NOT_FOUND;
 
-                const glm::vec3 n = glm::normalize(d);
-                const JPH::RRayCast ray(JPH::RVec3(origin[0], origin[1], origin[2]), JPH::Vec3(n.x, n.y, n.z) * maxDistance);
+                const JPH::RRayCast ray(PositionOf(origin), unit * maxDistance);
                 Physics::RaycastBroadPhaseFilter broad(p.broadMask);
                 QueryObjectFilter object(p);
                 PluginBodyFilter bodies(p.filter, *p.manager);
-                JPH::RayCastResult hit;
-                if (!p.manager->GetPhysicsSystem().GetNarrowPhaseQuery().CastRay(ray, hit, broad, object, bodies)) return SHARD_E_NOT_FOUND;
+                JPH::RayCastResult result;
+                if (!p.manager->GetPhysicsSystem().GetNarrowPhaseQuery().CastRay(ray, result, broad, object, bodies)) return SHARD_E_NOT_FOUND;
 
-                ShardRayHit result = Describe(*p.manager, hit.mBodyID, hit.mSubShapeID2);
-                if (!result.actor && !result.collider) return SHARD_E_NOT_FOUND;
-                const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
-                result.point[0] = float(point.GetX()); result.point[1] = float(point.GetY()); result.point[2] = float(point.GetZ());
-                JPH::BodyLockRead lock(p.manager->GetPhysicsSystem().GetBodyLockInterface(), hit.mBodyID);
-                if (lock.Succeeded()) {
-                    const JPH::Vec3 normal = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
-                    result.normal[0] = normal.GetX(); result.normal[1] = normal.GetY(); result.normal[2] = normal.GetZ();
-                }
-                result.distance = hit.mFraction * maxDistance;
-                Store(result, out);
+                const Hit hit = RayHitOf(*p.manager, ray, result, maxDistance);
+                if (!Named(hit)) return SHARD_E_NOT_FOUND;
+                Write(hit, out);
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
         }
 
-        ShardResult SHARD_CALL RaycastAll(const float origin[3], const float direction[3], float maxDistance, const ShardQueryFilter* filter,
-                                          ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        // The 1.0 ray cast : layers and an actor to ignore in place of a filter
+        ShardResult SHARD_CALL Raycast(const float origin[3], const float direction[3], float maxDistance, uint32_t layers, ShardActor ignore, ShardRayHit* out)
+        {
+            ShardQueryFilter filter{};
+            filter.structSize = sizeof(ShardQueryFilter);
+            filter.layers = layers;
+            filter.ignore = ignore;
+            return RaycastClosest<float, ShardRayHit>(origin, direction, maxDistance, &filter, out);
+        }
+
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL RaycastAll(const Scalar origin[3], const float direction[3], float maxDistance, const ShardQueryFilter* filter,
+                                          Out* out, uint32_t capacity, uint32_t* count)
         {
             try {
-                if (!origin || !direction || !Finite(origin) || !Finite(direction) || !(maxDistance > 0.0f) || !std::isfinite(maxDistance) || !ValidOut(out, capacity, count)) return SHARD_E_INVALID_ARG;
+                JPH::Vec3 unit;
+                if (!Finite(origin) || !MoveOf(direction, maxDistance, unit) || !ValidArray(out, capacity, count)) return SHARD_E_INVALID_ARG;
                 *count = 0;
-                const glm::vec3 d = Vec(direction);
-                if (glm::dot(d, d) < 1e-12f) return SHARD_E_INVALID_ARG;
                 Prepared p;
                 const ShardResult prepared = Prepare(filter, p);
                 if (prepared != SHARD_OK) return prepared;
                 if (!p.objectMask) return SHARD_OK;
 
-                const glm::vec3 n = glm::normalize(d);
-                const JPH::RRayCast ray(JPH::RVec3(origin[0], origin[1], origin[2]), JPH::Vec3(n.x, n.y, n.z) * maxDistance);
+                const JPH::RRayCast ray(PositionOf(origin), unit * maxDistance);
                 Physics::RaycastBroadPhaseFilter broad(p.broadMask);
                 QueryObjectFilter object(p);
                 PluginBodyFilter bodies(p.filter, *p.manager);
@@ -568,28 +716,22 @@ namespace Shard::Engine::Plugins::CAbi {
                 p.manager->GetPhysicsSystem().GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings(), collector, broad, object, bodies);
                 collector.Sort();
 
-                std::vector<ShardRayHit> hits;
-                for (const JPH::RayCastResult& hit : collector.mHits) {
-                    ShardRayHit result = Describe(*p.manager, hit.mBodyID, hit.mSubShapeID2);
-                    if (!result.actor && !result.collider) continue;
-                    const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
-                    result.point[0] = float(point.GetX()); result.point[1] = float(point.GetY()); result.point[2] = float(point.GetZ());
-                    JPH::BodyLockRead lock(p.manager->GetPhysicsSystem().GetBodyLockInterface(), hit.mBodyID);
-                    if (lock.Succeeded()) {
-                        const JPH::Vec3 normal = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
-                        result.normal[0] = normal.GetX(); result.normal[1] = normal.GetY(); result.normal[2] = normal.GetZ();
-                    }
-                    result.distance = hit.mFraction * maxDistance;
-                    hits.push_back(result);
+                std::vector<Hit> hits;
+                for (const JPH::RayCastResult& result : collector.mHits) {
+                    const Hit hit = RayHitOf(*p.manager, ray, result, maxDistance);
+                    if (Named(hit)) hits.push_back(hit);
                 }
-                StoreMany(hits, out, capacity, count);
+                WriteAll(hits, out, capacity, count);
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
         }
 
-        ShardResult OverlapShape(const JPH::Shape* shape, JPH::RMat44Arg transform, const ShardQueryFilter* filter, ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        // ---- Overlaps ----
+
+        template <typename Out>
+        ShardResult OverlapShape(const JPH::Shape* shape, JPH::RMat44Arg transform, const ShardQueryFilter* filter, Out* out, uint32_t capacity, uint32_t* count)
         {
-            if (!ValidOut(out, capacity, count)) return SHARD_E_INVALID_ARG;
+            if (!ValidArray(out, capacity, count)) return SHARD_E_INVALID_ARG;
             *count = 0;
             Prepared p;
             const ShardResult prepared = Prepare(filter, p);
@@ -600,7 +742,7 @@ namespace Shard::Engine::Plugins::CAbi {
             QueryObjectFilter object(p);
             PluginBodyFilter bodies(p.filter, *p.manager);
             JPH::CollideShapeSettings settings;
-            const JPH::RVec3 base = transform.GetTranslation();
+            const JPH::RVec3 base = transform.GetTranslation();   // contacts come back relative to the shape : float precision where it is needed
             JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
             p.manager->GetPhysicsSystem().GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f), transform, settings, base, collector, broad, object, bodies);
 
@@ -616,18 +758,18 @@ namespace Shard::Engine::Plugins::CAbi {
                 return a.mBodyID2.GetIndexAndSequenceNumber() < b.mBodyID2.GetIndexAndSequenceNumber();
             });
 
-            std::vector<ShardRayHit> hits;
+            std::vector<Hit> hits;
             for (const JPH::CollideShapeResult& r : ordered) {
-                ShardRayHit result = Describe(*p.manager, r.mBodyID2, r.mSubShapeID2);
-                if (!result.actor && !result.collider) continue;
-                const JPH::RVec3 point = base + JPH::RVec3(r.mContactPointOn2);
-                result.point[0] = float(point.GetX()); result.point[1] = float(point.GetY()); result.point[2] = float(point.GetZ());
+                Hit hit;
+                hit.info = Describe(*p.manager, r.mBodyID2, r.mSubShapeID2);
+                if (!Named(hit)) continue;
+                hit.point = base + r.mContactPointOn2;
                 const JPH::Vec3 axis = -r.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());
-                result.normal[0] = axis.GetX(); result.normal[1] = axis.GetY(); result.normal[2] = axis.GetZ();
-                result.distance = r.mPenetrationDepth;
-                hits.push_back(result);
+                hit.info.normal[0] = axis.GetX(); hit.info.normal[1] = axis.GetY(); hit.info.normal[2] = axis.GetZ();
+                hit.info.distance = r.mPenetrationDepth;
+                hits.push_back(hit);
             }
-            StoreMany(hits, out, capacity, count);
+            WriteAll(hits, out, capacity, count);
             return SHARD_OK;
         }
 
@@ -638,31 +780,39 @@ namespace Shard::Engine::Plugins::CAbi {
             return JPH::Quat(n.x, n.y, n.z, n.w);
         }
 
-        ShardResult SHARD_CALL OverlapSphere(const float center[3], float radius, const ShardQueryFilter* filter, ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL OverlapSphere(const Scalar center[3], float radius, const ShardQueryFilter* filter, Out* out, uint32_t capacity, uint32_t* count)
         {
             try {
-                if (!center || !Finite(center) || !(radius > 0.0f) || !std::isfinite(radius)) return SHARD_E_INVALID_ARG;
+                if (!Finite(center) || !(radius > 0.0f) || !std::isfinite(radius)) return SHARD_E_INVALID_ARG;
                 JPH::RefConst<JPH::Shape> shape = new JPH::SphereShape(radius);
-                return OverlapShape(shape, JPH::RMat44::sTranslation(JPH::RVec3(center[0], center[1], center[2])), filter, out, capacity, count);
+                return OverlapShape(shape, JPH::RMat44::sTranslation(PositionOf(center)), filter, out, capacity, count);
             } catch (...) { return SHARD_E_INTERNAL; }
         }
 
-        ShardResult SHARD_CALL OverlapBox(const float center[3], const float half[3], const float rotation[4], const ShardQueryFilter* filter, ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        JPH::RefConst<JPH::Shape> BoxOf(const float half[3])
+        {
+            const JPH::Vec3 h(std::max(half[0], 0.001f), std::max(half[1], 0.001f), std::max(half[2], 0.001f));
+            return new JPH::BoxShape(h, std::min(0.05f, std::min(h.GetX(), std::min(h.GetY(), h.GetZ()))));
+        }
+
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL OverlapBox(const Scalar center[3], const float half[3], const float rotation[4], const ShardQueryFilter* filter, Out* out, uint32_t capacity, uint32_t* count)
         {
             try {
-                if (!center || !half || !Finite(center) || !Finite(half) || (rotation && !FiniteQ(rotation))) return SHARD_E_INVALID_ARG;
-                const JPH::Vec3 h(std::max(half[0], 0.001f), std::max(half[1], 0.001f), std::max(half[2], 0.001f));
-                JPH::RefConst<JPH::Shape> shape = new JPH::BoxShape(h, std::min(0.05f, std::min(h.GetX(), std::min(h.GetY(), h.GetZ()))));
-                return OverlapShape(shape, JPH::RMat44::sRotationTranslation(RotationOf(rotation), JPH::RVec3(center[0], center[1], center[2])), filter, out, capacity, count);
+                if (!Finite(center) || !Finite(half) || (rotation && !FiniteQ(rotation))) return SHARD_E_INVALID_ARG;
+                JPH::RefConst<JPH::Shape> shape = BoxOf(half);
+                return OverlapShape(shape, JPH::RMat44::sRotationTranslation(RotationOf(rotation), PositionOf(center)), filter, out, capacity, count);
             } catch (...) { return SHARD_E_INTERNAL; }
         }
 
         // Jolt's capsule stands along Y around its centre
-        bool CapsuleOf(const float from[3], const float to[3], float radius, JPH::RefConst<JPH::Shape>& shape, JPH::RMat44& transform)
+        template <typename Scalar>
+        bool CapsuleOf(const Scalar from[3], const Scalar to[3], float radius, JPH::RefConst<JPH::Shape>& shape, JPH::RMat44& transform)
         {
-            if (!from || !to || !Finite(from) || !Finite(to) || !(radius > 0.0f) || !std::isfinite(radius)) return false;
-            const JPH::Vec3 a(from[0], from[1], from[2]), b(to[0], to[1], to[2]);
-            const JPH::Vec3 axis = b - a;
+            if (!Finite(from) || !Finite(to) || !(radius > 0.0f) || !std::isfinite(radius)) return false;
+            const JPH::RVec3 a = PositionOf(from);
+            const JPH::Vec3 axis = JPH::Vec3(PositionOf(to) - a);      // the difference of two close doubles : exact enough in float
             const float length = axis.Length();
             shape = new JPH::CapsuleShape(std::max(length * 0.5f, 0.001f), radius);
             JPH::Quat rotation = JPH::Quat::sIdentity();
@@ -672,12 +822,12 @@ namespace Shard::Engine::Plugins::CAbi {
                 if (d < -0.9999f) rotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH_PI);
                 else if (d < 0.9999f) rotation = JPH::Quat::sRotation(up.Cross(direction).Normalized(), std::acos(std::clamp(d, -1.0f, 1.0f)));
             }
-            const JPH::Vec3 mid = (a + b) * 0.5f;
-            transform = JPH::RMat44::sRotationTranslation(rotation, JPH::RVec3(mid));
+            transform = JPH::RMat44::sRotationTranslation(rotation, a + axis * 0.5f);
             return true;
         }
 
-        ShardResult SHARD_CALL OverlapCapsule(const float from[3], const float to[3], float radius, const ShardQueryFilter* filter, ShardRayHit* out, uint32_t capacity, uint32_t* count)
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL OverlapCapsule(const Scalar from[3], const Scalar to[3], float radius, const ShardQueryFilter* filter, Out* out, uint32_t capacity, uint32_t* count)
         {
             try {
                 JPH::RefConst<JPH::Shape> shape;
@@ -687,20 +837,19 @@ namespace Shard::Engine::Plugins::CAbi {
             } catch (...) { return SHARD_E_INTERNAL; }
         }
 
-        ShardResult SweepShape(const JPH::Shape* shape, JPH::RMat44Arg start, const float direction[3], float maxDistance, const ShardQueryFilter* filter, ShardRayHit* out)
+        // ---- Sweeps ----
+
+        template <typename Out>
+        ShardResult SweepShape(const JPH::Shape* shape, JPH::RMat44Arg start, const float direction[3], float maxDistance, const ShardQueryFilter* filter, Out* out)
         {
-            if (!out || !direction || !Finite(direction) || !(maxDistance > 0.0f) || !std::isfinite(maxDistance)) return SHARD_E_INVALID_ARG;
-            if (out->structSize < offsetof(ShardRayHit, distance) + sizeof(float)) return SHARD_E_INVALID_ARG;
-            const glm::vec3 d = Vec(direction);
-            if (glm::dot(d, d) < 1e-12f) return SHARD_E_INVALID_ARG;
+            JPH::Vec3 unit;
+            if (!ValidOne(out) || !MoveOf(direction, maxDistance, unit)) return SHARD_E_INVALID_ARG;
             Prepared p;
             const ShardResult prepared = Prepare(filter, p);
             if (prepared != SHARD_OK) return prepared;
             if (!p.objectMask) return SHARD_E_NOT_FOUND;
 
-            const glm::vec3 n = glm::normalize(d);
-            const JPH::Vec3 move = JPH::Vec3(n.x, n.y, n.z) * maxDistance;
-            const JPH::RShapeCast cast(shape, JPH::Vec3::sReplicate(1.0f), start, move);
+            const JPH::RShapeCast cast(shape, JPH::Vec3::sReplicate(1.0f), start, unit * maxDistance);
             Physics::RaycastBroadPhaseFilter broad(p.broadMask);
             QueryObjectFilter object(p);
             PluginBodyFilter bodies(p.filter, *p.manager);
@@ -710,33 +859,34 @@ namespace Shard::Engine::Plugins::CAbi {
             if (!collector.HadHit()) return SHARD_E_NOT_FOUND;
 
             const JPH::ShapeCastResult& r = collector.mHit;
-            ShardRayHit result = Describe(*p.manager, r.mBodyID2, r.mSubShapeID2);
-            if (!result.actor && !result.collider) return SHARD_E_NOT_FOUND;
-            const JPH::RVec3 point = base + JPH::RVec3(r.mContactPointOn2);
-            result.point[0] = float(point.GetX()); result.point[1] = float(point.GetY()); result.point[2] = float(point.GetZ());
+            Hit hit;
+            hit.info = Describe(*p.manager, r.mBodyID2, r.mSubShapeID2);
+            if (!Named(hit)) return SHARD_E_NOT_FOUND;
+            hit.point = base + r.mContactPointOn2;
             const JPH::Vec3 normal = -r.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());
-            result.normal[0] = normal.GetX(); result.normal[1] = normal.GetY(); result.normal[2] = normal.GetZ();
-            result.distance = r.mFraction * maxDistance;
-            Store(result, out);
+            hit.info.normal[0] = normal.GetX(); hit.info.normal[1] = normal.GetY(); hit.info.normal[2] = normal.GetZ();
+            hit.info.distance = r.mFraction * maxDistance;
+            Write(hit, out);
             return SHARD_OK;
         }
 
-        ShardResult SHARD_CALL SweepSphere(const float origin[3], float radius, const float direction[3], float maxDistance, const ShardQueryFilter* filter, ShardRayHit* out)
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL SweepSphere(const Scalar origin[3], float radius, const float direction[3], float maxDistance, const ShardQueryFilter* filter, Out* out)
         {
             try {
-                if (!origin || !Finite(origin) || !(radius > 0.0f) || !std::isfinite(radius)) return SHARD_E_INVALID_ARG;
+                if (!Finite(origin) || !(radius > 0.0f) || !std::isfinite(radius)) return SHARD_E_INVALID_ARG;
                 JPH::RefConst<JPH::Shape> shape = new JPH::SphereShape(radius);
-                return SweepShape(shape, JPH::RMat44::sTranslation(JPH::RVec3(origin[0], origin[1], origin[2])), direction, maxDistance, filter, out);
+                return SweepShape(shape, JPH::RMat44::sTranslation(PositionOf(origin)), direction, maxDistance, filter, out);
             } catch (...) { return SHARD_E_INTERNAL; }
         }
 
-        ShardResult SHARD_CALL SweepBox(const float origin[3], const float half[3], const float rotation[4], const float direction[3], float maxDistance, const ShardQueryFilter* filter, ShardRayHit* out)
+        template <typename Scalar, typename Out>
+        ShardResult SHARD_CALL SweepBox(const Scalar origin[3], const float half[3], const float rotation[4], const float direction[3], float maxDistance, const ShardQueryFilter* filter, Out* out)
         {
             try {
-                if (!origin || !half || !Finite(origin) || !Finite(half) || (rotation && !FiniteQ(rotation))) return SHARD_E_INVALID_ARG;
-                const JPH::Vec3 h(std::max(half[0], 0.001f), std::max(half[1], 0.001f), std::max(half[2], 0.001f));
-                JPH::RefConst<JPH::Shape> shape = new JPH::BoxShape(h, std::min(0.05f, std::min(h.GetX(), std::min(h.GetY(), h.GetZ()))));
-                return SweepShape(shape, JPH::RMat44::sRotationTranslation(RotationOf(rotation), JPH::RVec3(origin[0], origin[1], origin[2])), direction, maxDistance, filter, out);
+                if (!Finite(origin) || !Finite(half) || (rotation && !FiniteQ(rotation))) return SHARD_E_INVALID_ARG;
+                JPH::RefConst<JPH::Shape> shape = BoxOf(half);
+                return SweepShape(shape, JPH::RMat44::sRotationTranslation(RotationOf(rotation), PositionOf(origin)), direction, maxDistance, filter, out);
             } catch (...) { return SHARD_E_INTERNAL; }
         }
     }
@@ -823,8 +973,11 @@ namespace Shard::Engine::Plugins::CAbi {
             &GetVelocity, &SetVelocity, &GetAngularVelocity, &SetAngularVelocity,
             &AddForce, &AddForceAtPoint, &AddTorque, &AddImpulse, &AddImpulseAtPoint, &AddAngularImpulse,
             &GetGravity, &SetCustomGravity, &Raycast,
-            &RaycastAll, &OverlapSphere, &OverlapBox, &OverlapCapsule, &SweepSphere, &SweepBox,
-            &ColliderCreate, &ColliderSetPose, &ColliderUpdate, &ColliderDestroy };
+            &RaycastAll<float, ShardRayHit>, &OverlapSphere<float, ShardRayHit>, &OverlapBox<float, ShardRayHit>, &OverlapCapsule<float, ShardRayHit>,
+            &SweepSphere<float, ShardRayHit>, &SweepBox<float, ShardRayHit>,
+            &ColliderCreate, &ColliderSetPose, &ColliderUpdate, &ColliderDestroy,
+            &RaycastClosest<double, ShardWorldHit>, &RaycastAll<double, ShardWorldHit>, &OverlapSphere<double, ShardWorldHit>, &OverlapBox<double, ShardWorldHit>,
+            &OverlapCapsule<double, ShardWorldHit>, &SweepSphere<double, ShardWorldHit>, &SweepBox<double, ShardWorldHit> };
         return &api;
     }
 }

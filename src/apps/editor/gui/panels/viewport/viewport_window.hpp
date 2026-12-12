@@ -57,6 +57,7 @@ namespace Shard::Editor::GUI {
             void ShowRaytraceSettings();
 
             void HandleShortcuts();
+            void UpdatePluginTool(bool gameView);
             bool HandleMarquee(bool canStart);
             void SelectInRect(const ImVec2& a, const ImVec2& b, bool toggle);
             void ApplyPick(const std::shared_ptr<Engine::Objects::Actor>& actor);
@@ -88,6 +89,11 @@ namespace Shard::Editor::GUI {
             bool showViewportVisibility = false;
             bool showRaytraceSettings = false;
             bool uiHovered = false;
+
+            // The viewport tool of a plugin that is active (ShardViewportToolDesc) : the mouse is the tool's, the camera looks with the right button
+            bool pluginToolActive = false;
+            // Mouse buttons (SHARD_VIEWPORT_BUTTON_*) whose press began over the viewport, until released : a stroke goes on when the cursor leaves the image
+            uint32_t pluginToolStroke = 0;
 
             Engine::Rendering::Raytracing::RaytraceSettings raytraceSettings;
             char raytraceOutputPath[256] = "render.hdr";

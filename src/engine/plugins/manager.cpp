@@ -217,6 +217,7 @@ namespace Shard::Engine::Plugins {
         b.unregisterSettingsRefs = [](uint32_t id) { return Worlds::UnregisterWorldSettingsAssetRefs(id); };
         b.allocate = [](size_t size, size_t align) -> void* { return ::operator new(size, std::align_val_t(align), std::nothrow); };
         b.deallocate = [](void* p, size_t, size_t align) { ::operator delete(p, std::align_val_t(align)); };
+        b.openCHost = [](PluginContext& ctx) { return OpenCHost(ctx); };
         return b;
     }
 

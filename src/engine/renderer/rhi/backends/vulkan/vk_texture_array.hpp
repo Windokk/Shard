@@ -19,6 +19,8 @@ namespace Shard::Engine::Rendering {
 
             VK::TextureResource& Resource() { return m_Resource; }
 
+            bool UpdateLayers(const TextureLayerUpload* uploads, size_t count) override;
+
         private:
 
             mutable VK::TextureResource m_Resource;

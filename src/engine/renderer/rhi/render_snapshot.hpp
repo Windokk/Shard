@@ -158,6 +158,7 @@ namespace Shard::Engine::Rendering {
         glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
         float nearPlane = 0.1f;
         float farPlane = 100.0f;
+        bool infiniteFarPlane = false;   // the projection has no far plane ; farPlane still bounds what is lit and shadowed
         float fovDegrees = 60.0f;
         float orthoSize = 10.0f;
         int width = 0;

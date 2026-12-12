@@ -116,6 +116,85 @@ namespace Shard::Editor::GUI {
         const ShardGizmoApi kGizmos = MakeGizmos();
     }
 
+    namespace {
+        using Engine::Plugins::EditorViewportToolItem;
+
+        std::vector<std::shared_ptr<EditorViewportToolItem>> ViewportTools()
+        {
+            return Engine::Plugins::PluginManager::Get().Extensions().Get<EditorViewportToolItem>("editor.viewporttool");
+        }
+
+        // Switches `target` (null : none) on and every other tool off, telling each plugin about the change it sees.
+        void SetActiveViewportTool(const std::vector<std::shared_ptr<EditorViewportToolItem>>& tools, const EditorViewportToolItem* target)
+        {
+            for (const auto& tool : tools) {
+                if (tool.get() == target || !tool->active) continue;
+                tool->active = false;
+                if (tool->onActive) tool->onActive(false);
+            }
+            for (const auto& tool : tools) {
+                if (tool.get() != target || tool->active) continue;
+                tool->active = true;
+                if (tool->onActive) tool->onActive(true);
+            }
+        }
+
+        std::shared_ptr<EditorViewportToolItem> ActiveViewportTool()
+        {
+            for (const auto& tool : ViewportTools())
+                if (tool->active) return tool;
+            return nullptr;
+        }
+    }
+
+    bool ApplyPluginViewportToolRequests()
+    {
+        using Request = EditorViewportToolItem::Request;
+        const auto tools = ViewportTools();
+        for (const auto& tool : tools) {
+            const Request request = tool->request;
+            tool->request = Request::None;
+            if (request == Request::Activate) SetActiveViewportTool(tools, tool.get());
+            else if (request == Request::Deactivate && tool->active) SetActiveViewportTool(tools, nullptr);
+        }
+        return ActiveViewportTool() != nullptr;
+    }
+
+    void DrawPluginViewportToolButtons()
+    {
+        const auto tools = ViewportTools();
+        for (const auto& tool : tools) {
+            ImGui::SameLine();
+            ImGui::PushID(tool.get());
+            const bool on = tool->active;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(tool->name.c_str())) SetActiveViewportTool(tools, on ? nullptr : tool.get());
+            if (on) ImGui::PopStyleColor();
+            if (!tool->tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tool->tooltip.c_str());
+            ImGui::PopID();
+        }
+    }
+
+    bool RunPluginViewportTool(const ShardViewportInput& input)
+    {
+        const auto tool = ActiveViewportTool();
+        return tool && tool->input && tool->input(input);
+    }
+
+    void DrawPluginViewportTool(const glm::mat4& viewProjection, const float min[2], const float max[2], const ShardViewportInput& input)
+    {
+        const auto tool = ActiveViewportTool();
+        if (!tool || !tool->draw) return;
+        gPainter.viewProjection = viewProjection;
+        gPainter.min = ImVec2(min[0], min[1]);
+        gPainter.max = ImVec2(max[0], max[1]);
+        gPainter.list = ImGui::GetWindowDrawList();
+        gPainter.list->PushClipRect(gPainter.min, gPainter.max, true);
+        tool->draw(&kGizmos, input);
+        gPainter.list->PopClipRect();
+        gPainter.list = nullptr;
+    }
+
     void DrawPluginGizmos(const glm::mat4& viewProjection, const float min[2], const float max[2],
                           const std::vector<std::shared_ptr<Engine::Objects::Actor>>& selected)
     {

@@ -96,6 +96,7 @@ namespace Shard::Engine::Objects::Components{
     {
         data.kind = Physics::GravityFieldKind::Radial;
         data.radius = radius;
+        data.polarRadius = polarRadius;
         data.reach = reach;
         data.falloff = falloff;
         data.solidInterior = solidInterior;

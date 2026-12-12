@@ -1,4 +1,4 @@
-/* Interface "shard.physics" 1.1 : the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself.
+/* Interface "shard.physics" 1.3 : the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself.
  *
  * A body is the engine's "physics_body" component of an actor (add it with shard.actors' add_component, its shape and mass are fields of the
  * component). These functions move and push the body of an actor : its handle is the actor's. Positions, directions and velocities are in
@@ -8,6 +8,13 @@
  * 1.1 added, from raycast_all on : queries that return every hit (rays, overlaps of a sphere, a box and a capsule, sphere and box sweeps) with
  * a filter (layers, an actor to ignore, a tag), and colliders the plugin builds from triangles or boxes (a voxel chunk, a navigation obstacle, a
  * heightfield cut into a mesh) that exist in the physics world without an actor. A hit on one of them reports its `collider` and `userData`.
+ *
+ * 1.2 added SHARD_COLLIDER_HEIGHTFIELD : a regular grid of heights (a terrain tile) stored as 2 bytes a sample instead of the ~30 a mesh needs, with
+ * holes and a material index per cell, that Jolt ray casts and contacts walk with its min / max blocks. The fields it reads sit at the end of
+ * ShardColliderDesc, so a plugin built for 1.1 keeps working.
+ *
+ * 1.3 added the double precision queries, the *_d functions : the same queries with positions given and reported as doubles, for a world too large for
+ * a float (at the radius of the Earth two neighbouring floats are half a metre apart). Prefer them ; the float ones are the same queries, rounded.
  *
  * thread : script (shard_actors.h says where that is). SHARD_E_NOT_FOUND : the actor has no physics body, or it has no live body yet.
  * SHARD_E_UNSUPPORTED : this host has no physics (an offline tool). */
@@ -39,9 +46,25 @@ typedef struct ShardRayHit {
     /* ---- 1.1 : a function fills what fits in out->structSize, so a plugin built for 1.0 keeps working ---- */
     ShardCollider collider;         /* the plugin collider that was hit, 0 for the body of an actor */
     uint64_t userData;              /* that collider's userData */
-    uint32_t triangle;              /* a mesh collider : the index of the triangle (its first index is 3 * triangle), otherwise 0 */
-    uint32_t box;                   /* a box set : the index of the box, otherwise 0 */
+    uint32_t triangle;              /* a mesh collider : the index of the triangle (its first index is 3 * triangle) ; a heightfield : the index of the cell (z * (sampleCount - 1) + x), otherwise 0 */
+    uint32_t box;                   /* a box set : the index of the box ; a heightfield : the material index of the cell (ShardColliderDesc::cellMaterials), otherwise 0 */
 } ShardRayHit;
+
+/* 1.3 : a hit of the double precision queries (the *_d functions), with the meaning of the fields of ShardRayHit. Set structSize to
+ * sizeof(ShardWorldHit) before the call. In an array, set it in every element : the elements are out[0].structSize bytes apart, which is how a plugin
+ * built before a field was added keeps working. */
+typedef struct ShardWorldHit {
+    uint32_t structSize;
+    uint32_t reserved;
+    ShardActor actor;
+    double point[3];                /* where, in the world, at full precision */
+    float normal[3];
+    float distance;
+    ShardCollider collider;
+    uint64_t userData;
+    uint32_t triangle;
+    uint32_t box;
+} ShardWorldHit;
 
 #define SHARD_QUERY_COLLIDERS_ONLY  1u  /* the plugin colliders only, not the bodies of actors */
 #define SHARD_QUERY_NO_COLLIDERS    2u  /* the bodies of actors only */
@@ -67,6 +90,9 @@ typedef struct ShardQueryFilter {
  * static body. The geometry is copied during the call. */
 #define SHARD_COLLIDER_MESH     1u  /* triangles : `vertices` (xyz) and `indices` (triangle list). Hollow : a body inside it falls out. */
 #define SHARD_COLLIDER_BOXES    2u  /* a union of boxes aligned on the collider's axes : `boxes`, 6 floats each (centre xyz, half extent xyz) */
+#define SHARD_COLLIDER_HEIGHTFIELD 3u /* 1.2 : a square grid of heights : `heights`, `sampleCount`, `sampleSpacing`, and optionally `cellMaterials`.
+                                       * The grid lies in the collider's local x / z plane, centred on its origin, and a height is a distance along the local +y axis.
+                                       * Solid below the surface, so a body inside it is pushed up (unlike a mesh, which is hollow). */
 
 typedef struct ShardColliderDesc {
     uint32_t structSize;
@@ -84,6 +110,13 @@ typedef struct ShardColliderDesc {
     float restitution;
     double position[3];             /* the pose in the world */
     float  rotation[4];             /* quaternion x, y, z, w */
+    /* ---- 1.2 : HEIGHTFIELD. A function reads these only when structSize covers them, so a plugin built for 1.1 never sets them. ---- */
+    const float* heights;           /* sampleCount * sampleCount samples, row after row (x runs fastest), in metres along the local +y axis. A sample that is not finite is a hole : no cell touching it collides. */
+    const uint8_t* cellMaterials;   /* optional : (sampleCount - 1)^2 material indices, one per cell, reported in the `box` of a hit. NULL : every cell is material 0. */
+    uint32_t sampleCount;           /* samples along a side, 8 to 16383. A tile of N cells has N + 1 samples. */
+    uint32_t reserved2;             /* 0 */
+    float sampleSpacing;            /* metres between two neighbouring samples, along x and z. The grid is (sampleCount - 1) * sampleSpacing metres wide. */
+    float reserved3;                /* 0 */
 } ShardColliderDesc;
 
 typedef struct ShardPhysicsApi {
@@ -147,6 +180,24 @@ typedef struct ShardPhysicsApi {
     /* Replaces its geometry, keeping the handle and the pose (a voxel chunk was edited) : the same fields as create. thread : any */
     ShardResult (SHARD_CALL *collider_update)(ShardPluginCtx ctx, ShardCollider collider, const ShardColliderDesc* desc);
     ShardResult (SHARD_CALL *collider_destroy)(ShardPluginCtx ctx, ShardCollider collider);
+
+    /* ---- 1.3 : double precision queries ----
+     * Positions in the world are doubles ; directions, sizes, rotations and distances stay floats. Everything else is as in the float query of the
+     * same name, and the results are identical near the origin. thread : script */
+    /* The first body a ray meets, with a filter (NULL : everything). SHARD_E_NOT_FOUND : nothing within max_distance. */
+    ShardResult (SHARD_CALL *raycast_d)(const double origin[3], const float direction[3], float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
+    ShardResult (SHARD_CALL *raycast_all_d)(const double origin[3], const float direction[3], float max_distance, const ShardQueryFilter* filter,
+                                            ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+    ShardResult (SHARD_CALL *overlap_sphere_d)(const double center[3], float radius, const ShardQueryFilter* filter,
+                                               ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+    ShardResult (SHARD_CALL *overlap_box_d)(const double center[3], const float half_extent[3], const float rotation[4], const ShardQueryFilter* filter,
+                                            ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+    ShardResult (SHARD_CALL *overlap_capsule_d)(const double from[3], const double to[3], float radius, const ShardQueryFilter* filter,
+                                                ShardWorldHit* out, uint32_t capacity, uint32_t* count);
+    ShardResult (SHARD_CALL *sweep_sphere_d)(const double origin[3], float radius, const float direction[3], float max_distance,
+                                             const ShardQueryFilter* filter, ShardWorldHit* out);
+    ShardResult (SHARD_CALL *sweep_box_d)(const double origin[3], const float half_extent[3], const float rotation[4], const float direction[3],
+                                          float max_distance, const ShardQueryFilter* filter, ShardWorldHit* out);
 } ShardPhysicsApi;
 
 #ifdef __cplusplus

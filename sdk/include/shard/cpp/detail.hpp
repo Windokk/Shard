@@ -19,6 +19,14 @@
 #   define SHARD_SDK_NOEXC 0
 #endif
 
+// What the SDK keeps for one plugin. A C plugin is built with hidden visibility ; a C++ one is not, and the loader would then share these between
+// every library that has them (GNU unique symbols) : one plugin would end up with another's handle.
+#if defined(_WIN32) || defined(__wasm__)
+#   define SHARD_SDK_LOCAL
+#else
+#   define SHARD_SDK_LOCAL __attribute__((visibility("hidden")))
+#endif
+
 // For what a system does rarely from inside its row loop (an event, a log line) : kept out of line so that the loop stays small and the compiler
 // can optimise it. A call that may throw, written in the loop, costs every row (measured : 1.5x on a trivial system, see c-abi-sdk.fr.md section 13)
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -70,14 +78,14 @@ namespace Shard {
 
         /// The plugin's own handle, known from its first callback (a plugin is one context for its whole life): what lets a value type like
         /// Shard::Text or Shard::Actor reach the host without being handed the context
-        inline ShardPluginCtx& PluginHandle()
+        SHARD_SDK_LOCAL inline ShardPluginCtx& PluginHandle()
         {
             static ShardPluginCtx handle = 0;
             return handle;
         }
 
         /// The host's table, given to the entry point
-        inline const ShardHostApi*& Host()
+        SHARD_SDK_LOCAL inline const ShardHostApi*& Host()
         {
             static const ShardHostApi* host = nullptr;
             return host;
@@ -116,7 +124,7 @@ namespace Shard {
             explicit KeptFn(F f) : fn(std::move(f)) {}
             F fn;
         };
-        inline std::vector<std::unique_ptr<Kept>>& KeptObjects()
+        SHARD_SDK_LOCAL inline std::vector<std::unique_ptr<Kept>>& KeptObjects()
         {
             static std::vector<std::unique_ptr<Kept>> kept;
             return kept;

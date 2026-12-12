@@ -38,7 +38,7 @@ namespace Shard::Engine::Rendering::Null {
         void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override { (void)x; (void)y; (void)width; (void)height; }
         void SetClearColor(float r, float g, float b, float a) override { m_ClearColor = glm::vec4(r, g, b, a); }
         glm::vec4 GetClearColor() override { return m_ClearColor; }
-        void Clear(ClearBit clearBits) override { (void)clearBits; }
+        void Clear(ClearBit clearBits, float depth) override { (void)clearBits; (void)depth; }
         void SetIndirectDrawBuffer(uint32_t bufferHandle) override { (void)bufferHandle; }
         void InvalidateStateCache() override {}
 
@@ -201,6 +201,12 @@ namespace Shard::Engine::Rendering::Null {
         void Bind(uint32_t slot = 0) const override { (void)slot; }
         uint32_t GetHandle() const override { return m_Handle; }
         bool IsValid() const override { return true; }
+        bool UpdateLayers(const TextureLayerUpload* uploads, size_t count) override
+        {
+            bool all = uploads != nullptr && count != 0;
+            for (size_t i = 0; all && i < count; i++) all = ValidateLayerUpload(m_Specifications, m_Layers, uploads[i], nullptr);
+            return all;
+        }
     private:
         uint32_t m_Handle = NextHandle();
     };

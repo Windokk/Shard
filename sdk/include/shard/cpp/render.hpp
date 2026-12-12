@@ -239,6 +239,17 @@ namespace Shard {
             detail::Check(detail::RenderApi().texture_create(detail::PluginHandle(), &desc, &handle), "a texture");
             return Texture(handle);
         }
+        /// A 2D array of `layers` textures of the same size (up to 2048), sampled by a material with a sampler2DArray. `pixels` : the layers one after
+        /// the other ; null : transparent black, filled with UpdateLayer. (ABI 1.16)
+        static Texture CreateArray(uint32_t width, uint32_t height, uint32_t layers, uint32_t format = SHARD_TEXTURE_RGBA8, uint32_t flags = 0, const void* pixels = nullptr)
+        {
+            ShardTextureDesc desc{};
+            desc.structSize = sizeof(ShardTextureDesc);
+            desc.width = width; desc.height = height; desc.layers = layers; desc.format = format; desc.flags = flags; desc.pixels = pixels;
+            ShardTexture handle = 0;
+            detail::Check(detail::RenderApi().texture_create(detail::PluginHandle(), &desc, &handle), "a texture array");
+            return Texture(handle);
+        }
         /// An image of the project or a mod:// address (thread : main). Straight alpha.
         static Texture Load(std::string_view path, uint32_t flags = 0)
         {
@@ -258,6 +269,14 @@ namespace Shard {
             ShardTextureRegion r{};
             r.structSize = sizeof(ShardTextureRegion);
             r.x = x; r.y = y; r.width = width; r.height = height; r.rowPitch = rowPitch; r.pixels = pixels;
+            return detail::RenderApi().texture_update(detail::PluginHandle(), Handle(), &r) == SHARD_OK;
+        }
+        /// Replaces a rectangle of one layer of an array
+        bool UpdateLayer(uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* pixels, uint32_t rowPitch = 0) const
+        {
+            ShardTextureRegion r{};
+            r.structSize = sizeof(ShardTextureRegion);
+            r.layer = layer; r.x = x; r.y = y; r.width = width; r.height = height; r.rowPitch = rowPitch; r.pixels = pixels;
             return detail::RenderApi().texture_update(detail::PluginHandle(), Handle(), &r) == SHARD_OK;
         }
         /// (0, 0) while a loaded image is not decoded yet
@@ -523,7 +542,8 @@ namespace Shard {
         double position[3] = {};
         Quat rotation;
         float view[16] = {};            ///< orientation only : positions are brought to the camera before they are multiplied
-        float projection[16] = {};
+        float projection[16] = {};      ///< reversed depth in [0, 1], see ShardCameraInfo::projection
+        bool infiniteFarPlane = false;
     };
 
     class Render {
@@ -542,6 +562,7 @@ namespace Shard {
             out.rotation = Quat{ raw.rotation[0], raw.rotation[1], raw.rotation[2], raw.rotation[3] };
             std::memcpy(out.view, raw.view, sizeof(out.view));
             std::memcpy(out.projection, raw.projection, sizeof(out.projection));
+            out.infiniteFarPlane = raw.infiniteFarPlane == SHARD_TRUE;
             return out;
         }
         /// A point of the world on the viewport : x, y in pixels from the top left, z the distance along the view axis (negative : behind)

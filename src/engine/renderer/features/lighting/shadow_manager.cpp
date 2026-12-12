@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "shadow_manager.hpp"
 
 #include <algorithm>
@@ -125,7 +126,7 @@ namespace Shard::Engine::Rendering{
             else if(sm.second.light.type == static_cast<int>(LightType::Point)){
                 float near = 0.1f;
                 float far = sm.second.light.radius;
-                glm::mat4 proj = glm::perspective(glm::radians(90.0f), 1.0f, near, far);
+                glm::mat4 proj = Depth::ShadowPerspective(glm::radians(90.0f), 1.0f, near, far);
                 glm::vec3 pos = sm.second.light.position;
 
                 sm.second.shadowMatrices[0] = proj * glm::lookAt(pos, pos + glm::vec3( 1,  0,  0), glm::vec3(0,  -1,  0));
@@ -168,6 +169,7 @@ namespace Shard::Engine::Rendering{
             pointSpecs.blending = false;
             pointSpecs.cullMode = CullMode::Back;
             pointSpecs.depthTest = true;
+            pointSpecs.depthCompare = Depth::kShadowNearer;
             pointSpecs.polygonMode = PolygonMode::Fill;
             pointSpecs.topology = PrimitiveTopology::Triangles;
             pointSpecs.shader = m_PointShader;
@@ -178,6 +180,7 @@ namespace Shard::Engine::Rendering{
             pass->target = sm->framebuffer[0];
             pass->clearColor = false;
             pass->clearDepth = false;
+            pass->clearDepthValue = Depth::kShadowClear;
             pass->customPipeline = pointShadowPassPipeline;
             pass->overridePipeline = true;
 
@@ -204,6 +207,7 @@ namespace Shard::Engine::Rendering{
             spotSpecs.blending = false;
             spotSpecs.cullMode = CullMode::None;
             spotSpecs.depthTest = true;
+            spotSpecs.depthCompare = Depth::kShadowNearer;
             spotSpecs.polygonMode = PolygonMode::Fill;
             spotSpecs.topology = PrimitiveTopology::Triangles;
             spotSpecs.shader = m_SpotShader;
@@ -214,6 +218,7 @@ namespace Shard::Engine::Rendering{
             pass->target = sm->framebuffer[0];
             pass->clearColor = false;
             pass->clearDepth = true;
+            pass->clearDepthValue = Depth::kShadowClear;
             pass->customPipeline = spotShadowPassPipeline;
             pass->overridePipeline = true;
             pass->customUniforms.emplace("lightSpaceMatrix", sm->lightMatrix[0]);
@@ -234,6 +239,7 @@ namespace Shard::Engine::Rendering{
             dirSpecs.cullMode = m_Settings.directionalDoubleSided ? CullMode::None : CullMode::Front;
             dirSpecs.conservativeRaster = m_Settings.directionalConservativeRaster;
             dirSpecs.depthTest = true;
+            dirSpecs.depthCompare = Depth::kShadowNearer;
             dirSpecs.polygonMode = PolygonMode::Fill;
             dirSpecs.topology = PrimitiveTopology::Triangles;
             dirSpecs.shader = m_DirShader;
@@ -254,6 +260,7 @@ namespace Shard::Engine::Rendering{
                 pass->target = sm->framebuffer[c];
                 pass->clearColor = false;
                 pass->clearDepth = true;
+                pass->clearDepthValue = Depth::kShadowClear;
                 pass->customPipeline = dirShadowPassPipeline;
                 pass->overridePipeline = true;
 
@@ -356,6 +363,7 @@ namespace Shard::Engine::Rendering{
         pass->target = m_PointClearTarget;
         pass->clearColor = false;
         pass->clearDepth = true;
+        pass->clearDepthValue = Depth::kShadowClear;
         pass->allowResize = false;
         pass->allowCulling = false;
 
@@ -483,7 +491,7 @@ namespace Shard::Engine::Rendering{
                     float near = 0.1f;
                     float far  = caster.radius;
 
-                    glm::mat4 proj = glm::perspective(glm::radians(90.0f), 1.0f, near, far);
+                    glm::mat4 proj = Depth::ShadowPerspective(glm::radians(90.0f), 1.0f, near, far);
                     glm::vec3 pos  = caster.position;
 
                     sm.shadowMatrices[0] = proj * glm::lookAt(pos, pos + glm::vec3( 1,  0,  0), glm::vec3(0,  -1,  0));

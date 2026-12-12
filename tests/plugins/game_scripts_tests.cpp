@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -1079,6 +1080,34 @@ TEST_F(GamePhysicsTest, EditorKeepsPluginAdditions)
     EXPECT_TRUE(drops[0]->handle(drop));
     EXPECT_EQ(stat("dropHasTarget"), 0.0);
 
+    // A viewport tool : the editor owns which one is active, the plugin only hears about it and gets the input of the frames it is active
+    const auto tools = pm().Extensions().Get<EditorViewportToolItem>("editor.viewporttool");
+    ASSERT_EQ(tools.size(), 1u);
+    EXPECT_EQ(tools[0]->name, "Probe Brush");
+    EXPECT_FALSE(tools[0]->active);
+    ShardViewportInput frame{};
+    frame.structSize = sizeof(frame);
+    frame.hovered = 1;
+    frame.ray_origin[0] = 6378137.25;   // a planet-sized coordinate must survive the trip
+    frame.ray_direction[2] = -1.0f;
+    frame.scroll = 2.0f;
+    frame.buttons = SHARD_VIEWPORT_BUTTON_LEFT;
+    frame.modifiers = SHARD_VIEWPORT_MOD_SHIFT;
+    EXPECT_TRUE(tools[0]->input(frame));
+    EXPECT_EQ(stat("toolRayOriginX"), 6378137.25);
+    EXPECT_EQ(stat("toolRayDirZ"), -1.0);
+    EXPECT_EQ(stat("toolScroll"), 2.0);
+    EXPECT_EQ(stat("toolLeftHeld"), 1.0);
+    EXPECT_EQ(stat("toolShift"), 1.0);
+    frame.buttons = 0;
+    EXPECT_FALSE(tools[0]->input(frame));   // no stroke : the editor may select with this click
+    tools[0]->onActive(true);
+    EXPECT_EQ(stat("toolActive"), 1.0);
+    tools[0]->onActive(false);
+    EXPECT_EQ(stat("toolActive"), 0.0);
+    tools[0]->draw(nullptr, frame);
+    EXPECT_EQ(stat("toolDraws"), 1.0);
+
     Undos()[0].undo();
     EXPECT_EQ(stat("undone"), 1.0);
     Undos()[0].redo();
@@ -1266,6 +1295,209 @@ TEST_F(GamePhysicsTest, CollisionInterfacePollsEventsExplainsAndQueriesAsAProfil
 
     ASSERT_EQ(api->unsubscribe(ctx, sub), SHARD_OK);
     EXPECT_EQ(api->unsubscribe(ctx, sub), SHARD_E_NOT_FOUND);
+}
+
+// A height field is a terrain tile : solid below its surface, holes where a height is not finite, a material index per cell reported in the hit
+TEST_F(GamePhysicsTest, HeightfieldColliderIsHitHasHolesAndMaterials)
+{
+    Start();
+    const ShardHostApi* host = GetCHostApi();
+    const void* table = nullptr;
+    ASSERT_EQ(host->query_interface(ShardStr{ SHARD_IFACE_PHYSICS, std::strlen(SHARD_IFACE_PHYSICS) }, 1, 2, &table), SHARD_OK);
+    const auto* api = static_cast<const ShardPhysicsApi*>(table);
+    const ShardPluginCtx ctx = ShardPluginCtx(Rec()->owner);
+
+    constexpr uint32_t n = 17;                  // 16 cells of 2 m : 32 m wide, centred on the origin
+    std::vector<float> heights(n * n, 10.0f);
+    heights[8 * n + 8] = std::numeric_limits<float>::quiet_NaN();   // a hole under the centre sample : the four cells around it do not collide
+    std::vector<uint8_t> materials((n - 1) * (n - 1), 1);
+    for (uint32_t z = 0; z < n - 1; ++z)
+        for (uint32_t x = 8; x < n - 1; ++x) materials[z * (n - 1) + x] = 3;
+
+    ShardColliderDesc desc{};
+    desc.structSize = sizeof(ShardColliderDesc);
+    desc.kind = SHARD_COLLIDER_HEIGHTFIELD;
+    desc.heights = heights.data();
+    desc.cellMaterials = materials.data();
+    desc.sampleCount = n;
+    desc.sampleSpacing = 2.0f;
+    desc.userData = 99;
+    desc.friction = 0.5f;
+    desc.rotation[3] = 1.0f;
+
+    // What a plugin gets wrong : too few samples, no spacing, a descriptor from before 1.2
+    ShardColliderDesc bad = desc;
+    bad.sampleCount = 4;
+    ShardCollider collider = 0;
+    EXPECT_EQ(api->collider_create(ctx, &bad, &collider), SHARD_E_INVALID_ARG);
+    bad = desc;
+    bad.sampleSpacing = 0.0f;
+    EXPECT_EQ(api->collider_create(ctx, &bad, &collider), SHARD_E_INVALID_ARG);
+    bad = desc;
+    bad.structSize = uint32_t(offsetof(ShardColliderDesc, rotation) + sizeof(float) * 4);
+    EXPECT_EQ(api->collider_create(ctx, &bad, &collider), SHARD_E_INVALID_ARG);
+
+    ASSERT_EQ(api->collider_create(ctx, &desc, &collider), SHARD_OK);
+    CAbi::PhysicsBeginFrame();
+    physics.StepSimulation(1.0f / 60.0f, false);
+
+    const float down[3] = { 0.0f, -1.0f, 0.0f };
+    ShardRayHit hit{};
+    hit.structSize = sizeof(ShardRayHit);
+
+    // Left half : material 1, cell (4, 4)
+    const float left[3] = { -7.0f, 20.0f, -7.0f };
+    ASSERT_EQ(api->raycast(left, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+    EXPECT_NEAR(hit.distance, 10.0f, 0.05f);
+    EXPECT_NEAR(hit.normal[1], 1.0f, 1e-3f);
+    EXPECT_EQ(hit.collider, collider);
+    EXPECT_EQ(hit.userData, 99u);
+    EXPECT_EQ(hit.triangle, 4u * (n - 1) + 4u);
+    EXPECT_EQ(hit.box, 1u);
+
+    // Right half : material 3, cell (11, 11)
+    const float right[3] = { 7.0f, 20.0f, 7.0f };
+    ASSERT_EQ(api->raycast(right, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+    EXPECT_EQ(hit.triangle, 11u * (n - 1) + 11u);
+    EXPECT_EQ(hit.box, 3u);
+
+    // Through the hole, and outside the tile
+    const float hole[3] = { 0.5f, 20.0f, 0.5f };
+    EXPECT_EQ(api->raycast(hole, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_E_NOT_FOUND);
+    const float outside[3] = { 40.0f, 20.0f, 0.0f };
+    EXPECT_EQ(api->raycast(outside, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_E_NOT_FOUND);
+
+    // Solid below the surface : a ray that starts inside the ground still sees it from above when it comes back up
+    const float below[3] = { -7.0f, 0.0f, -7.0f }, up[3] = { 0.0f, 1.0f, 0.0f };
+    EXPECT_EQ(api->raycast(below, up, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+
+    // A sculpt : the same handle, new ground, a flat plateau 5 m up and no hole
+    std::fill(heights.begin(), heights.end(), 5.0f);
+    desc.cellMaterials = nullptr;
+    ASSERT_EQ(api->collider_update(ctx, collider, &desc), SHARD_OK);
+    CAbi::PhysicsBeginFrame();
+    physics.StepSimulation(1.0f / 60.0f, false);
+    ASSERT_EQ(api->raycast(hole, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+    EXPECT_NEAR(hit.distance, 15.0f, 0.05f);
+    EXPECT_EQ(hit.box, 0u);
+
+    // A pose in the world : 100 m to the east
+    const double moved[3] = { 100.0, 0.0, 0.0 };
+    const float identity[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    ASSERT_EQ(api->collider_set_pose(ctx, collider, moved, identity), SHARD_OK);
+    CAbi::PhysicsBeginFrame();
+    physics.StepSimulation(1.0f / 60.0f, false);
+    EXPECT_EQ(api->raycast(hole, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_E_NOT_FOUND);
+    const float east[3] = { 100.5f, 20.0f, 0.5f };
+    EXPECT_EQ(api->raycast(east, down, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+
+    // The surface of a planet : the tile 6 378 km from the origin, turned so that its +y is the local "up" (towards +x there). Jolt keeps double precision positions,
+    // so a metre of ground is still a metre of ground at that distance (the ray's own origin is a float : whole metres here, which are exact up to 8 million).
+    const double planet[3] = { 6378137.0, 0.0, 0.0 };
+    const float upIsEast[4] = { 0.0f, 0.0f, -0.70710678f, 0.70710678f };
+    ASSERT_EQ(api->collider_set_pose(ctx, collider, planet, upIsEast), SHARD_OK);
+    CAbi::PhysicsBeginFrame();
+    physics.StepSimulation(1.0f / 60.0f, false);
+    const float skyEast[3] = { 6378137.0f + 20.0f, 0.5f, 0.5f }, towardsCentre[3] = { -1.0f, 0.0f, 0.0f };
+    ASSERT_EQ(api->raycast(skyEast, towardsCentre, 50.0f, SHARD_LAYER_ALL, 0, &hit), SHARD_OK);
+    EXPECT_NEAR(hit.distance, 15.0f, 0.05f);
+    EXPECT_NEAR(hit.normal[0], 1.0f, 1e-3f);
+
+    EXPECT_EQ(api->collider_destroy(ctx, collider), SHARD_OK);
+}
+
+// At the radius of the Earth two neighbouring floats are half a metre apart : the double precision queries still resolve millimetres there
+TEST_F(GamePhysicsTest, DoublePrecisionQueriesAtPlanetaryScale)
+{
+    Start();
+    const ShardHostApi* host = GetCHostApi();
+    const void* table = nullptr;
+    ASSERT_EQ(host->query_interface(ShardStr{ SHARD_IFACE_PHYSICS, std::strlen(SHARD_IFACE_PHYSICS) }, 1, 3, &table), SHARD_OK);
+    const auto* api = static_cast<const ShardPhysicsApi*>(table);
+    const ShardPluginCtx ctx = ShardPluginCtx(Rec()->owner);
+
+    // Two tiles 10 m high, turned so that their +y is +x, 3 m apart along x. Neither pose is a float.
+    constexpr uint32_t n = 9;
+    const std::vector<float> heights(n * n, 10.0f);
+    ShardColliderDesc desc{};
+    desc.structSize = sizeof(ShardColliderDesc);
+    desc.kind = SHARD_COLLIDER_HEIGHTFIELD;
+    desc.heights = heights.data();
+    desc.sampleCount = n;
+    desc.sampleSpacing = 2.0f;
+    desc.rotation[2] = -0.70710678f;
+    desc.rotation[3] = 0.70710678f;
+
+    constexpr double base = 6378137.125;
+    desc.position[0] = base;
+    ShardCollider upper = 0, lower = 0;
+    ASSERT_EQ(api->collider_create(ctx, &desc, &upper), SHARD_OK);
+    desc.position[0] = base - 3.0;
+    ASSERT_EQ(api->collider_create(ctx, &desc, &lower), SHARD_OK);
+    CAbi::PhysicsBeginFrame();
+    physics.StepSimulation(1.0f / 60.0f, false);
+
+    constexpr double surface = base + 10.0;
+    const float down[3] = { -1.0f, 0.0f, 0.0f };
+
+    ShardWorldHit hit{};
+    hit.structSize = sizeof(ShardWorldHit);
+    const double justAbove[3] = { surface + 0.0625, 0.25, 0.25 };
+    ASSERT_EQ(api->raycast_d(justAbove, down, 50.0f, nullptr, &hit), SHARD_OK);
+    EXPECT_EQ(hit.collider, upper);
+    EXPECT_NEAR(hit.distance, 0.0625f, 0.005f);
+    EXPECT_NEAR(hit.point[0], surface, 0.005);
+    EXPECT_NEAR(hit.point[1], 0.25, 0.005);
+    EXPECT_NEAR(hit.normal[0], 1.0f, 1e-3f);
+
+    // Both tiles along the ray, nearest first, in an array whose elements are larger than the host's (a plugin built against a later SDK)
+    struct LaterHit { ShardWorldHit hit; double added; };
+    LaterHit all[3] = {};
+    for (LaterHit& h : all) { h.hit.structSize = sizeof(LaterHit); h.added = 42.0; }
+    uint32_t found = 0;
+    ASSERT_EQ(api->raycast_all_d(justAbove, down, 50.0f, nullptr, &all[0].hit, 3, &found), SHARD_OK);
+    ASSERT_EQ(found, 2u);
+    EXPECT_EQ(all[0].hit.collider, upper);
+    EXPECT_EQ(all[1].hit.collider, lower);
+    EXPECT_NEAR(all[1].hit.point[0], surface - 3.0, 0.005);
+    EXPECT_EQ(all[0].added, 42.0);
+    EXPECT_EQ(all[1].added, 42.0);
+
+    // Volumes : what a quarter of a metre decides
+    const double above[3] = { surface + 0.5, 0.25, 0.25 };
+    ASSERT_EQ(api->overlap_sphere_d(above, 0.375f, nullptr, nullptr, 0, &found), SHARD_OK);
+    EXPECT_EQ(found, 0u);
+    ShardWorldHit touched[2] = {};
+    for (ShardWorldHit& h : touched) h.structSize = sizeof(ShardWorldHit);
+    ASSERT_EQ(api->overlap_sphere_d(above, 0.625f, nullptr, touched, 2, &found), SHARD_OK);
+    ASSERT_EQ(found, 1u);
+    EXPECT_NEAR(touched[0].distance, 0.125f, 0.01f);
+    EXPECT_NEAR(touched[0].point[0], surface, 0.01);
+
+    const float half[3] = { 0.375f, 0.375f, 0.375f };
+    ASSERT_EQ(api->overlap_box_d(above, half, nullptr, nullptr, nullptr, 0, &found), SHARD_OK);
+    EXPECT_EQ(found, 0u);
+    const double feet[3] = { surface + 0.25, 0.25, 0.25 }, head[3] = { surface + 1.75, 0.25, 0.25 };
+    ASSERT_EQ(api->overlap_capsule_d(feet, head, 0.375f, nullptr, nullptr, 0, &found), SHARD_OK);
+    EXPECT_EQ(found, 1u);
+
+    const double high[3] = { surface + 5.0, 0.25, 0.25 };
+    ASSERT_EQ(api->sweep_sphere_d(high, 0.5f, down, 20.0f, nullptr, &hit), SHARD_OK);
+    EXPECT_NEAR(hit.distance, 4.5f, 0.005f);
+    EXPECT_NEAR(hit.point[0], surface, 0.01);
+    ASSERT_EQ(api->sweep_box_d(high, half, nullptr, down, 20.0f, nullptr, &hit), SHARD_OK);
+    EXPECT_NEAR(hit.distance, 4.625f, 0.005f);
+
+    // What a plugin gets wrong
+    ShardWorldHit small{};
+    small.structSize = 16;
+    EXPECT_EQ(api->raycast_d(justAbove, down, 50.0f, nullptr, &small), SHARD_E_INVALID_ARG);
+    EXPECT_EQ(api->raycast_all_d(justAbove, down, 50.0f, nullptr, &small, 1, &found), SHARD_E_INVALID_ARG);
+    const double nowhere[3] = { std::numeric_limits<double>::infinity(), 0.0, 0.0 };
+    EXPECT_EQ(api->raycast_d(nowhere, down, 50.0f, nullptr, &hit), SHARD_E_INVALID_ARG);
+
+    EXPECT_EQ(api->collider_destroy(ctx, upper), SHARD_OK);
+    EXPECT_EQ(api->collider_destroy(ctx, lower), SHARD_OK);
 }
 
 TEST_F(GamePhysicsTest, RagdollFallsHoldsTogetherAndIsFoundByQueries)

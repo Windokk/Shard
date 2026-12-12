@@ -192,12 +192,12 @@ namespace Shard {
         };
         using Table = std::unordered_map<ShardTimer, std::unique_ptr<Closure>>;
 
-        static Table& Closures()
+        SHARD_SDK_LOCAL static Table& Closures()
         {
             static Table table;
             return table;
         }
-        static std::vector<std::unique_ptr<Closure>>& Pending()
+        SHARD_SDK_LOCAL static std::vector<std::unique_ptr<Closure>>& Pending()
         {
             static std::vector<std::unique_ptr<Closure>> pending;
             return pending;

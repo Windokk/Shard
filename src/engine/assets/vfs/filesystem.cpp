@@ -1,3 +1,6 @@
+#include "engine/platform/filesystem/data_folder.hpp"
+#include <algorithm>
+#include <limits>
 #include "filesystem.hpp"
 
 #include <mutex>
@@ -19,6 +22,33 @@ namespace Shard::Engine::Filesystem{
     }
 
 
+    std::string FileManager::DataFolderPath(const std::string& nameInProject, bool create)
+    {
+        namespace fs = std::filesystem;
+        using Core::Platform::DataFolder::FolderOf;
+
+        // Names come from plugins and saved data : nothing that climbs out of the resources
+        if (nameInProject.empty() || nameInProject.front() == '/' || nameInProject.find("..") != std::string::npos || nameInProject.find(':') != std::string::npos)
+            return {};
+
+        const fs::path beside = fs::u8path(FolderOf((fs::u8path(projectResPath.full) / fs::u8path(nameInProject)).generic_u8string()));
+        const fs::path shipped = fs::u8path(projectRoot.full) / kShippedDataFolder / fs::u8path(FolderOf(nameInProject));
+
+        std::error_code ec;
+        if (fs::is_directory(beside, ec))
+            return beside.generic_u8string();
+        if (fs::is_directory(shipped, ec))
+            return shipped.generic_u8string();
+        if (!create)
+            return {};
+
+        // A cooked project unpacks its resources outside its own folder : nothing is written there, the data goes beside the pak
+        const bool resourcesInProject = IsPathInside(projectRoot, projectResPath);
+        const fs::path target = resourcesInProject ? beside : shipped;
+        fs::create_directories(target, ec);
+        return ec ? std::string() : target.generic_u8string();
+    }
+
     std::vector<FileInfos> FileManager::ListDirectory(const Path &path, std::vector<Type> acceptedExtensions, bool includeDirs, bool recursive)
     {
         std::vector<FileInfos> files;
@@ -26,9 +56,13 @@ namespace Shard::Engine::Filesystem{
         if (!std::filesystem::exists(path.full) || !std::filesystem::is_directory(path.full))
             DEBUG_ERROR("Cannot list files inside non-existing directory");
 
+        // A data folder belongs to its asset : it is neither listed nor entered (it can hold millions of files)
         auto processEntry = [&](const auto& entry) {
             Path filePath(entry.path().string());
-            
+
+            if (entry.is_directory() && Core::Platform::DataFolder::IsDataFolder(entry.path()))
+                return;
+
             if (entry.is_directory() && includeDirs)
             {
                 FileInfos info = GetFileInfos(filePath);
@@ -45,10 +79,16 @@ namespace Shard::Engine::Filesystem{
 
         if (recursive)
         {
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(path.full,
-                        std::filesystem::directory_options::skip_permission_denied))
+            std::error_code ec;
+            for (std::filesystem::recursive_directory_iterator it(path.full, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                 !ec && it != end; it.increment(ec))
             {
-                processEntry(entry);
+                if (it->is_directory(ec) && Core::Platform::DataFolder::IsDataFolder(it->path()))
+                {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                processEntry(*it);
             }
         }
         else
@@ -425,7 +465,8 @@ namespace Shard::Engine::Filesystem{
     int Path::GetFileSize() const
     {
         if (IsDirectory()) {
-            int totalSize = 0;
+            // 64 bit sum, clamped : a folder holding a landscape's data passes the 2 GB an int can tell
+            uint64_t totalSize = 0;
 
             for (const auto& entry : std::filesystem::recursive_directory_iterator(full,
                         std::filesystem::directory_options::skip_permission_denied))
@@ -435,7 +476,7 @@ namespace Shard::Engine::Filesystem{
                 }
             }
 
-            return static_cast<int>(totalSize);
+            return static_cast<int>(std::min<uint64_t>(totalSize, uint64_t(std::numeric_limits<int>::max())));
         } 
         else if (std::filesystem::exists(full) && std::filesystem::is_regular_file(full)) {
             return static_cast<int>(std::filesystem::file_size(full));

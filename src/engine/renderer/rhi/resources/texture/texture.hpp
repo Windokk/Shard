@@ -51,7 +51,10 @@ namespace Shard::Engine::Rendering {
         Depth32,
         Depth32F,
         R32F,
-        RGB9E5
+        RGB9E5,
+        // One 16 bit unsigned normalized channel (0..65535 reads as 0..1) : heights, masks, anything that needs more than the 256 steps of RED and cannot afford a float.
+        // Pixel data is uint16_t. Appended at the end : the values of the formats above are stored in cooked files.
+        R16
     };
 
     enum class TextureFormat

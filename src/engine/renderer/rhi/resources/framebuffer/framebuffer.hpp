@@ -27,7 +27,7 @@ namespace Shard::Engine::Rendering {
 
         TextureSpecifications depthSpecs = []{
             TextureSpecifications s;
-            s.internalFormat = TextureInternalFormat::Depth24;
+            s.internalFormat = TextureInternalFormat::Depth32F;   // a reversed depth is only worth its precision in floating point
             s.minFilter = TextureFilter::Nearest;
             s.magFilter = TextureFilter::Nearest;
             s.wrapS = TextureWrap::ClampEdge;

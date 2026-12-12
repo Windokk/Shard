@@ -146,12 +146,7 @@ namespace Shard::Engine::Rendering {
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         inputAssembly.topology = ToVkTopology(s.topology);
 
-        // Keeps OpenGL clip space (z from -1 to 1), the depth the shaders were written for.
-        VkPipelineViewportDepthClipControlCreateInfoEXT clipControl{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT};
-        clipControl.negativeOneToOne = VK_TRUE;
-
         VkPipelineViewportStateCreateInfo viewportState{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-        viewportState.pNext = &clipControl;
         viewportState.viewportCount = 1;
         viewportState.scissorCount = 1;
 
@@ -173,8 +168,9 @@ namespace Shard::Engine::Rendering {
         if (variant.wireframe)
         {
             rasterization.depthBiasEnable = VK_TRUE;
-            rasterization.depthBiasConstantFactor = -1.0f;
-            rasterization.depthBiasSlopeFactor = -1.0f;
+            // Toward the viewer, which is the greater depth (rhi/depth_convention.hpp)
+            rasterization.depthBiasConstantFactor = 1.0f;
+            rasterization.depthBiasSlopeFactor = 1.0f;
         }
 
         VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};

@@ -5,6 +5,7 @@
 #include "engine/core/diagnostics/logger.hpp"
 #include "engine/world/components/registry/component_registration.hpp"
 #include "engine/world/engine.hpp"
+#include "engine/assets/vfs/filesystem.hpp"
 
 namespace Shard::Engine::Plugins {
 
@@ -441,6 +442,12 @@ namespace Shard::Engine::Plugins {
     }
 
     std::string AssetRegistrar::Uri(const std::string& path) const { return ContentMounts::MakeModUri(m_Ctx.Id(), path); }
+
+    std::string AssetRegistrar::DataFolder(const std::string& pathInProject, bool create) const
+    {
+        Filesystem::FileManager* files = Core::GetEngine().GetFileManager();
+        return files ? files->DataFolderPath(pathInProject, create) : std::string();
+    }
 
     Core::Guid AssetRegistrar::GuidOf(const std::string& path) const { return ContentMounts::AssetGuid(m_Ctx.Manifest().Namespace(), path); }
 

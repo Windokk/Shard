@@ -25,6 +25,8 @@ namespace Shard::Engine::Rendering {
         std::shared_ptr<Framebuffer> target = nullptr;
         bool clearColor = true;
         bool clearDepth = true;
+        // What clearDepth writes : the far value of the pass's depth direction (see rhi/depth_convention.hpp), 0 for a view and 1 for a shadow map
+        float clearDepthValue = 0.0f;
         std::map<std::string, NumericValue> customUniforms;
         std::map<std::string, uint64_t> customSamplers;
         bool overridePipeline = false;

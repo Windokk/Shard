@@ -7,6 +7,7 @@ out vec2 texCoord;
 #endif
 
 #include "../common/skinning.glsl"
+#include "../common/tiled_surface.glsl"
 
 uniform mat4 model;
 uniform mat4 lightSpaceMatrix;
@@ -19,6 +20,13 @@ void main() {
 #endif
 #ifdef ALPHA_TEST
     texCoord = aTexCoord;
+#endif
+#ifdef TILED_SURFACE
+    TiledVertex tiled = TiledSurfaceVertex(aPos);
+    localPos = tiled.position;
+#ifdef ALPHA_TEST
+    texCoord = tiled.texCoord;
+#endif
 #endif
     gl_Position = lightSpaceMatrix * model * vec4(localPos, 1.0);
 }

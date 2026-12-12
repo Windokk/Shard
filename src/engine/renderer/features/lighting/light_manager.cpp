@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/depth_convention.hpp"
 #include "light_manager.hpp"
 
 #define GLM_ENABLE_EXPERIMENTAL
@@ -217,7 +218,7 @@ namespace Shard::Engine::Rendering{
             float nearPlane = 0.0f;
             float farPlane  = backoff + radius;
 
-            glm::mat4 lightProj = glm::ortho(
+            glm::mat4 lightProj = Rendering::Depth::ShadowOrtho(
                 -extent, extent,
                 -extent, extent,
                 nearPlane, farPlane
@@ -245,7 +246,7 @@ namespace Shard::Engine::Rendering{
             float fov = glm::degrees(acos(outerCutoff)) * 2.0f;
             fov = glm::clamp(fov, 1.0f, 179.0f);
             float aspect = 1.0f;
-            glm::mat4 proj = glm::perspective(glm::radians(fov), aspect, 0.1f, radius);
+            glm::mat4 proj = Rendering::Depth::ShadowPerspective(glm::radians(fov), aspect, 0.1f, radius);
 
             glm::vec3 lightDir = glm::normalize(glm::vec3(direction));
             glm::vec3 lightPos = position;

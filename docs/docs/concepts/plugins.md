@@ -260,6 +260,27 @@ Everything a plugin registers goes through its `PluginContext`. The context tags
 | `Log()`, `Warn()`, `Error()` | the log, tagged with the plugin id |
 | `Has(permission)` | whether the manifest asked for it |
 
+### The SDK in a C++ plugin
+
+A C++ plugin calls the engine directly, but some things the engine only offers plugins through the [C ABI](#the-c-abi-and-the-sdk) : colliders built from geometry (height fields, triangle meshes, boxes), undo entries, viewport tools, instance batches. It uses them with the same [C++ SDK](#two-layers-one-door) wrappers as any other plugin, after one call :
+
+```cpp
+#include <shard/cpp/editor.hpp>
+#include <shard/cpp/physics.hpp>
+
+#include "engine/plugins/sdk.hpp"
+
+void OnLoad(PluginContext& ctx) override {
+    if (!Shard::Engine::Plugins::AttachSdk(ctx)) return;    // false : a host without the C ABI
+    m_Context = ShardPluginCtx(ctx.Owner());
+}
+
+m_Ground = Shard::Collider::Heightfield(heights.data(), 65, 1.0f, nullptr, centre);   // gone with the plugin, or with m_Ground
+Shard::Editor(m_Context).PushUndo("Sculpt", [this] { Restore(); }, [this] { Apply(); });
+```
+
+`PluginContext::CHost` is the table itself, for a plugin that calls the C functions. What is made through it belongs to the plugin and goes with it, like everything registered on the context. Hold SDK objects (`Shard::Collider`...) in the module and release them in `OnDisable` or `OnUnload`. The C++ side of the engine (component types, hooks, services, systems) stays the context's : the SDK's `Shard::Plugin`, `SHARD_C_PLUGIN` and registration macros are for `"abi": "c1"` plugins.
+
 ### Extension points
 
 `Assets().Add` and `Render()` publish items under a named point in the `ExtensionRegistry` (`PluginManager::Get().Extensions()`). Whoever owns the point reads its items, and an item leaves the registry (and the engine) with its plugin. These points are read by the engine :
@@ -504,10 +525,10 @@ A plugin asks for interfaces by name and version : `host->query_interface("shard
 | `shard.scripts` 1.2 | script types : classes of the plugin that live on actors. Physics contacts (1.1), edit mode and field changes (1.2) |
 | `shard.actors` 1.2 | the actors of a world : pose, hierarchy, tags, creating and finding them, the engine's components as JSON. Stable ids, bounds, finding in a sphere or a box (1.2) |
 | `shard.input` 1.1 | keyboard, mouse and gamepads. The events of the frame, clipboard, cursor shape, text input, capturing the input (1.1) |
-| `shard.physics` 1.1 | velocities, forces, impulses, gravity and ray casts. Every hit of a ray, overlaps, sweeps, static colliders without an actor (1.1) |
+| `shard.physics` 1.2 | velocities, forces, impulses, gravity and ray casts. Every hit of a ray, overlaps, sweeps, static colliders without an actor (1.1), terrain tiles as height fields (1.2) |
 | `shard.audio` 1.0 | the sound of an actor, one shot sounds |
 | `shard.worlds` 1.1 | loading a world, spawning a prefab by name. The loaded worlds (1.1) |
-| `shard.editor` 1.3 | panels, menu items, toolbar buttons, inspectors, viewport gizmos, the selection and notifications of the editor, with a wide set of widgets. A drawing canvas, undo entries, asset openers and templates (1.2), actor templates for the world tree's Create menus and context-menu actions on assets and actors (1.3). Only the editor offers it ; a sandboxed plugin needs the permission `editor` |
+| `shard.editor` 1.5 | panels, menu items, toolbar buttons, inspectors, viewport gizmos, the selection and notifications of the editor, with a wide set of widgets. A drawing canvas, undo entries, asset openers and templates (1.2), actor templates for the world tree's Create menus and context-menu actions on assets and actors (1.3), drop hooks and asset editor windows (1.4), viewport tools that give the mouse of the viewport to a plugin : brushes, path drawers (1.5). Only the editor offers it ; a sandboxed plugin needs the permission `editor` |
 | `shard.jobs` 1.0 | the engine's worker threads : jobs, parallel loops, posting back to the main thread |
 | `shard.time` 1.0 | frame, fixed step and simulation time, the time scale, a hash of the simulation state |
 | `shard.assets` 1.0 | assets by path or id : listing, reading and writing files, the triangles of a mesh, the pixels of an image |
@@ -563,6 +584,8 @@ A script can also list a string that the plugin owns, a `std::string` in C++. Su
 **Physics** (`shard.physics`). Takes the handle of an actor with a `physics_body` component. It reads and sets the velocity and the angular velocity, adds forces, torques and impulses (at the centre or at a point of the world), reads the gravity that acts on the body and gives it a gravity of its own. A force lasts for the step it is added in, so a script that wants to push for longer adds it every fixed tick. Units are metres, kilograms, seconds and newtons.
 
 `raycast` returns the first body on a ray : its actor, the point, the surface normal and the distance. `layers` limits it to static bodies, moving bodies or both, and `ignore` is an actor the ray goes through, which is usually the one firing it.
+
+On a planet-sized world a `float` position is coarser than the things being queried. Every query has a double precision twin (`shard.physics` 1.3 : `raycast_d`, `overlap_sphere_d`, `sweep_box_d`... ; `Physics::RaycastWorld` and the like in C++), which takes positions as `double` and answers `ShardWorldHit` with the point in `double` too. Directions and distances stay `float`.
 
 ```cpp
 void Turret::OnFixedTick(float)
@@ -627,7 +650,7 @@ Shard::Jobs::Run([chunk] {
 });
 ```
 
-What to know. Everything a plugin creates (meshes, textures, objects, batches, overlays, sockets, colliders, jobs) belongs to it and goes with it ; the handle classes of the C++ layer release theirs. Creating and updating a resource only records it (any thread, so a job can build a mesh) : the GPU copy is made by the thread that draws, a frame later. An object whose mesh was destroyed is not drawn. Limits of the first version : no texture arrays, a 2D clip mask is its bounding rectangle (no stencil), sprites and overlays are drawn on OpenGL and on Vulkan (on Vulkan an overlay packs its geometries again every frame), the debug shapes ignore the depth test, and a skinned mesh is skinned on the CPU. A sandboxed plugin (tier 2) has `Jobs`, `Time`, `Assets` (with `fs.read:project`, and `fs.write:project` to write) and `Debug` ; `Jobs` runs on the main thread, one job after the other (no parallelism, see [Trust levels](#trust-levels)), so it is for splitting work into steps rather than for speed. It does not offer `Render`, `Net` and `Reflect` yet, nor `Overlay`, the sockets or the render objects they are made of.
+What to know. Everything a plugin creates (meshes, textures, objects, batches, overlays, sockets, colliders, jobs) belongs to it and goes with it ; the handle classes of the C++ layer release theirs. Creating and updating a resource only records it (any thread, so a job can build a mesh) : the GPU copy is made by the thread that draws, a frame later. An object whose mesh was destroyed is not drawn. Texture arrays : a `ShardTextureDesc` with `layers` above 1 (up to 2048), updated one layer at a time and sampled by a material with a `sampler2DArray` (`Texture::CreateArray`). Limits of the first version : a 2D clip mask is its bounding rectangle (no stencil), sprites and overlays are drawn on OpenGL and on Vulkan (on Vulkan an overlay packs its geometries again every frame), the debug shapes ignore the depth test, and a skinned mesh is skinned on the CPU. A sandboxed plugin (tier 2) has `Jobs`, `Time`, `Assets` (with `fs.read:project`, and `fs.write:project` to write) and `Debug` ; `Jobs` runs on the main thread, one job after the other (no parallelism, see [Trust levels](#trust-levels)), so it is for splitting work into steps rather than for speed. It does not offer `Render`, `Net` and `Reflect` yet, nor `Overlay`, the sockets or the render objects they are made of.
 
 ### Components across the ABI
 

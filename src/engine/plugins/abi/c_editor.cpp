@@ -423,6 +423,63 @@ namespace Shard::Engine::Plugins {
                 } catch (...) { return SHARD_E_INTERNAL; }
             }
 
+            ShardResult SHARD_CALL AddViewportTool(ShardPluginCtx handle, const ShardViewportToolDesc* desc)
+            {
+                try {
+                    ShardResult result;
+                    PluginContext* ctx = Contribution(handle, result);
+                    if (!ctx) return result;
+                    if (!desc || desc->structSize < offsetof(ShardViewportToolDesc, user) + sizeof(desc->user) || !desc->input) return SHARD_E_INVALID_ARG;
+                    const std::string name = ToString(desc->name);
+                    if (name.empty()) return SHARD_E_INVALID_ARG;
+
+                    std::atomic<uint32_t>* active = ActiveCounter(*ctx);
+                    auto report = ctx->Bindings().reportError;
+                    const PluginOwner owner = PluginOwner(handle);
+                    // The descriptor is the plugin's stack : copy what the callbacks need
+                    const ShardViewportInputFn inputFn = desc->input;
+                    const ShardViewportDrawFn drawFn = desc->draw;
+                    const ShardViewportActiveFn activeFn = desc->on_active;
+                    void* const user = desc->user;
+
+                    auto item = std::make_shared<EditorViewportToolItem>();
+                    item->name = name;
+                    item->tooltip = ToString(desc->tooltip);
+                    item->input = [=](const ShardViewportInput& in) {
+                        uint32_t verdict = SHARD_VIEWPORT_PASS;
+                        Guarded(active, owner, report, "viewport tool '" + name + "'", [&] { verdict = inputFn(user, &in); });
+                        return verdict == SHARD_VIEWPORT_CONSUMED;
+                    };
+                    if (drawFn)
+                        item->draw = [=](const ShardGizmoApi* gizmo, const ShardViewportInput& in) {
+                            Guarded(active, owner, report, "viewport tool '" + name + "' (draw)", [&] { drawFn(user, gizmo, &in); });
+                        };
+                    if (activeFn)
+                        item->onActive = [=](bool on) {
+                            Guarded(active, owner, report, "viewport tool '" + name + "' (switch)", [&] { activeFn(user, on ? 1 : 0); });
+                        };
+                    return ctx->Assets().Add<EditorViewportToolItem>("editor.viewporttool", name, std::move(item)) ? SHARD_OK : SHARD_E_ALREADY_EXISTS;
+                } catch (...) { return SHARD_E_INTERNAL; }
+            }
+
+            ShardResult SHARD_CALL SetViewportToolActive(ShardPluginCtx handle, ShardStr name, int32_t activate)
+            {
+                try {
+                    ShardResult result;
+                    PluginContext* ctx = Contribution(handle, result);
+                    if (!ctx) return result;
+                    const std::string wanted = ToString(name);
+                    const PluginOwner owner = PluginOwner(handle);
+                    for (const auto& entry : PluginManager::Get().Extensions().List("editor.viewporttool")) {
+                        if (entry.owner != owner || entry.name != wanted) continue;
+                        auto item = std::static_pointer_cast<EditorViewportToolItem>(entry.object);
+                        item->request = activate ? EditorViewportToolItem::Request::Activate : EditorViewportToolItem::Request::Deactivate;
+                        return SHARD_OK;
+                    }
+                    return SHARD_E_NOT_FOUND;
+                } catch (...) { return SHARD_E_INTERNAL; }
+            }
+
             std::string LowerExtension(const std::string& path)
             {
                 const size_t dot = path.find_last_of('.');
@@ -562,7 +619,8 @@ namespace Shard::Engine::Plugins {
             static const ShardEditorApi api = { sizeof(ShardEditorApi), &AddPanel, &AddMenuItem, &AddToolbarButton, &AddInspector, &AddGizmo,
                                                 &SubscribeSelection, &GetSelection, &Notify, &SetPanelVisible, &UndoPush, &AddAssetOpener, &AddAssetTemplate,
                                                 &AddActorTemplate, &AddAssetAction, &AddActorAction,
-                                                &AddDropHandler, &AddAssetEditor, &SetAssetEditorDirty, &OpenAssetEditor };
+                                                &AddDropHandler, &AddAssetEditor, &SetAssetEditorDirty, &OpenAssetEditor,
+                                                &AddViewportTool, &SetViewportToolActive };
             return &api;
         }
     }

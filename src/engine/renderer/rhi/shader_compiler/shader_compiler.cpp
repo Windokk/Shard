@@ -1,4 +1,5 @@
 #include "shader_compiler.hpp"
+#include "include_paths.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -821,6 +822,24 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
         return result;
     }
 
+    namespace {
+        std::filesystem::path& EngineShaderRoot()
+        {
+            static std::filesystem::path root;
+            return root;
+        }
+    }
+
+    void SetEngineShaderRoot(const std::filesystem::path& root) { EngineShaderRoot() = root; }
+
+    std::filesystem::path ResolveEngineInclude(std::string_view include)
+    {
+        const std::filesystem::path relative = std::filesystem::path(include.substr(kEngineIncludePrefix.size())).lexically_normal();
+        if (EngineShaderRoot().empty() || relative.empty() || relative.is_absolute() || *relative.begin() == "..")
+            return {};
+        return EngineShaderRoot() / relative;
+    }
+
     std::string ResolveIncludes(const std::filesystem::path& file, std::string* error)
     {
         struct Context
@@ -868,13 +887,20 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
                     line.pop_back();
 
                 size_t i = line.find_first_not_of(" \t");
+                // A whole shader may be included (engine:mesh/lit.frag) : the version is the including file's
+                if (context.stack.size() > 1 && i != std::string::npos && line.compare(i, 8, "#version") == 0)
+                {
+                    out << "\n";
+                    continue;
+                }
                 if (i != std::string::npos && line.compare(i, 8, "#include") == 0)
                 {
                     const size_t open = line.find('"', i + 8);
                     const size_t close = open == std::string::npos ? std::string::npos : line.find('"', open + 1);
                     if (close != std::string::npos)
                     {
-                        out << resolve(directory / line.substr(open + 1, close - open - 1));
+                        const std::string included = line.substr(open + 1, close - open - 1);
+                        out << resolve(IsEngineInclude(included) ? ResolveEngineInclude(included) : directory / included);
                         out << "#line " << (lineNumber + 1) << "\n";
                         continue;
                     }

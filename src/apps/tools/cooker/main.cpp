@@ -12,6 +12,8 @@
 //   ShardCooker list    <pak>                                   files, sizes, crc
 //   ShardCooker verify  <pak>                                   checks every crc
 //   ShardCooker unpack  <pak> <folder>
+#include "engine/platform/filesystem/data_folder.hpp"
+#include "engine/assets/vfs/filesystem.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -88,12 +90,14 @@ namespace {
 
     // Packs a folder, prints "<pak> : N files, A -> B bytes". Returns the number of files, -1 on failure.
     // `overlay` can replace or add entries once the folder is in (the asset cooking)
-    long PackFolder(const fs::path& folder, const fs::path& pak, const std::string& prefix = {}, const std::function<void(PakWriter&)>& overlay = {})
+    // The data folders of assets met on the way are not packed : they go to `dataFolders` (relative to `folder`) to be shipped beside the pak.
+    long PackFolder(const fs::path& folder, const fs::path& pak, const std::string& prefix = {}, const std::function<void(PakWriter&)>& overlay = {},
+                    std::vector<std::string>* dataFolders = nullptr)
     {
         PakWriter writer;
         writer.SetCompression(!gStore);
         std::vector<std::string> skipped;
-        const size_t added = writer.AddFolder(folder.string(), prefix, &skipped);
+        const size_t added = writer.AddFolder(folder.string(), prefix, &skipped, dataFolders);
         if (overlay) overlay(writer);
         for (const std::string& s : skipped) std::cerr << "[WARN] skipped (unsafe name) : " << s << "\n";
         std::string error;
@@ -125,6 +129,27 @@ namespace {
             fs::copy_file(it->path(), out / rel, fs::copy_options::overwrite_existing, ec);
             if (ec) { std::cerr << "[ERROR] cannot copy " << name << " : " << ec.message() << "\n"; return false; }
             ++copied;
+        }
+        return true;
+    }
+
+    // Ships the data folders of the assets (a landscape's packs : gigabytes of their own compression, read in place) as they are, beside the pak, where
+    // FileManager::DataFolderPath looks for them : <out>/shardpak-data/<path in the project>. Returns false on a copy error.
+    bool ShipDataFolders(const fs::path& resources, const std::vector<std::string>& folders, const fs::path& out, uint64_t& bytes)
+    {
+        std::error_code ec;
+        for (const std::string& rel : folders) {
+            const fs::path target = out / Shard::Engine::Filesystem::FileManager::kShippedDataFolder / rel;
+            fs::create_directories(target, ec);
+            for (fs::recursive_directory_iterator it(resources / rel, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+                if (ec) break;
+                if (!it->is_regular_file(ec)) continue;
+                const fs::path file = target / fs::relative(it->path(), resources / rel, ec);
+                fs::create_directories(file.parent_path(), ec);
+                fs::copy_file(it->path(), file, fs::copy_options::overwrite_existing, ec);
+                if (ec) { std::cerr << "[ERROR] cannot copy " << it->path().string() << " : " << ec.message() << "\n"; return false; }
+                bytes += fs::file_size(file, ec);
+            }
         }
         return true;
     }
@@ -213,6 +238,7 @@ namespace {
         std::vector<fs::path> models, images;
         for (fs::recursive_directory_iterator it(resources, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
             if (ec) break;
+            if (it->is_directory(ec) && Shard::Engine::Core::Platform::DataFolder::IsDataFolder(it->path())) { it.disable_recursion_pending(); continue; }
             if (!it->is_regular_file(ec)) continue;
             const std::string ext = Lower(it->path().extension().string());
             if (ext == ".mat" || ext == ".material") {
@@ -308,11 +334,16 @@ namespace {
         const fs::path staging = fs::path(out) / ".cook-staging";
         AssetStats assets;
         const bool cookAssets = !gNoAssets;
+        std::vector<std::string> dataFolders;
         const long packed = PackFolder(root / resources, fs::path(out) / (resources + Pak::kExtension), {}, [&](PakWriter& writer) {
             if (cookAssets) CookAssets(root / resources, staging, writer, assets);
-        });
+        }, &dataFolders);
         fs::remove_all(staging, ec);
         if (packed < 0) return 1;
+        uint64_t dataBytes = 0;
+        if (!ShipDataFolders(root / resources, dataFolders, out, dataBytes)) return 1;
+        if (!dataFolders.empty())
+            std::cout << "data folders : " << dataFolders.size() << " shipped beside the pak in " << Shard::Engine::Filesystem::FileManager::kShippedDataFolder << "/ (" << dataBytes << " bytes)\n";
         if (cookAssets)
             std::cout << "assets : " << assets.textures << " textures and " << assets.meshes << " models cooked (" << assets.sourceBytes << " -> " << assets.cookedBytes
                       << " bytes), " << assets.kept << " images left as they are, " << assets.failed << " failed\n";

@@ -3,6 +3,7 @@
 layout(location = 0) in vec3 aPos;
 
 #include "../common/skinning.glsl"
+#include "../common/tiled_surface.glsl"
 
 uniform mat4 model;
 uniform mat4 previousModel;
@@ -33,6 +34,10 @@ void main()
 #ifdef SKINNED
     localPos = (SkinMatrix() * vec4(aPos, 1.0)).xyz;
     previousPos = (PreviousSkinMatrix() * vec4(aPos, 1.0)).xyz;
+#endif
+#ifdef TILED_SURFACE
+    // The surface does not move : what geomorphing shifts between two frames is far below a pixel
+    localPos = previousPos = TiledSurfaceVertex(aPos).position;
 #endif
 
     vec4 world = model * vec4(localPos, 1.0);

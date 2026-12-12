@@ -6,6 +6,8 @@
 #define NUM_CASCADES (MAX_DIRECTIONAL_LIGHTS * 3)
 #define MAX_SPOT_LIGHTS 10
 
+#include "../common/depth.glsl"
+
 in vec2 texCoords;
 out vec4 fragColor;
 
@@ -60,7 +62,8 @@ float SunVisibility(int shadowIndex, vec3 p)
     }
 
     vec4 ls = dirLightSpaceMatrices[cascade] * vec4(p, 1.0);
-    vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
+    vec3 proj = ls.xyz / ls.w;
+    proj.xy = proj.xy * 0.5 + 0.5;   // shadow maps : z is the NDC z
     if (any(lessThan(proj.xy, vec2(0.0))) || any(greaterThan(proj.xy, vec2(1.0))) || proj.z > 1.0)
         return 1.0;
 
@@ -72,7 +75,8 @@ float SpotVisibility(int slot, vec3 p)
     vec4 ls = spotLightSpaceMatrices[slot] * vec4(p, 1.0);
     if (ls.w <= 0.0)
         return 1.0;
-    vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
+    vec3 proj = ls.xyz / ls.w;
+    proj.xy = proj.xy * 0.5 + 0.5;   // shadow maps : z is the NDC z
     if (any(lessThan(proj.xy, vec2(0.0))) || any(greaterThan(proj.xy, vec2(1.0))) || proj.z > 1.0)
         return 1.0;
 
@@ -126,11 +130,10 @@ void main()
     float depth = texelFetch(depthTexture, pixel, 0).r;
 
     vec2 uv = (vec2(pixel) + 0.5) / vec2(full);
-    vec4 world = invViewProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    vec3 toSurface = world.xyz / world.w - cameraPosition;
+    vec3 toSurface = PositionFromDepth(uv, depth, invViewProjection) - cameraPosition;
     float surfaceDistance = length(toSurface);
     vec3 rayDir = toSurface / max(surfaceDistance, 1e-4);
-    float rayLength = depth >= 1.0 ? maxDistance : min(surfaceDistance, maxDistance);
+    float rayLength = IsEmptyDepth(depth) ? maxDistance : min(surfaceDistance, maxDistance);
 
     float stepLength = rayLength / float(kSteps);
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(noiseFrame), vec2(0.06711056, 0.00583715))));

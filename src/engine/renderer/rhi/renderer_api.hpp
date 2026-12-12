@@ -131,6 +131,9 @@ namespace Shard::Engine::Rendering {
             virtual void BindMaterialScene(std::shared_ptr<Material> material) = 0;
 
             virtual bool GetCurrentView(RenderView& out) = 0;
+
+            // false while another view than the camera's is drawn (a probe capture, an offscreen view)
+            virtual bool IsMainView() const { return true; }
     };
 
     struct WindowHooks
@@ -228,6 +231,9 @@ namespace Shard::Engine::Rendering {
 
             virtual const ComputeLimits& GetComputeLimits() = 0;
 
+            // Sets the state the whole frame relies on, once the context is ready (on OpenGL, the clip space of depth_convention.hpp)
+            virtual void ApplyDefaultState() {}
+
             virtual void ToggleMultisampling(const bool on) = 0;
 
             static std::shared_ptr<RendererAPI> Create(API api);
@@ -247,7 +253,8 @@ namespace Shard::Engine::Rendering {
 
             virtual glm::vec4 GetClearColor() = 0;
 
-            virtual void Clear(ClearBit clearBits) = 0;
+            // `depth` is what ClearBit::Depth writes : the far value of the target (Depth::kViewClear or Depth::kShadowClear, rhi/depth_convention.hpp)
+            virtual void Clear(ClearBit clearBits, float depth) = 0;
 
             // While non-zero, draws with cullSlot >= 0 are indirect indexed draws reading 20-byte args at cullSlot * 20 (count, instanceCount, firstIndex, baseVertex, baseInstance).
             virtual void SetIndirectDrawBuffer(uint32_t bufferHandle) = 0;

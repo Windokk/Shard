@@ -24,6 +24,7 @@
 
 namespace Shard::Engine::Core { class IEngineContext; }
 namespace Shard::Engine::Debugging { class Logger; }
+struct ShardHostApi;
 
 namespace Shard::Engine::Plugins {
 
@@ -36,6 +37,8 @@ namespace Shard::Engine::Plugins {
         inline constexpr const char* kRenderFeature = "render.feature";
         inline constexpr const char* kEngineInternal = "engine.internal";
     }
+
+    class PluginContext;
 
     struct HostBindings {
         Core::IEngineContext* engine = nullptr;
@@ -60,6 +63,8 @@ namespace Shard::Engine::Plugins {
         std::function<bool(std::type_index)> unregisterWorldExtension;
         std::function<uint32_t(Worlds::WorldSettingsAssetRefs)> registerSettingsRefs;
         std::function<bool(uint32_t)> unregisterSettingsRefs;
+
+        std::function<const ShardHostApi*(PluginContext&)> openCHost;
     };
 
     class PluginContext;
@@ -255,6 +260,11 @@ namespace Shard::Engine::Plugins {
         bool Add(const std::string& point, const std::string& name, std::shared_ptr<T> item);
         std::string Uri(const std::string& path) const;
         Core::Guid GuidOf(const std::string& path) const;
+        // The data folder of the project asset `pathInProject` ("terrain/earth.landscape" -> ".../terrain/earth.landscape.d"), as a path on disk for the plugin to read
+        // and write as it wants : the bulk data of an asset that does not fit in a file (platform/filesystem/data_folder.hpp says what the engine does with it).
+        // `create` makes it when it is missing. Empty : no such folder, or a name outside the project. The asset file must exist before its folder is
+        // created, or the engine takes the folder for an ordinary one.
+        std::string DataFolder(const std::string& pathInProject, bool create = false) const;
 
     private:
         friend class PluginContext;
@@ -352,6 +362,11 @@ namespace Shard::Engine::Plugins {
         size_t RegistrationCount() const { return m_Records.size(); }
 
         const HostBindings& Bindings() const { return m_B; }
+
+        // The C ABI (sdk/include/shard) for a C++ plugin : the table a C plugin is given at its entry, with Owner() as its handle. What is created
+        // through it (colliders, undo entries...) belongs to this plugin and goes with it. Null when the host has none. Main thread.
+        // engine/plugins/sdk.hpp hands both to the SDK's C++ wrappers.
+        const ShardHostApi* CHost() { return m_B.openCHost ? m_B.openCHost(*this) : nullptr; }
 
     private:
         friend class ComponentRegistrar;

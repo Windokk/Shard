@@ -30,7 +30,7 @@ namespace Shard {
             RegistrationFn fn;
         };
 
-        inline std::vector<Registration>& Registrations()
+        SHARD_SDK_LOCAL inline std::vector<Registration>& Registrations()
         {
             static std::vector<Registration> list;
             return list;

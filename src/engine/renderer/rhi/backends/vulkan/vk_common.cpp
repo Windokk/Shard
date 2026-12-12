@@ -47,6 +47,7 @@ namespace Shard::Engine::Rendering::VK {
         {
             case TextureInternalFormat::RED:        return VK_FORMAT_R8_UNORM;
             case TextureInternalFormat::R16F:       return VK_FORMAT_R16_SFLOAT;
+            case TextureInternalFormat::R16:        return VK_FORMAT_R16_UNORM;
             case TextureInternalFormat::R32F:       return VK_FORMAT_R32_SFLOAT;
             case TextureInternalFormat::RG:         return VK_FORMAT_R8G8_UNORM;
             case TextureInternalFormat::RG16F:      return VK_FORMAT_R16G16_SFLOAT;
@@ -105,6 +106,7 @@ namespace Shard::Engine::Rendering::VK {
             case VK_FORMAT_R8_UNORM:                    return 1;
             case VK_FORMAT_R8G8_UNORM:
             case VK_FORMAT_R16_SFLOAT:
+            case VK_FORMAT_R16_UNORM:
             case VK_FORMAT_D16_UNORM:                   return 2;
             case VK_FORMAT_R8G8B8A8_UNORM:
             case VK_FORMAT_R8G8B8A8_SRGB:
@@ -128,6 +130,7 @@ namespace Shard::Engine::Rendering::VK {
         switch (format)
         {
             case TextureInternalFormat::RED:
+            case TextureInternalFormat::R16:
             case TextureInternalFormat::R16F:
             case TextureInternalFormat::R32F:
             case TextureInternalFormat::Depth16:
@@ -159,6 +162,7 @@ namespace Shard::Engine::Rendering::VK {
             case TextureInternalFormat::RGB8:
             case TextureInternalFormat::RGBA:
             case TextureInternalFormat::RGBA8:          return channels;
+            case TextureInternalFormat::R16:            return 2;
             case TextureInternalFormat::R16F:
             case TextureInternalFormat::RG16F:
             case TextureInternalFormat::RGB16F:
@@ -230,6 +234,7 @@ namespace Shard::Engine::Rendering::VK {
         {
             case DepthCompareOp::Always:        return VK_COMPARE_OP_ALWAYS;
             case DepthCompareOp::Greater:       return VK_COMPARE_OP_GREATER;
+            case DepthCompareOp::GreaterOrEqual: return VK_COMPARE_OP_GREATER_OR_EQUAL;
             case DepthCompareOp::LessOrEqual:   return VK_COMPARE_OP_LESS_OR_EQUAL;
             case DepthCompareOp::Never:         return VK_COMPARE_OP_NEVER;
             default:                            return VK_COMPARE_OP_LESS;

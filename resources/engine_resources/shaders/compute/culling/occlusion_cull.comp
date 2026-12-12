@@ -38,7 +38,9 @@ const uint VISIBLE_LAST = 1u;
 const uint DRAWN_PHASE1 = 2u;
 
 // Covers rounding differences with the rasterizer so a box on an occluder's surface still counts as visible.
-const float DEPTH_EPSILON = 2e-5;
+// A box must be behind its occluder by this fraction of its distance. Reversed depth is the near plane over the distance, so a relative margin on it is a
+// relative margin on the distance, the same next to the camera and at the horizon.
+const float DEPTH_EPSILON = 2e-3;
 
 void main()
 {
@@ -81,7 +83,7 @@ void main()
                 outRight  += (p.x >  p.w) ? 1 : 0;
                 outBottom += (p.y < -p.w) ? 1 : 0;
                 outTop    += (p.y >  p.w) ? 1 : 0;
-                outNear   += (p.z < -p.w) ? 1 : 0;
+                outNear   += (p.z < 0.0) ? 1 : 0;   // clip z in [0, w], whichever plane is which
                 outFar    += (p.z >  p.w) ? 1 : 0;
 
                 if (p.w <= 1e-4)
@@ -94,7 +96,7 @@ void main()
             {
                 vec2 minUV = vec2(1e30);
                 vec2 maxUV = vec2(-1e30);
-                float nearestDepth = 1e30;
+                float nearestDepth = 0.0;
 
                 for (int c = 0; c < 8; c++)
                 {
@@ -102,7 +104,7 @@ void main()
                     vec2 uv = ndc.xy * 0.5 + 0.5;
                     minUV = min(minUV, uv);
                     maxUV = max(maxUV, uv);
-                    nearestDepth = min(nearestDepth, ndc.z * 0.5 + 0.5);
+                    nearestDepth = max(nearestDepth, ndc.z);
                 }
 
                 minUV = clamp(minUV, vec2(0.0), vec2(1.0));
@@ -119,11 +121,11 @@ void main()
                 ivec2 lo = clamp(ivec2(floor(minPx)) >> level, ivec2(0), levelSize - 1);
                 ivec2 hi = clamp(ivec2(floor(maxPx)) >> level, ivec2(0), levelSize - 1);
 
-                float farthestOccluder = max(
-                    max(texelFetch(uHiZ, ivec2(lo.x, lo.y), level).r, texelFetch(uHiZ, ivec2(hi.x, lo.y), level).r),
-                    max(texelFetch(uHiZ, ivec2(lo.x, hi.y), level).r, texelFetch(uHiZ, ivec2(hi.x, hi.y), level).r));
+                float farthestOccluder = min(
+                    min(texelFetch(uHiZ, ivec2(lo.x, lo.y), level).r, texelFetch(uHiZ, ivec2(hi.x, lo.y), level).r),
+                    min(texelFetch(uHiZ, ivec2(lo.x, hi.y), level).r, texelFetch(uHiZ, ivec2(hi.x, hi.y), level).r));
 
-                occluded = nearestDepth > farthestOccluder + DEPTH_EPSILON;
+                occluded = nearestDepth < farthestOccluder * (1.0 - DEPTH_EPSILON);
             }
         }
     }

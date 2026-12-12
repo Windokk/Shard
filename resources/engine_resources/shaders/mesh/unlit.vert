@@ -6,6 +6,7 @@ layout (location = 2) in vec3 aNormal;
 layout (location = 3) in vec4 aColor;
 
 #include "../common/skinning.glsl"
+#include "../common/tiled_surface.glsl"
 
 uniform mat4 model;
 uniform mat4 uProjection;
@@ -27,6 +28,12 @@ void main()
 #endif
 
     texCoord = aTexCoord;
+#ifdef TILED_SURFACE
+    TiledVertex tiled = TiledSurfaceVertex(aPos);
+    localPos = tiled.position;
+    localNormal = tiled.normal;
+    texCoord = tiled.texCoord;
+#endif
     color = aColor;
 
     vec4 world = model * vec4(localPos, 1.0);

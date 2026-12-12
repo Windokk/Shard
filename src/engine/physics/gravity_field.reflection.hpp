@@ -292,6 +292,21 @@ inline FieldInfo RadialGravityField_radius_info = {
     &Equals<float>
 };
 
+inline FieldInfo RadialGravityField_polarRadius_info = {
+    "polarRadius",
+    TypeID::Float,
+    offsetof(Shard::Engine::Objects::Components::RadialGravityField, polarRadius),
+    Editable,
+    0.0f, 10000000.0f,
+    "Distance from the center to the poles along the Y axis of the actor. 0 or the same as the radius is a sphere. Smaller than the radius flattens the planet like the Earth, and gravity then points against the normal of the surface instead of at the center",
+    nullptr,
+    nullptr,
+    &CopyConstruct<float>,
+    &Assign<float>,
+    &Destroy<float>,
+    &Equals<float>
+};
+
 inline FieldInfo RadialGravityField_reach_info = {
     "reach",
     TypeID::Float,
@@ -359,6 +374,7 @@ inline ClassDescriptor Shard::Engine::Objects::Components::RadialGravityField::d
         &RadialGravityField_priority_info,
         &RadialGravityField_blend_info,
         &RadialGravityField_radius_info,
+        &RadialGravityField_polarRadius_info,
         &RadialGravityField_reach_info,
         &RadialGravityField_falloff_info,
         &RadialGravityField_solidInterior_info,

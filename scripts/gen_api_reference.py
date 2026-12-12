@@ -196,7 +196,11 @@ def scan(text, pos, end, where):
             trailing = ''
             c = line.find('/*')
             if c >= 0:
-                trailing = ' '.join(comment_lines(line[c:]))
+                close = text.find('*/', pos + c)   # the comment may run over the next lines
+                if close < 0:
+                    raise GenError(where + ' : a comment does not end')
+                eol = max(eol, close + 2)
+                trailing = ' '.join(comment_lines(text[pos + c:close + 2]))
                 line = line[:c]
             m = re.match(r'#\s*define\s+(\w+(?:\([^)]*\))?)\s*(.*)$', line.strip())
             items.append(('define', m.group(1), m.group(2).strip(), trailing))

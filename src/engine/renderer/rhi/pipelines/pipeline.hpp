@@ -43,6 +43,7 @@ namespace Shard::Engine::Rendering{
         Less,
         LessOrEqual,
         Greater,
+        GreaterOrEqual,
         Always,
         Never
     };
@@ -151,7 +152,8 @@ namespace Shard::Engine::Rendering{
 
         bool depthTest = true;
         bool depthWrite = true;
-        DepthCompareOp depthCompare = DepthCompareOp::Less;
+        // The default is for a view pass, whose depth is reversed (see rhi/depth_convention.hpp) : a shadow pass asks for Less
+        DepthCompareOp depthCompare = DepthCompareOp::Greater;
 
         // Draws every pixel a triangle touches (closes sub-texel gaps in shadow maps). Needs GL_NV_conservative_raster or VK_EXT_conservative_rasterization, ignored elsewhere.
         bool conservativeRaster = false;
