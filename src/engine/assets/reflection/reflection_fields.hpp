@@ -20,7 +20,8 @@ using namespace Shard::Engine;
 enum FieldFlags : uint32_t {
     Editable     = 1 << 0,
     ReadOnly     = 1 << 1,
-    AssetList    = 1 << 2
+    AssetList    = 1 << 2,
+    ActorRef     = 1 << 3    // a string that holds the path of an actor in the world (script field of type Actor)
 };
 
 struct Container{

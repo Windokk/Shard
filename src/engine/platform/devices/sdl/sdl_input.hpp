@@ -49,6 +49,8 @@ namespace Shard::Engine::Core::Platform
             struct Pad {
                 SDL_JoystickID id = 0;
                 SDL_Gamepad* handle = nullptr;
+                // A device SDL has no gamepad mapping for (an RC radio, a flight stick): read raw and laid out by PollJoystick
+                SDL_Joystick* joystick = nullptr;
                 std::array<bool, kPadButtonCount> buttons{};
                 std::array<bool, kPadButtonCount> previousButtons{};
                 std::array<float, kPadAxisCount> axes{};
@@ -59,6 +61,7 @@ namespace Shard::Engine::Core::Platform
 
             void OpenGamepad(SDL_JoystickID id);
             void CloseGamepad(SDL_JoystickID id);
+            static void PollJoystick(Pad& pad);
             Pad* FindPad(uint32_t id);
             const Pad* GetPad(int index) const;
 

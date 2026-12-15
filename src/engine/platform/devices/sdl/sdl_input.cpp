@@ -24,7 +24,7 @@ namespace Shard::Engine::Core::Platform {
         m_CursorY = y;
 
         int padCount = 0;
-        if (SDL_JoystickID* pads = SDL_GetGamepads(&padCount))
+        if (SDL_JoystickID* pads = SDL_GetJoysticks(&padCount))
         {
             for (int i = 0; i < padCount; ++i)
                 OpenGamepad(pads[i]);
@@ -43,7 +43,11 @@ namespace Shard::Engine::Core::Platform {
         m_PreviousKeys = m_Keys;
         m_PreviousButtons = m_Buttons;
         for (Pad& pad : m_Pads)
+        {
             pad.previousButtons = pad.buttons;
+            if (pad.joystick)
+                PollJoystick(pad);
+        }
     }
 
     void SDLInput::Shutdown()
@@ -54,8 +58,12 @@ namespace Shard::Engine::Core::Platform {
             m_Listening = false;
         }
         for (Pad& pad : m_Pads)
+        {
             if (pad.handle)
                 SDL_CloseGamepad(pad.handle);
+            if (pad.joystick)
+                SDL_CloseJoystick(pad.joystick);
+        }
         m_Pads.clear();
         Clear();
     }
@@ -193,13 +201,45 @@ namespace Shard::Engine::Core::Platform {
     {
         if (FindPad(id))
             return;
-        SDL_Gamepad* handle = SDL_OpenGamepad(id);
-        if (!handle)
-            return;
         Pad pad;
         pad.id = id;
-        pad.handle = handle;
+        if (SDL_IsGamepad(id))
+        {
+            pad.handle = SDL_OpenGamepad(id);
+            if (!pad.handle)
+                return;
+        }
+        else
+        {
+            pad.joystick = SDL_OpenJoystick(id);
+            if (!pad.joystick)
+                return;
+        }
         m_Pads.push_back(pad);
+    }
+
+    // The layout of an RC radio in USB joystick mode, mode 2: channels 1 and 2 are the right stick, 3 the throttle, 4 the rudder. They are put
+    // where the same sticks of a gamepad are: the left stick is throttle (vertical) and rudder, the right stick elevator (vertical) and aileron. Further axes (aux channels, switches) feed the triggers, 0 to 1, and the buttons go in the order
+    // of Input::GamepadButton.
+    void SDLInput::PollJoystick(Pad& pad)
+    {
+        const auto axis = [&](int i) {
+            return i < SDL_GetNumJoystickAxes(pad.joystick) ? static_cast<float>(SDL_GetJoystickAxis(pad.joystick, i)) / 32768.0f : 0.0f;
+        };
+        const auto trigger = [&](int i) { return i < SDL_GetNumJoystickAxes(pad.joystick) ? std::clamp((axis(i) + 1.0f) * 0.5f, 0.0f, 1.0f) : 0.0f; };
+
+        // SDL gamepad sticks are -1 up. The Boxer reports the elevator that way already (checked in flight), the throttle the other way round.
+        // Checked in flight on a RadioMaster Boxer, whose right stick turned out to be channel 1 horizontal (aileron) and channel 2 vertical.
+        pad.axes[static_cast<size_t>(Input::GamepadAxis::RightX)] = axis(0);
+        pad.axes[static_cast<size_t>(Input::GamepadAxis::RightY)] = axis(1);
+        pad.axes[static_cast<size_t>(Input::GamepadAxis::LeftY)] = -axis(2);
+        pad.axes[static_cast<size_t>(Input::GamepadAxis::LeftX)] = axis(3);
+        pad.axes[static_cast<size_t>(Input::GamepadAxis::LeftTrigger)] = trigger(4);
+        pad.axes[static_cast<size_t>(Input::GamepadAxis::RightTrigger)] = trigger(5);
+
+        const int buttons = std::min(SDL_GetNumJoystickButtons(pad.joystick), static_cast<int>(kPadButtonCount));
+        for (int i = 0; i < static_cast<int>(kPadButtonCount); ++i)
+            pad.buttons[static_cast<size_t>(i)] = i < buttons && SDL_GetJoystickButton(pad.joystick, i);
     }
 
     void SDLInput::CloseGamepad(SDL_JoystickID id)
@@ -210,6 +250,8 @@ namespace Shard::Engine::Core::Platform {
                 continue;
             if (it->handle)
                 SDL_CloseGamepad(it->handle);
+            if (it->joystick)
+                SDL_CloseJoystick(it->joystick);
             m_Pads.erase(it);
             return;
         }
@@ -231,7 +273,7 @@ namespace Shard::Engine::Core::Platform {
     std::string SDLInput::GetGamepadName(int pad) const
     {
         const Pad* p = GetPad(pad);
-        const char* name = p && p->handle ? SDL_GetGamepadName(p->handle) : nullptr;
+        const char* name = !p ? nullptr : p->handle ? SDL_GetGamepadName(p->handle) : p->joystick ? SDL_GetJoystickName(p->joystick) : nullptr;
         return name ? name : "";
     }
 

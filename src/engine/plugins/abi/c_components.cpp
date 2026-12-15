@@ -816,7 +816,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 info.name = kept.name.c_str();
                 info.type = text.type;
                 info.offset = uint32_t(textBase + size_t(kept.text) * sizeof(std::string));
-                info.flags = (kept.flags & SHARD_FIELD_RUNTIME) ? uint32_t(ReadOnly) : uint32_t(Editable);
+                info.flags = ((kept.flags & SHARD_FIELD_RUNTIME) ? uint32_t(ReadOnly) : uint32_t(Editable)) | (kept.actor ? uint32_t(ActorRef) : 0u);
                 info.tooltip = kept.tooltip.empty() ? nullptr : kept.tooltip.c_str();
                 info.CopyConstruct = text.copy;
                 info.Assign = text.assign;

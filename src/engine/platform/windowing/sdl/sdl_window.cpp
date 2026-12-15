@@ -168,6 +168,16 @@ namespace Shard::Engine::Core::Platform {
                 event.type = OSEventType::GamepadConnected;
                 event.deviceId = native.gdevice.which;
                 break;
+            case SDL_EVENT_JOYSTICK_ADDED:
+                // A gamepad is announced by its own event; this one is for the devices without a gamepad mapping (RC radios, flight sticks).
+                if (SDL_IsGamepad(native.jdevice.which)) return;
+                event.type = OSEventType::GamepadConnected;
+                event.deviceId = native.jdevice.which;
+                break;
+            case SDL_EVENT_JOYSTICK_REMOVED:
+                event.type = OSEventType::GamepadDisconnected;
+                event.deviceId = native.jdevice.which;
+                break;
             case SDL_EVENT_GAMEPAD_REMOVED:
                 event.type = OSEventType::GamepadDisconnected;
                 event.deviceId = native.gdevice.which;

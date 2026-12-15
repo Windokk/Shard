@@ -15,6 +15,7 @@
 #include "engine/renderer/components/reflection_probe.hpp"
 
 #include "apps/editor/gui/main_window.hpp"
+#include "apps/editor/gui/actor_picker.hpp"
 #include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/notifications.hpp"
 #include "apps/editor/gui/plugin_ui.hpp"
@@ -1126,6 +1127,13 @@ namespace Shard::Editor::GUI{
             return;
 
         const Row& row = rows[index];
+
+        if (!row.isFolder && ActorPicker::Active())
+        {
+            ActorPicker::Submit(row.actor);
+            return;
+        }
+
         selectionTouched = true;
 
         if (row.isFolder)

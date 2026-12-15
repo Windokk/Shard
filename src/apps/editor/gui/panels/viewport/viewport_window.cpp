@@ -11,6 +11,7 @@
 
 #include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/main_window.hpp"
+#include "apps/editor/gui/actor_picker.hpp"
 #include "apps/editor/gui/panels/common.hpp"
 #include "apps/editor/gui/imoguizmo.hpp"
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
@@ -1580,6 +1581,12 @@ namespace Shard::Editor::GUI {
 
     void ViewportWindow::ApplyPick(const std::shared_ptr<Engine::Objects::Actor>& actor)
     {
+        if (ActorPicker::Active())
+        {
+            ActorPicker::Submit(actor);
+            return;
+        }
+
         const ImGuiIO& io = ImGui::GetIO();
 
         if (io.KeyCtrl)

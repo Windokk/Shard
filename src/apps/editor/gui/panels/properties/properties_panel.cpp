@@ -14,6 +14,7 @@
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/tag_widgets.hpp"
+#include "apps/editor/gui/actor_picker.hpp"
 #include "apps/editor/gui/asset_path_field.hpp"
 #include "apps/editor/commands/command_stack.hpp"
 
@@ -1674,6 +1675,103 @@ namespace Shard::Editor::GUI{
         return changed;
     }
 
+    namespace
+    {
+        std::string ActorReferencePath(const std::shared_ptr<Actor>& actor)
+        {
+            std::vector<std::string> names;
+            for (std::shared_ptr<Engine::Objects::WorldObject> at = actor; at; at = at->GetParent())
+            {
+                auto a = std::dynamic_pointer_cast<Actor>(at);
+                if (!a)
+                    break;
+                names.push_back(a->GetName());
+            }
+            std::string path;
+            for (auto it = names.rbegin(); it != names.rend(); ++it)
+                path += (path.empty() ? "" : "/") + *it;
+            return path;
+        }
+
+        bool DrawActorReferenceField(const char* id, std::string& path)
+        {
+            bool changed = false;
+            ImGui::PushID(id);
+
+            const float side = ImGui::GetFrameHeight();
+            const ImGuiID pickId = ImGui::GetID("##pick");
+            const bool picking = ActorPicker::IsPicking(pickId);
+
+            if (picking)
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            const bool pressed = ImGui::Button(ICON_LC_PIPETTE "##pick", ImVec2(side, side));
+            if (picking)
+                ImGui::PopStyleColor();
+            if (pressed)
+            {
+                if (picking)
+                    ActorPicker::Cancel();
+                else
+                    ActorPicker::Begin(pickId);
+            }
+            else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("Pick an actor in the viewport or the level tree");
+
+            std::shared_ptr<Actor> dropped;
+            auto acceptDrop = [&]
+            {
+                if (!ImGui::BeginDragDropTarget())
+                    return;
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ActorPicker::kActorsPayload))
+                {
+                    const int* ids = static_cast<const int*>(payload->Data);
+                    if (payload->DataSize >= int(sizeof(int)))
+                        dropped = std::dynamic_pointer_cast<Actor>(
+                            Engine::Core::GetEngine().GetObjectIDManager()->GetObjectFromID(Engine::Core::ObjectID(ids[0])));
+                }
+                ImGui::EndDragDropTarget();
+            };
+            acceptDrop();
+
+            ImGui::SameLine(0.f, ImGui::GetStyle().ItemInnerSpacing.x);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            char buffer[1024];
+            strncpy(buffer, path.c_str(), sizeof(buffer) - 1);
+            buffer[sizeof(buffer) - 1] = '\0';
+            if (ImGui::InputTextWithHint("##path", "None (drop an actor, or use the pipette)", buffer, sizeof(buffer)))
+            {
+                path = buffer;
+                changed = true;
+            }
+            acceptDrop();
+
+            if (dropped)
+            {
+                path = ActorReferencePath(dropped);
+                changed = true;
+            }
+
+            if (picking)
+            {
+                ActorPicker::Touch(pickId);
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("Click an actor in the viewport or the level tree\nEsc or right click to cancel");
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                    ActorPicker::Cancel();
+
+                std::shared_ptr<Actor> picked;
+                if (ActorPicker::Take(pickId, picked))
+                {
+                    path = ActorReferencePath(picked);
+                    changed = true;
+                }
+            }
+
+            ImGui::PopID();
+            return changed;
+        }
+    }
+
     void PropertiesPanel::DrawField(const FieldInfo *field, void *value, std::shared_ptr<Engine::Objects::Components::Component> comp, const Container *container, const int valueIndexInContainer)
     {
         // The string must outlive this function's widgets (a temporary's c_str() dangled).
@@ -1870,6 +1968,16 @@ namespace Shard::Editor::GUI{
                 char buffer[1024];
                 strncpy(buffer, str->c_str(), sizeof(buffer) - 1);
                 buffer[sizeof(buffer) - 1] = '\0';
+
+                if (field->flags & ActorRef)
+                {
+                    if (DrawActorReferenceField(id.c_str(), *str))
+                    {
+                        FieldChangedEvent evt{ field };
+                        comp->OnFieldChanged(evt); MarkWorldDirty();
+                    }
+                    break;
+                }
 
                 const bool takesAssets = field->assetFilter && field->assetFilter[0];
                 if (takesAssets && !(field->flags & AssetList))
