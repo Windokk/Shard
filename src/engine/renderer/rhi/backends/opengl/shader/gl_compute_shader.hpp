@@ -6,7 +6,7 @@ namespace Shard::Engine::Rendering{
 
     class GLComputeShader : public ComputeShader{
         public:
-            GLComputeShader(const Filesystem::Path &path);
+            GLComputeShader(const Filesystem::Path &path, const std::vector<std::string>& defines = {}, bool async = false);
 
             ~GLComputeShader();
 
@@ -35,11 +35,20 @@ namespace Shard::Engine::Rendering{
 
             bool Reload() override;
 
+            bool IsValid() const override { return m_Program != 0 && !m_CompileFailed && m_PendingShader == 0; }
+            bool Poll() override;
+            bool IsCompiling() const override { return m_PendingShader != 0; }
+
             const uint32_t* GetLocalSize() const { return m_LocalSize; }
 
         private:
 
             void CompileErrors(unsigned int shader, const char *type);
+
+            // What comes after the link : the checks and the reflection. Run at once, or when the driver is done compiling in its own threads.
+            void Finish();
+
+            uint32_t m_PendingShader = 0;
 
             void ValidateLocalSize();
 

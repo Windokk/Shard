@@ -54,6 +54,7 @@ namespace Shard::Engine::Rendering {
             std::shared_ptr<Pipeline> GetOrAddPipeline(const PipelineSpecifications &specs) override;
             std::shared_ptr<ComputePipeline> GetOrAddComputePipeline(const ComputePipelineSpecifications &specs) override;
             void DispatchCompute(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ, MemoryBarrierBit barriersAfter = MemoryBarrierBit::None) override;
+            void DispatchComputeIndirect(const std::shared_ptr<ComputePipeline> pipeline, const std::shared_ptr<StorageBuffer>& arguments, uint32_t offset, MemoryBarrierBit barriersAfter = MemoryBarrierBit::None) override;
             void Render();
 
             RenderSnapshotBuffer& GetSnapshotBuffer() override { return m_SnapshotBuffer; }
@@ -138,6 +139,8 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<Texture2DArray> CreateTextureArray(const TextureSpecifications& specs, uint32_t layers) override;
             std::shared_ptr<StorageBuffer> CreateStorageBuffer(uint32_t bytes) override;
             std::shared_ptr<ComputeShader> CreateComputeShader(const std::string& path) override;
+            std::shared_ptr<ComputeShader> CreateComputeShader(const std::string& path, const std::vector<std::string>& defines) override;
+            std::shared_ptr<ComputeShader> CreateComputeShaderAsync(const std::string& path, const std::vector<std::string>& defines) override;
             std::shared_ptr<TiledSurface::ITiledSurface> CreateTiledSurface(const TiledSurface::TiledSurfaceDesc& desc) override { return m_TiledSurfaces.Create(desc); }
             bool IsMainView() const override { return m_ViewStack.empty(); }
             glm::ivec2 GetViewportSize() const { return glm::ivec2(m_ViewportBuffer ? m_ViewportBuffer->GetWidth() : 0, m_ViewportBuffer ? m_ViewportBuffer->GetHeight() : 0); }
@@ -294,6 +297,8 @@ bool GetCurrentView(RenderView& out) override;
             uint64_t m_SyncedRoutingRevision = 0;
             Core::WorldPosition m_SyncOrigin;
             bool m_VelocityRequested = false;
+            bool m_SceneDepthRequested = false;
+            uint64_t m_TransparentFrame = 0;
             std::shared_ptr<Material> m_SyncedSkyMaterial;
             int m_SyncedSkyObjectId = -1;
             void RemoveSyncedMeshCommands(const SyncedMesh& synced);
@@ -324,6 +329,7 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<Framebuffer> m_PostBuffers[2];
             std::unordered_map<Framebuffer*, std::shared_ptr<RenderPass>> m_FullscreenPasses;
             uint32_t RunPostProcess();
+            bool RunTransparentFeatures(const std::shared_ptr<RenderPass>& pass);
 
             void DrawPluginOverlays(bool intoTextures);
             std::shared_ptr<RenderPass> m_OverlayPass;

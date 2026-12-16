@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,6 +27,10 @@ namespace Shard::Engine::Rendering {
             VKProgram& operator=(const VKProgram&) = delete;
 
             bool Load(const std::vector<std::pair<ShaderStageKind, std::string>>& files, const std::string& name, const std::vector<std::string>& defines = {});
+
+            // Load in two halves : Prepare compiles or reads the cache and touches no API object, so any thread may run it ; Install builds the program, graphics thread.
+            static bool Prepare(const std::vector<std::pair<ShaderStageKind, std::string>>& files, const std::string& name, const std::vector<std::string>& defines, ShaderBinary& binary);
+            bool Install(ShaderBinary&& binary, const std::string& name);
 
             void Release();
 
@@ -116,7 +122,7 @@ namespace Shard::Engine::Rendering {
     {
         public:
 
-            explicit VKComputeShader(const Filesystem::Path& path);
+            explicit VKComputeShader(const Filesystem::Path& path, const std::vector<std::string>& defines = {}, bool async = false);
 
             std::vector<UniformInfo> GetActiveUniforms() override;
             const std::unordered_map<std::string, UniformInfo>& GetActiveUniformsMap() override { return m_Program.GetUniformMap(); }
@@ -135,11 +141,23 @@ namespace Shard::Engine::Rendering {
 
             bool Reload() override;
 
+            bool IsValid() const override { return m_Program.IsValid(); }
+            bool Poll() override;
+            bool IsCompiling() const override { return m_Async != nullptr; }
+
             VKProgram& Program() { return m_Program; }
 
         private:
 
+            struct AsyncCompile
+            {
+                std::atomic<bool> done{false};
+                bool ok = false;
+                ShaderBinary binary;
+            };
+
             VKProgram m_Program;
+            std::shared_ptr<AsyncCompile> m_Async;
     };
 
     void ClearShaderLayoutCache();

@@ -162,7 +162,11 @@ namespace Shard::Engine::Rendering {
 
         GpuMemory::Add(GpuMemory::Kind::Buffer, -int64_t(m_Size));
         if (Context::Exists())
+        {
             m_Buffer.Destroy();
+            for (Readback& readback : m_Readbacks)
+                readback.staging.Destroy();
+        }
     }
 
     void VKStorageBuffer::Allocate(uint32_t size)
@@ -197,6 +201,92 @@ namespace Shard::Engine::Rendering {
 
         if (m_Buffer.IsValid() && data)
             RecordBufferUpdate(m_Buffer, 0, data, size);
+    }
+
+    void VKStorageBuffer::SetSubData(const void* data, uint32_t size, uint32_t offset)
+    {
+        if (!data || size == 0)
+            return;
+        if ((uint64_t)offset + (uint64_t)size > (uint64_t)m_Size)
+        {
+            DEBUG_ERROR("SetSubData range [" + std::to_string(offset) + ", " + std::to_string(uint64_t(offset) + size) + ") exceeds storage buffer size (" + std::to_string(m_Size) + ") - nothing was written.");
+            return;
+        }
+
+        if (m_Buffer.IsValid())
+            RecordBufferUpdate(m_Buffer, offset, data, size);
+    }
+
+    void VKStorageBuffer::Fill(uint32_t value, uint32_t offset, uint32_t size)
+    {
+        if (offset > m_Size)
+            return;
+        if (size == kToEnd || (uint64_t)offset + (uint64_t)size > (uint64_t)m_Size)
+            size = m_Size - offset;
+        if (size == 0 || (offset % 4) != 0 || (size % 4) != 0)
+        {
+            if (size != 0)
+                DEBUG_ERROR("Fill needs an offset and a size that are multiples of 4 (" + std::to_string(offset) + ", " + std::to_string(size) + ") - nothing was written.");
+            return;
+        }
+
+        if (m_Buffer.IsValid())
+            RecordBufferFill(m_Buffer, offset, size, value);
+    }
+
+    void VKStorageBuffer::CopyFrom(const StorageBuffer& source, uint32_t srcOffset, uint32_t dstOffset, uint32_t size)
+    {
+        if (size == 0)
+            return;
+        if ((uint64_t)srcOffset + (uint64_t)size > (uint64_t)source.GetSize() || (uint64_t)dstOffset + (uint64_t)size > (uint64_t)m_Size)
+        {
+            DEBUG_ERROR("CopyFrom range exceeds a storage buffer (source " + std::to_string(source.GetSize()) + " bytes, destination " + std::to_string(m_Size) + " bytes) - nothing was copied.");
+            return;
+        }
+
+        VKStorageBuffer* from = VKStorageBuffer::Find(source.GetHandle());
+        if (from && from->m_Buffer.IsValid() && m_Buffer.IsValid())
+            RecordBufferCopy(from->m_Buffer, srcOffset, m_Buffer, dstOffset, size);
+    }
+
+    uint32_t VKStorageBuffer::RequestReadback(uint32_t offset, uint32_t size)
+    {
+        if (size == 0 || (uint64_t)offset + (uint64_t)size > (uint64_t)m_Size || !m_Buffer.IsValid())
+            return 0;
+
+        Readback readback;
+        readback.ticket = m_NextTicket++;
+        readback.size = size;
+        readback.frame = Context::Get().FrameIndex();
+        if (!RecordBufferReadback(m_Buffer, offset, size, readback.staging))
+            return 0;
+
+        if (m_Readbacks.size() >= kMaxPendingReadbacks)
+        {
+            m_Readbacks.front().staging.Destroy();
+            m_Readbacks.erase(m_Readbacks.begin());
+        }
+        m_Readbacks.push_back(std::move(readback));
+        return m_Readbacks.back().ticket;
+    }
+
+    bool VKStorageBuffer::PollReadback(uint32_t ticket, void* out)
+    {
+        for (size_t i = 0; i < m_Readbacks.size(); i++)
+        {
+            Readback& readback = m_Readbacks[i];
+            if (readback.ticket != ticket)
+                continue;
+
+            if (!Context::Get().IsSubmissionComplete(readback.frame))
+                return false;
+
+            ReadStaging(readback.staging, readback.size, out);
+            readback.staging.Destroy();
+            m_Readbacks.erase(m_Readbacks.begin() + i);
+            return true;
+        }
+        return false;
     }
 
     void VKStorageBuffer::GetData(void* outData, uint32_t size, uint32_t offset) const

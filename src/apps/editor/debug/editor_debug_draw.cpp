@@ -21,6 +21,7 @@
 #include "engine/renderer/components/reflection_probe.hpp"
 #include "engine/renderer/components/volume.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
+#include "engine/renderer/frontend/render_feature.hpp"
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/rhi/render_pass.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
@@ -192,7 +193,7 @@ namespace Shard::Editor::Debug{
             pass->clearColor = false;
             pass->clearDepth = false;
             pass->overridePipeline = false;
-            m_Renderer->AddRenderPass(pass, kPassNames[i], {"ForwardPass"});
+            m_Renderer->AddRenderPass(pass, kPassNames[i], {"ForwardPass", Rendering::kTransparentPassName});
             m_Passes[i] = pass;
         }
     }

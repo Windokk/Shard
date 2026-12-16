@@ -28,8 +28,20 @@ namespace Shard::Engine::Rendering {
 
             virtual bool Reload() { return false; }
 
+            // False when the file was missing or did not compile : dispatching such a shader does nothing.
+            virtual bool IsValid() const { return true; }
+
+            // Advances an asynchronous compilation (Create with async) and says whether the shader can be dispatched. Graphics thread, cheap. Dispatching does it too.
+            virtual bool Poll() { return IsValid(); }
+
+            // True while an asynchronous compilation has not finished
+            virtual bool IsCompiling() const { return false; }
+
+            // `defines` : "NAME" or "NAME=VALUE", each one a #define of the file (see InjectGLSLDefines).
             static std::shared_ptr<ComputeShader> Create(
-                const Filesystem::Path& path);
+                const Filesystem::Path& path, const std::vector<std::string>& defines = {}, bool async = false);
+
+            const std::vector<std::string>& GetDefines() const { return m_Defines; }
 
             std::string GetShaderName() const { return m_FilePath; }
 
@@ -47,5 +59,7 @@ namespace Shard::Engine::Rendering {
             Filesystem::AssetID m_AssetID;
 
             std::string m_FilePath;
+
+            std::vector<std::string> m_Defines;
     };
 }

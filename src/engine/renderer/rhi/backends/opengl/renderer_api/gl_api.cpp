@@ -271,9 +271,15 @@ namespace Shard::Engine::Rendering{
         }
     }
 
-    void GLRendererAPI::DrawIndexed(const std::shared_ptr<Pipeline> pipeline, uint32_t indexCount, uint32_t indexOffset)
+    void GLRendererAPI::DrawIndexed(const std::shared_ptr<Pipeline> pipeline, uint32_t indexCount, uint32_t indexOffset, uint32_t instanceCount)
     {
         SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::DrawElements);
+
+        if(instanceCount > 1)
+        {
+            glDrawElementsInstanced(PrimitiveTopologyToGL(pipeline->GetSpecifications().topology), indexCount, GL_UNSIGNED_INT, (void*)(indexOffset * sizeof(uint32_t)), GLsizei(instanceCount));
+            return;
+        }
 
         glDrawElements(
             PrimitiveTopologyToGL(pipeline->GetSpecifications().topology),
@@ -433,8 +439,18 @@ namespace Shard::Engine::Rendering{
         if (command.indexCount == 0)
             return;
 
+        if (command.material)
+            for (const auto& [binding, buffer] : command.material->GetStorageBuffers())
+                buffer->Bind(binding);
+
         if (command.surface)
             DrawSurface(command, pipeline);
+        else if (command.indirectArgs)
+        {
+            glBindBuffer(GL_DRAW_INDIRECT_BUFFER, command.indirectArgs->GetHandle());
+            glDrawElementsIndirect(PrimitiveTopologyToGL(command.material->GetPipeline()->GetSpecifications().topology), GL_UNSIGNED_INT, (const void*)(uintptr_t)command.indirectOffset);
+            glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_IndirectBuffer);
+        }
         else if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
             DrawIndexedIndirect(command.material->GetPipeline(), (uint32_t)command.cullSlot);
         else
@@ -587,10 +603,21 @@ namespace Shard::Engine::Rendering{
             }
         }
 
+        if(command.material)
+            for(const auto& [binding, buffer] : command.material->GetStorageBuffers())
+                buffer->Bind(binding);
+
         if(command.fullscreenTri){
             if(command.proceduralVertexCount > 0)
             {
-                if(command.instanceCount > 0)
+                if(command.indirectArgs)
+                {
+                    BindEmptyVertexArray();
+                    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, command.indirectArgs->GetHandle());
+                    glDrawArraysIndirect(GL_TRIANGLES, (const void*)(uintptr_t)command.indirectOffset);
+                    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_IndirectBuffer);
+                }
+                else if(command.instanceCount > 0)
                 {
                     BindEmptyVertexArray();
                     glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(command.proceduralVertexCount), GLsizei(command.instanceCount));
@@ -604,10 +631,16 @@ namespace Shard::Engine::Rendering{
 
             if (command.surface)
                 DrawSurface(command, pipeline);
+            else if (command.indirectArgs)
+            {
+                glBindBuffer(GL_DRAW_INDIRECT_BUFFER, command.indirectArgs->GetHandle());
+                glDrawElementsIndirect(PrimitiveTopologyToGL(pipeline->GetSpecifications().topology), GL_UNSIGNED_INT, (const void*)(uintptr_t)command.indirectOffset);
+                glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_IndirectBuffer);
+            }
             else if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
                 DrawIndexedIndirect(pipeline, (uint32_t)command.cullSlot);
             else
-                DrawIndexed(pipeline, command.indexCount, command.indexOffset);
+                DrawIndexed(pipeline, command.indexCount, command.indexOffset, command.instanceCount);
         }
     }
 
@@ -633,8 +666,25 @@ namespace Shard::Engine::Rendering{
         }
 
         std::shared_ptr<GLComputePipeline> glPipeline = std::static_pointer_cast<GLComputePipeline>(pipeline);
+        if (!pipeline->GetSpecifications().shader || !pipeline->GetSpecifications().shader->Poll())
+            return;
         glPipeline->Bind();
         glDispatchCompute(clamped[0], clamped[1], clamped[2]);
+    }
+
+    void GLRendererAPI::ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipeline, uint32_t bufferHandle, uint32_t offset)
+    {
+        SHARD_ASSERT_GRAPHICS_THREAD();
+        if (!pipeline || bufferHandle == 0)
+            return;
+
+        std::shared_ptr<GLComputePipeline> glPipeline = std::static_pointer_cast<GLComputePipeline>(pipeline);
+        if (!pipeline->GetSpecifications().shader || !pipeline->GetSpecifications().shader->Poll())
+            return;
+        glPipeline->Bind();
+        glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, bufferHandle);
+        glDispatchComputeIndirect(static_cast<GLintptr>(offset));
+        glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
     }
 
     const ComputeLimits& GLRendererAPI::GetComputeLimits()

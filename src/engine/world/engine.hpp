@@ -219,6 +219,9 @@ namespace Shard::Engine{
                 // Picks the quality preset (the project's choice, or the `quality.preset` variable's) and applies it : renderer, physics solver and time step.
                 // Call it after changing the project's quality, rendering or physics settings. What runs is in Projects::GetActiveQuality().
                 virtual void ApplyQuality() {}
+
+                // The quality preset in use, 0 (ultra low) to 4 (ultra high) : High (3) when the project runs its own values. For plugins that scale a feature with it.
+                virtual int GetQualityLevel() const { return 3; }
         };
 
         class EngineInstance : public IEngineContext {
@@ -299,6 +302,7 @@ namespace Shard::Engine{
 
                 uint64_t GetFrameNumber() const override { return m_FrameCount; }
                 bool IsDeterministic() const override { return m_EngineSettings.deterministic; }
+                int GetQualityLevel() const override { return m_QualityLevel; }
                 uint64_t GetSimulationSeed() const override;
                 Random MakeRandomStream(std::string_view name) const override;
                 void ApplyQuality() override;
@@ -348,6 +352,7 @@ namespace Shard::Engine{
                 bool m_ActivateAllPhysics = false;
 
                 Projects::HardwareProfile m_Hardware;
+                int m_QualityLevel = 3;
                 bool m_ReloadCurrentWorld = false;
                 
                 std::shared_ptr<Rendering::RendererSettings> m_RendererSettings;

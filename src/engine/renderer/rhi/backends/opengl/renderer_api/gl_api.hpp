@@ -19,6 +19,7 @@ namespace Shard::Engine::Rendering{
             void ExecuteDrawCommand(const DrawCommand& command, const std::shared_ptr<RenderPass> pass) override;
 
             void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) override;
+            void ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipeline, uint32_t bufferHandle, uint32_t offset) override;
 
             void MemoryBarrier(MemoryBarrierBit barriers) override;
             void WaitForGPU() override;
@@ -90,7 +91,7 @@ namespace Shard::Engine::Rendering{
 
             void BindPassData(const std::shared_ptr<RenderPass> pass, std::shared_ptr<Material> material);
 
-            void DrawIndexed(const std::shared_ptr<Pipeline> pipeline, uint32_t indexCount, uint32_t indexOffset);
+            void DrawIndexed(const std::shared_ptr<Pipeline> pipeline, uint32_t indexCount, uint32_t indexOffset, uint32_t instanceCount = 1);
 
             void DrawIndexedIndirect(const std::shared_ptr<Pipeline> pipeline, uint32_t slot);
 

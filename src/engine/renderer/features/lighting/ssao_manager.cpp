@@ -146,7 +146,7 @@ namespace Shard::Engine::Rendering {
         }
     }
 
-    void SSAOManager::Update()
+    void SSAOManager::Update(bool keepDepthPrepass)
     {
         auto renderer = Core::GetEngine().GetRenderContext();
 
@@ -160,7 +160,7 @@ namespace Shard::Engine::Rendering {
                 pass->enabled = environment.ssaoEnabled;
         }
         if (auto pass = renderer->GetRenderPass("SSAODepthNormalPass"))
-            pass->enabled = environment.ssaoEnabled || environment.ssr.enabled || environment.fog.enabled;
+            pass->enabled = environment.ssaoEnabled || environment.ssr.enabled || environment.fog.enabled || keepDepthPrepass;
 
         RefreshSamplers(renderer);
         auto rawPass = renderer->GetRenderPass("SSAORawPass");

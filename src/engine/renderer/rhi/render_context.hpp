@@ -45,6 +45,11 @@ namespace Shard::Engine::Rendering {
             virtual std::shared_ptr<ComputePipeline> GetOrAddComputePipeline(const ComputePipelineSpecifications &specs) = 0;
             virtual void DispatchCompute(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ, MemoryBarrierBit barriersAfter = MemoryBarrierBit::None) = 0;
 
+            // The group counts (three 32-bit words : x, y, z) are read from `arguments` at `offset` (a multiple of 4), after a compute pass wrote them. That pass must end with
+            // MemoryBarrierBit::Command | ShaderStorage, or the counts may be stale. The counts are not clamped to GetComputeLimits : the writer keeps them inside.
+            // Does nothing on a host without this call or a renderer. thread : graphics.
+            virtual void DispatchComputeIndirect(const std::shared_ptr<ComputePipeline> pipeline, const std::shared_ptr<StorageBuffer>& arguments, uint32_t offset, MemoryBarrierBit barriersAfter = MemoryBarrierBit::None) { (void)pipeline; (void)arguments; (void)offset; (void)barriersAfter; }
+
             virtual void AddOrUpdateCommands(const std::vector<DrawCommand>& commands, const std::vector<std::string>& passes, bool addToShadowDrawList) = 0;
             virtual void RemoveCommands(const std::vector<uint64_t> commandsID, const std::vector<std::string>& passes, bool removeFromShadowDrawList) = 0;
 
@@ -81,6 +86,11 @@ namespace Shard::Engine::Rendering {
             virtual std::shared_ptr<Texture2DArray> CreateTextureArray(const TextureSpecifications& specs, uint32_t layers) { (void)specs; (void)layers; return nullptr; }
             virtual std::shared_ptr<StorageBuffer> CreateStorageBuffer(uint32_t bytes) { (void)bytes; return nullptr; }
             virtual std::shared_ptr<ComputeShader> CreateComputeShader(const std::string& path) { (void)path; return nullptr; }
+            //   compute shader with defines : each "NAME" or "NAME=VALUE" is a #define of the .comp, so one file gives a shader per combination (a permutation of modules, a
+            //   workgroup size). The same file with the same defines is not compiled twice on Vulkan (disk cache). Check IsValid() : a shader that failed to compile does nothing.
+            virtual std::shared_ptr<ComputeShader> CreateComputeShader(const std::string& path, const std::vector<std::string>& defines) { (void)path; (void)defines; return nullptr; }
+            //   the same without waiting for the compiler : the shader exists at once and does nothing until Poll() says it is ready (IsCompiling() meanwhile)
+            virtual std::shared_ptr<ComputeShader> CreateComputeShaderAsync(const std::string& path, const std::vector<std::string>& defines) { (void)path; (void)defines; return nullptr; }
 
             // A terrain or a planet drawn from pages of heights the caller supplies (features/tiled_surface/tiled_surface.hpp, which the caller includes). null
             // when there is no renderer or the description is refused. Any thread ; releasing the surface removes it from the picture.

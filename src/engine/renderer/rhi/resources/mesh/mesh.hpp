@@ -67,6 +67,8 @@ namespace Shard::Engine::Rendering {
     // The pages of tiles 1 to 3 of a tiled lightmap, all zero when the mesh is not tiled. Tile 0 is the lightmap handle itself.
     using LightmapTileHandles = std::array<uint64_t, 3>;
 
+    class StorageBuffer;
+
     struct DrawCommand
     {
         uint32_t indexOffset;
@@ -108,6 +110,9 @@ namespace Shard::Engine::Rendering {
         
         uint64_t sortKey = 0;
         uint64_t commandID;
+        // Counts written by the GPU : 4 words (vertex, instance, firstVertex, firstInstance) for a procedural draw, 5 for a mesh draw
+        std::shared_ptr<StorageBuffer> indirectArgs;
+        uint32_t indirectOffset = 0;
     };
 
     // Use everywhere a commandID is built. Do not pack or truncate the values by hand.

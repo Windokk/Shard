@@ -226,6 +226,10 @@ namespace Shard::Engine::Rendering {
 
             virtual void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) = 0;
 
+            // The group counts are read by the GPU from three consecutive 32-bit words at `offset` of the buffer (a StorageBuffer::GetHandle() of this backend).
+            // The counts are not clamped to the device's limits, the writer keeps them inside.
+            virtual void ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipeline, uint32_t bufferHandle, uint32_t offset) = 0;
+
             virtual void MemoryBarrier(MemoryBarrierBit barriers) = 0;
             virtual void WaitForGPU() {}
 

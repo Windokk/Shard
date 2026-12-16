@@ -222,3 +222,61 @@ TEST_F(NullBackend, HandlesNonZeroUnique) {
     EXPECT_NE(a, 0u);
     EXPECT_NE(a, b);
 }
+
+TEST_F(NullBackend, StorageBufferPartialWritesFillCopyAndReadback) {
+    std::shared_ptr<StorageBuffer> buffer = StorageBuffer::Create(16);
+    ASSERT_NE(buffer, nullptr);
+
+    buffer->Fill(0xFFFFFFFFu);
+    const uint32_t patch = 5;
+    buffer->SetSubData(&patch, sizeof(patch), 4);
+    uint32_t words[4] = {};
+    buffer->GetData(words, sizeof(words));
+    EXPECT_EQ(words[0], 0xFFFFFFFFu);
+    EXPECT_EQ(words[1], 5u);
+    EXPECT_EQ(words[2], 0xFFFFFFFFu);
+
+    buffer->Fill(0, 8, 8);
+    buffer->GetData(words, sizeof(words));
+    EXPECT_EQ(words[1], 5u);
+    EXPECT_EQ(words[2], 0u);
+    EXPECT_EQ(words[3], 0u);
+
+    // Outside the buffer or not aligned : nothing changes
+    buffer->SetSubData(&patch, sizeof(patch), 14);
+    buffer->Fill(1, 2, 4);
+    uint32_t again[4] = {};
+    buffer->GetData(again, sizeof(again));
+    EXPECT_EQ(std::vector<uint32_t>(again, again + 4), std::vector<uint32_t>(words, words + 4));
+
+    std::shared_ptr<StorageBuffer> other = StorageBuffer::Create(8);
+    other->CopyFrom(*buffer, 4, 0, 8);
+    uint32_t copied[2] = {};
+    other->GetData(copied, sizeof(copied));
+    EXPECT_EQ(copied[0], 5u);
+    EXPECT_EQ(copied[1], 0u);
+
+    const uint32_t ticket = buffer->RequestReadback(0, 8);
+    ASSERT_NE(ticket, 0u);
+    buffer->Fill(9);
+    uint32_t read[2] = {};
+    EXPECT_TRUE(buffer->PollReadback(ticket, read));
+    EXPECT_EQ(read[0], 0xFFFFFFFFu) << "a readback holds what the buffer had when it was requested";
+    EXPECT_EQ(read[1], 5u);
+    EXPECT_FALSE(buffer->PollReadback(ticket, read)) << "a ticket is spent once it has given its data";
+    EXPECT_EQ(buffer->RequestReadback(12, 8), 0u);
+}
+
+TEST_F(NullBackend, ComputeShaderKeepsItsDefinesAndIndirectDispatchCounts) {
+    std::shared_ptr<ComputeShader> shader = ComputeShader::Create(Shard::Engine::Filesystem::Path("particles/update.comp"), {"MODULES=3", "COLLISION"});
+    ASSERT_NE(shader, nullptr);
+    EXPECT_TRUE(shader->IsValid());
+    ASSERT_EQ(shader->GetDefines().size(), 2u);
+    EXPECT_EQ(shader->GetDefines()[0], "MODULES=3");
+
+    auto* null = static_cast<Null::NullRendererAPI*>(api.get());
+    const uint64_t before = null->DispatchCount();
+    api->ExecuteComputeDispatchIndirect(nullptr, 1, 0);
+    EXPECT_EQ(null->DispatchCount(), before + 1);
+}
+

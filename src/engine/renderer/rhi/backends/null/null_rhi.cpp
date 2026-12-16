@@ -27,6 +27,14 @@ namespace Shard::Engine::Rendering::Null {
         ++m_Dispatches;
     }
 
+    void NullRendererAPI::ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipeline, uint32_t bufferHandle, uint32_t offset)
+    {
+        (void)pipeline;
+        (void)bufferHandle;
+        (void)offset;
+        ++m_Dispatches;
+    }
+
     NullShader::NullShader(const Filesystem::Path& vertexPath, const Filesystem::Path& fragmentPath, const Filesystem::Path& geometryPath, const std::vector<std::string>& defines)
     {
         m_Defines = defines;
@@ -35,8 +43,9 @@ namespace Shard::Engine::Rendering::Null {
         m_GeometryFilePath = geometryPath.full;
     }
 
-    NullComputeShader::NullComputeShader(const Filesystem::Path& path)
+    NullComputeShader::NullComputeShader(const Filesystem::Path& path, const std::vector<std::string>& defines)
     {
+        m_Defines = defines;
         m_FilePath = path.full;
     }
 
@@ -196,6 +205,61 @@ namespace Shard::Engine::Rendering::Null {
         m_Data.assign(size, 0);
         if (data && size)
             std::memcpy(m_Data.data(), data, size);
+    }
+
+    void NullStorageBuffer::SetSubData(const void* data, uint32_t size, uint32_t offset)
+    {
+        if (!data || size == 0 || uint64_t(offset) + size > m_Data.size())
+            return;
+        std::memcpy(m_Data.data() + offset, data, size);
+    }
+
+    void NullStorageBuffer::Fill(uint32_t value, uint32_t offset, uint32_t size)
+    {
+        if (offset > m_Data.size())
+            return;
+        if (size == kToEnd || uint64_t(offset) + size > m_Data.size())
+            size = static_cast<uint32_t>(m_Data.size()) - offset;
+        if ((offset % 4) != 0 || (size % 4) != 0)
+            return;
+        for (uint32_t i = 0; i < size; i += 4)
+            std::memcpy(m_Data.data() + offset + i, &value, sizeof(value));
+    }
+
+    void NullStorageBuffer::CopyFrom(const StorageBuffer& source, uint32_t srcOffset, uint32_t dstOffset, uint32_t size)
+    {
+        if (size == 0 || uint64_t(srcOffset) + size > source.GetSize() || uint64_t(dstOffset) + size > m_Data.size())
+            return;
+        std::vector<uint8_t> bytes(size);
+        source.GetData(bytes.data(), size, srcOffset);
+        std::memcpy(m_Data.data() + dstOffset, bytes.data(), size);
+    }
+
+    uint32_t NullStorageBuffer::RequestReadback(uint32_t offset, uint32_t size)
+    {
+        if (size == 0 || uint64_t(offset) + size > m_Data.size())
+            return 0;
+        Readback readback;
+        readback.ticket = m_NextTicket++;
+        readback.bytes.assign(m_Data.begin() + offset, m_Data.begin() + offset + size);
+        if (m_Readbacks.size() >= kMaxPendingReadbacks)
+            m_Readbacks.erase(m_Readbacks.begin());
+        m_Readbacks.push_back(std::move(readback));
+        return m_Readbacks.back().ticket;
+    }
+
+    bool NullStorageBuffer::PollReadback(uint32_t ticket, void* out)
+    {
+        for (size_t i = 0; i < m_Readbacks.size(); i++)
+        {
+            if (m_Readbacks[i].ticket != ticket)
+                continue;
+            if (out)
+                std::memcpy(out, m_Readbacks[i].bytes.data(), m_Readbacks[i].bytes.size());
+            m_Readbacks.erase(m_Readbacks.begin() + i);
+            return true;
+        }
+        return false;
     }
 
     void NullStorageBuffer::GetData(void* outData, uint32_t size, uint32_t offset) const

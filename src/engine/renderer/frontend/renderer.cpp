@@ -306,16 +306,26 @@ namespace Shard::Engine::Rendering{
         AddRenderPass(forwardPass, "ForwardPass", {});
         m_RendererAPI->SetClearColor(0,0,0,1);
 
+        // Draws on the scene target after the opaque geometry, for render features (see RenderFeature::TransparentPass). Nothing is drawn, and nothing is begun, while its list is empty.
+        std::shared_ptr<RenderPass> transparentPass = std::make_shared<RenderPass>();
+        transparentPass->target = m_SceneBuffer;
+        transparentPass->clearColor = false;
+        transparentPass->clearDepth = false;
+        transparentPass->overridePipeline = false;
+        AddRenderPass(transparentPass, kTransparentPassName, {"ForwardPass"});
+
         std::shared_ptr<RenderPass> resolvePass = std::make_shared<RenderPass>();
         resolvePass->target = m_ViewportBuffer;
         resolvePass->clearColor = false;
         resolvePass->clearDepth = false;
         resolvePass->allowResize = false;
         resolvePass->graphSideEffects = true;
-        AddRenderPass(resolvePass, kResolvePassName, {"ForwardPass"});
+        AddRenderPass(resolvePass, kResolvePassName, {"ForwardPass", kTransparentPassName});
 
         m_SSAOManager = std::make_shared<SSAOManager>();
         m_SSAOManager->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
+        // The transparent pass hands out the prepass depth, so the prepass runs first
+        AddDependencyToPass(kTransparentPassName, "SSAODepthNormalPass");
 
         m_SSRManager = std::make_shared<SSRManager>();
         m_SSRManager->Init(this);
@@ -641,6 +651,20 @@ namespace Shard::Engine::Rendering{
     {
         DebugScope marker(m_RendererAPI.get(), pipeline && !pipeline->GetSpecifications().debugName.empty() ? pipeline->GetSpecifications().debugName.c_str() : "Compute");
         m_RendererAPI->ExecuteComputeDispatch(pipeline, groupsX, groupsY, groupsZ);
+
+        if (barriersAfter != MemoryBarrierBit::None)
+            m_RendererAPI->MemoryBarrier(barriersAfter);
+    }
+
+    void Renderer::DispatchComputeIndirect(const std::shared_ptr<ComputePipeline> pipeline, const std::shared_ptr<StorageBuffer>& arguments, uint32_t offset, MemoryBarrierBit barriersAfter)
+    {
+        SHARD_FORWARD_TO_GRAPHICS_THREAD(DispatchComputeIndirect(pipeline, arguments, offset, barriersAfter))
+
+        if (!pipeline || !arguments || (offset % 4) != 0 || uint64_t(offset) + 3 * sizeof(uint32_t) > arguments->GetSize())
+            return;
+
+        DebugScope marker(m_RendererAPI.get(), !pipeline->GetSpecifications().debugName.empty() ? pipeline->GetSpecifications().debugName.c_str() : "Compute (indirect)");
+        m_RendererAPI->ExecuteComputeDispatchIndirect(pipeline, arguments->GetHandle(), offset);
 
         if (barriersAfter != MemoryBarrierBit::None)
             m_RendererAPI->MemoryBarrier(barriersAfter);
@@ -1645,7 +1669,9 @@ namespace Shard::Engine::Rendering{
 
         {
             SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::SSAOUpdate);
-            m_SSAOManager->Update();
+            m_SceneDepthRequested = std::any_of(m_Features.begin(), m_Features.end(),
+                [](const std::shared_ptr<RenderFeature>& feature) { return feature->NeedsSceneDepth(); });
+            m_SSAOManager->Update(m_SceneDepthRequested);
             m_SSRManager->Update();
         }
 
@@ -1712,6 +1738,9 @@ namespace Shard::Engine::Rendering{
                 m_RendererAPI->InvalidateStateCache();
                 continue;
             }
+
+            if (passName == kTransparentPassName && !RunTransparentFeatures(pass))
+                continue;
 
             const bool canCache = !m_ViewStack.empty() || GetSnapshot().camera.valid;
 
@@ -1955,6 +1984,16 @@ namespace Shard::Engine::Rendering{
         return ComputeShader::Create(Filesystem::Path(path));
     }
 
+    std::shared_ptr<ComputeShader> Renderer::CreateComputeShader(const std::string& path, const std::vector<std::string>& defines)
+    {
+        return ComputeShader::Create(Filesystem::Path(path), defines);
+    }
+
+    std::shared_ptr<ComputeShader> Renderer::CreateComputeShaderAsync(const std::string& path, const std::vector<std::string>& defines)
+    {
+        return ComputeShader::Create(Filesystem::Path(path), defines, true);
+    }
+
     void Renderer::DrawFullscreen(const std::shared_ptr<Material>& material, const std::shared_ptr<Framebuffer>& target)
     {
         if(!material || !target)
@@ -1983,6 +2022,68 @@ namespace Shard::Engine::Rendering{
         BeginRenderPass(pass);
         m_RendererAPI->ExecuteDrawCommand(command, pass);
         EndRenderPass();
+    }
+
+    bool Renderer::RunTransparentFeatures(const std::shared_ptr<RenderPass>& pass)
+    {
+        if (!GetSnapshot().camera.valid)
+            return false;
+
+        bool any = false;
+        for (const std::shared_ptr<RenderFeature>& feature : m_Features)
+            any = any || feature->HasTransparentPass();
+        if (!any)
+            return false;
+
+        TransparentContext ctx;
+        RenderView view;
+        if (BuildMainView(GetSnapshot(), view))
+        {
+            // Jittered like the scene pass, which draws to the scene target and not to the viewport
+            view.projection = JitterProjection(view.projection);
+            ctx.view = view;
+        }
+        ctx.width = m_SceneBuffer->GetWidth();
+        ctx.height = m_SceneBuffer->GetHeight();
+        ctx.frameIndex = m_TransparentFrame++;
+        if (m_SceneDepthRequested)
+        {
+            const std::shared_ptr<Framebuffer> prepass = m_SSAOManager->GetPrepassFramebuffer();
+            ctx.sceneDepth = prepass ? prepass->GetDepthAttachment() : 0;
+        }
+
+        {
+            GpuScope scope(m_RendererAPI->GetGpuProfiler(), "ParticlesAndTransparentFeatures");
+            for (const std::shared_ptr<RenderFeature>& feature : m_Features)
+                if (feature->HasTransparentPass())
+                    feature->TransparentPass(*this, ctx);
+        }
+
+        m_RendererAPI->InvalidateStateCache();
+
+        if (pass->drawList.size() > 1)
+        {
+            // Farthest first, by the view depth of each command's bounds centre
+            std::vector<std::pair<float, size_t>> order(pass->drawList.size());
+            for (size_t i = 0; i < order.size(); i++)
+            {
+                const DrawCommand& command = pass->drawList[i];
+                const glm::vec3 centre = (command.boundsMin + command.boundsMax) * 0.5f;
+                order[i] = { (ctx.view.view * command.modelMatrix * glm::vec4(centre, 1.0f)).z, i };
+            }
+            std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+            std::vector<DrawCommand> sorted;
+            sorted.reserve(order.size());
+            for (const auto& entry : order)
+                sorted.push_back(std::move(pass->drawList[entry.second]));
+            pass->drawList = std::move(sorted);
+
+            for (size_t i = 0; i < pass->drawList.size(); i++)
+                pass->drawCommandsLookup[pass->drawList[i].commandID] = i;
+        }
+
+        return !pass->drawList.empty();
     }
 
     uint32_t Renderer::RunPostProcess()

@@ -36,6 +36,7 @@
 #include "engine/world/world_manager.hpp"
 #include "engine/assets/project/project.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
+#include "engine/renderer/frontend/render_feature.hpp"
 #include "engine/renderer/rhi/shader/shader.hpp"
 #include "engine/renderer/rhi/pipelines/pipeline.hpp"
 #include "engine/renderer/rhi/material/material.hpp"
@@ -998,7 +999,7 @@ namespace Shard::Editor::Core{
                 gridPass->customUniforms["axisColorY"] = glm::vec3(preferences.style.axisY);
                 gridPass->customUniforms["axisColorZ"] = glm::vec3(preferences.style.axisZ);
 
-                renderer->AddRenderPass(gridPass, gridPassNames[axis], {"ForwardPass"});
+                renderer->AddRenderPass(gridPass, gridPassNames[axis], {"ForwardPass", Rendering::kTransparentPassName});
 
                 Rendering::DrawCommand gridCmd{};
                 gridCmd.fullscreenTri = true;

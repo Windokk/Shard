@@ -924,11 +924,11 @@ namespace Shard::Engine::Rendering {
         if (!shader || !shader->Program().IsValid() || !HasTarget())
             return;
 
-        if (fullscreen && command.proceduralVertexCount > 0 && command.instanceCount == 0)
+        if (fullscreen && command.proceduralVertexCount > 0 && command.instanceCount == 0 && !command.indirectArgs)
             return;
 
         // The tiles of a tiled surface : after the material, which binds every sampler of the shader, and before the sampled images are prepared
-        uint32_t meshInstances = 1;
+        uint32_t meshInstances = std::max(command.instanceCount, 1u);
         if (command.surface && !fullscreen)
         {
             const SurfaceDraw& surface = *command.surface;
@@ -1047,8 +1047,20 @@ namespace Shard::Engine::Rendering {
         }
         m_DynamicStateValid = true;
 
+        if (command.material)
+            for (const auto& [binding, buffer] : command.material->GetStorageBuffers())
+                buffer->Bind(binding);
+
         BindDescriptors(program, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutChanged);
         m_BoundLayout = program.GetPipelineLayout();
+
+        if (fullscreen && command.indirectArgs && command.proceduralVertexCount > 0)
+        {
+            VKStorageBuffer* arguments = VKStorageBuffer::Find(command.indirectArgs->GetHandle());
+            if (arguments && arguments->GetBuffer() != VK_NULL_HANDLE)
+                vkCmdDrawIndirect(cmd, arguments->GetBuffer(), VkDeviceSize(command.indirectOffset), 1, 0);
+            return;
+        }
 
         if (fullscreen)
         {
@@ -1072,6 +1084,14 @@ namespace Shard::Engine::Rendering {
             m_BoundIndexBuffer = indexBuffer;
         }
 
+        if (command.indirectArgs)
+        {
+            VKStorageBuffer* arguments = VKStorageBuffer::Find(command.indirectArgs->GetHandle());
+            if (arguments && arguments->GetBuffer() != VK_NULL_HANDLE)
+                vkCmdDrawIndexedIndirect(cmd, arguments->GetBuffer(), VkDeviceSize(command.indirectOffset), 1, 0);
+            return;
+        }
+
         VKStorageBuffer* indirect = (m_IndirectBuffer != 0 && command.cullSlot >= 0) ? VKStorageBuffer::Find(m_IndirectBuffer) : nullptr;
         if (indirect)
             vkCmdDrawIndexedIndirect(cmd, indirect->GetBuffer(), VkDeviceSize(command.cullSlot) * 5 * sizeof(uint32_t), 1, 0);
@@ -1081,16 +1101,29 @@ namespace Shard::Engine::Rendering {
 
     void VKRendererAPI::ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipelineBase, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ)
     {
+        DispatchCommon(pipelineBase, groupsX, groupsY, groupsZ, nullptr, 0);
+    }
+
+    void VKRendererAPI::ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipelineBase, uint32_t bufferHandle, uint32_t offset)
+    {
+        VKStorageBuffer* arguments = VKStorageBuffer::Find(bufferHandle);
+        if (!arguments || arguments->GetBuffer() == VK_NULL_HANDLE)
+            return;
+        DispatchCommon(pipelineBase, 0, 0, 0, arguments, offset);
+    }
+
+    void VKRendererAPI::DispatchCommon(const std::shared_ptr<ComputePipeline>& pipelineBase, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ, VKStorageBuffer* indirect, uint32_t indirectOffset)
+    {
         VKComputePipeline* pipeline = static_cast<VKComputePipeline*>(pipelineBase.get());
         VKComputeShader* shader = pipeline ? pipeline->GetShader() : nullptr;
-        if (!shader || !shader->Program().IsValid())
+        if (!shader || !shader->Poll())
             return;
 
         VKProgram& program = shader->Program();
         const ShaderReflection& reflection = program.GetBinary().reflection;
 
         uint32_t groups[3] = {groupsX, groupsY, groupsZ};
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; !indirect && i < 3; i++)
         {
             if (m_ComputeLimits.maxWorkGroupCount[i] > 0 && groups[i] > m_ComputeLimits.maxWorkGroupCount[i])
             {
@@ -1141,7 +1174,10 @@ namespace Shard::Engine::Rendering {
         BindDescriptors(program, VK_PIPELINE_BIND_POINT_COMPUTE, layoutChanged);
         m_BoundLayout = program.GetPipelineLayout();
 
-        vkCmdDispatch(cmd, groups[0], groups[1], groups[2]);
+        if (indirect)
+            vkCmdDispatchIndirect(cmd, indirect->GetBuffer(), VkDeviceSize(indirectOffset));
+        else
+            vkCmdDispatch(cmd, groups[0], groups[1], groups[2]);
     }
 
     void VKRendererAPI::BindDescriptors(VKProgram& program, VkPipelineBindPoint bindPoint, bool layoutChanged)

@@ -13,18 +13,18 @@
 
 namespace Shard::Engine::Rendering 
 {
-    std::shared_ptr<ComputeShader> ComputeShader::Create(const Filesystem::Path &path)
+    std::shared_ptr<ComputeShader> ComputeShader::Create(const Filesystem::Path &path, const std::vector<std::string>& defines, bool async)
     {
         switch (RendererAPI::Current()->GetAPI())
         {
             case RendererAPI::API::OpenGL:
-                return OnGraphicsThread([&]() -> std::shared_ptr<ComputeShader> { return std::make_shared<GLComputeShader>(path); });
+                return OnGraphicsThread([&]() -> std::shared_ptr<ComputeShader> { return std::make_shared<GLComputeShader>(path, defines, async); });
 
             case RendererAPI::API::Vulkan:
-                return OnGraphicsThread([&]() -> std::shared_ptr<ComputeShader> { return std::make_shared<VKComputeShader>(path); });
+                return OnGraphicsThread([&]() -> std::shared_ptr<ComputeShader> { return std::make_shared<VKComputeShader>(path, defines, async); });
 
             case RendererAPI::API::Null:
-                return std::make_shared<Null::NullComputeShader>(path);
+                return std::make_shared<Null::NullComputeShader>(path, defines);
 
             default:
                 break;

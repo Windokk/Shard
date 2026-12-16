@@ -689,6 +689,23 @@ namespace Shard::Engine::Rendering::VK {
         g_Context = nullptr;
     }
 
+    bool Context::IsSubmissionComplete(uint64_t frame) const
+    {
+        // Still being recorded : the frame has not been submitted yet
+        if (m_FrameCounter <= frame)
+            return false;
+
+        // The slot of that frame came back around and BeginSlot waited for its fence
+        if (m_FrameCounter > frame + kSlots)
+            return true;
+
+        const Slot& slot = m_Slots[frame % kSlots];
+        // Not submitted any more means its fence was waited on and reset when the slot began a new frame
+        if (!slot.submitted)
+            return true;
+        return vkGetFenceStatus(m_Device, slot.fence) == VK_SUCCESS;
+    }
+
     void Context::BeginSlot(Slot& slot)
     {
         if (slot.submitted)

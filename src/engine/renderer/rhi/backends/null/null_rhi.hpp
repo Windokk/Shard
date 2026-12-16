@@ -31,6 +31,7 @@ namespace Shard::Engine::Rendering::Null {
 
         void ExecuteDrawCommand(const DrawCommand& command, const std::shared_ptr<RenderPass> pass) override;
         void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) override;
+        void ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipeline, uint32_t bufferHandle, uint32_t offset) override;
         void MemoryBarrier(MemoryBarrierBit barriers) override { (void)barriers; }
         const ComputeLimits& GetComputeLimits() override { return m_Limits; }
         void ToggleMultisampling(const bool on) override { (void)on; }
@@ -93,7 +94,7 @@ namespace Shard::Engine::Rendering::Null {
 
     class NullComputeShader final : public ComputeShader {
     public:
-        explicit NullComputeShader(const Filesystem::Path& path);
+        explicit NullComputeShader(const Filesystem::Path& path, const std::vector<std::string>& defines = {});
 
         std::vector<UniformInfo> GetActiveUniforms() override { return {}; }
         const std::unordered_map<std::string, UniformInfo>& GetActiveUniformsMap() override { return m_Uniforms; }
@@ -226,12 +227,22 @@ namespace Shard::Engine::Rendering::Null {
     public:
         explicit NullStorageBuffer(uint32_t size) : m_Data(size, 0) {}
         void SetData(const void* data, uint32_t size) override;
+        void SetSubData(const void* data, uint32_t size, uint32_t offset) override;
+        void Fill(uint32_t value, uint32_t offset = 0, uint32_t size = kToEnd) override;
+        void CopyFrom(const StorageBuffer& source, uint32_t srcOffset, uint32_t dstOffset, uint32_t size) override;
         void GetData(void* outData, uint32_t size, uint32_t offset = 0) const override;
+        uint32_t RequestReadback(uint32_t offset, uint32_t size) override;
+        bool PollReadback(uint32_t ticket, void* out) override;
         void Bind(uint32_t binding) override { (void)binding; }
         uint32_t GetSize() const override { return static_cast<uint32_t>(m_Data.size()); }
         uint32_t GetHandle() const override { return m_Handle; }
     private:
+        // The null backend answers at once : a ticket holds a copy of the bytes taken when it was requested.
+        struct Readback { uint32_t ticket; std::vector<uint8_t> bytes; };
+
         std::vector<uint8_t> m_Data;
+        std::vector<Readback> m_Readbacks;
+        uint32_t m_NextTicket = 1;
         uint32_t m_Handle = NextHandle();
     };
 

@@ -428,6 +428,7 @@ namespace Shard::Engine{
         const Projects::QualitySelection selection = Projects::ResolveQualitySelection(project.GetQualitySettings()->preset, cvQualityPreset.Get());
         const Projects::EffectiveQuality quality = Projects::ResolveQuality(*project.GetRenderingSettings(), *project.GetPhysicsSettings(), selection, m_Hardware, m_EngineSettings.deterministic);
         Projects::SetActiveQuality(quality, m_Hardware);
+        m_QualityLevel = quality.presetActive ? int(quality.level) : int(Projects::QualityLevel::High);
 
         m_Context.renderer->SetOcclusionCullingEnabled(quality.rendering.occlusionCulling);
         m_Context.renderer->SetMultisampleCount(quality.rendering.msaaSamples);

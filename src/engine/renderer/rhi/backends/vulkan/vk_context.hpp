@@ -126,6 +126,9 @@ namespace Shard::Engine::Rendering::VK {
             }
 
             uint64_t FrameIndex() const { return m_FrameCounter; }
+
+            // True once the commands recorded while FrameIndex() was `frame` have finished on the GPU (what their writes made is visible to the host after the right barrier).
+            bool IsSubmissionComplete(uint64_t frame) const;
             uint32_t CurrentSlot() const { return m_Current; }
 
             VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout);

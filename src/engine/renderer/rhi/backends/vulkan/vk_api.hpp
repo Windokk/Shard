@@ -69,6 +69,7 @@ namespace Shard::Engine::Rendering {
 
             void ExecuteDrawCommand(const DrawCommand& command, const std::shared_ptr<RenderPass> pass) override;
             void ExecuteComputeDispatch(const std::shared_ptr<ComputePipeline> pipeline, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) override;
+            void ExecuteComputeDispatchIndirect(const std::shared_ptr<ComputePipeline> pipeline, uint32_t bufferHandle, uint32_t offset) override;
             void MemoryBarrier(MemoryBarrierBit barriers) override;
             void WaitForGPU() override;
             const ComputeLimits& GetComputeLimits() override { return m_ComputeLimits; }
@@ -150,6 +151,7 @@ namespace Shard::Engine::Rendering {
             void PrepareSampledImages(VKShader& shader);
 
             void BindDescriptors(VKProgram& program, VkPipelineBindPoint bindPoint, bool layoutChanged);
+            void DispatchCommon(const std::shared_ptr<ComputePipeline>& pipelineBase, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ, class VKStorageBuffer* indirect, uint32_t indirectOffset);
 
             // In target pixels, from the bottom left.
             void SetScissor(const VkRect2D* rect);

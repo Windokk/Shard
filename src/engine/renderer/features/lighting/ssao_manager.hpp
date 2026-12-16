@@ -22,7 +22,8 @@ namespace Shard::Engine::Rendering {
             // Call again after Renderer::ClearPassesContent(), or AO stays 0 and lit.frag zeroes every ambient term.
             void SubmitFullscreenCommands(IRenderContext* renderer);
 
-            void Update();
+            // `keepDepthPrepass` : something else needs the opaque scene depth (a render feature, RenderFeature::NeedsSceneDepth)
+            void Update(bool keepDepthPrepass = false);
 
             void BindSSAOTexture(std::shared_ptr<Material> material);
 

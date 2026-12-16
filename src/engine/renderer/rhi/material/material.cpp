@@ -6,6 +6,7 @@
 #include "engine/world/engine.hpp"
 
 #include "engine/renderer/rhi/renderer_api.hpp"
+#include "engine/renderer/rhi/render_thread.hpp"
 
 #include "engine/renderer/rhi/backends/opengl/material/gl_material.hpp"
 #include "engine/renderer/rhi/backends/null/null_rhi.hpp"
@@ -43,9 +44,35 @@ namespace Shard::Engine::Rendering{
     Material::Material(const Material& other)
         : m_Revision(other.m_Revision), m_Shader(other.m_Shader), m_Pipeline(other.m_Pipeline), m_ReceivesShadows(other.m_ReceivesShadows),
           m_Opacity(other.m_Opacity), m_DoubleSided(other.m_DoubleSided), m_ScalarParameters(other.m_ScalarParameters),
-          m_SamplersParameters(other.m_SamplersParameters), m_AssetID(other.m_AssetID)
+          m_SamplersParameters(other.m_SamplersParameters), m_StorageBuffers(other.m_StorageBuffers), m_AssetID(other.m_AssetID)
     {
         Register(this);
+    }
+
+    void Material::SetStorageBuffer(uint32_t binding, std::shared_ptr<StorageBuffer> buffer)
+    {
+        if (!RenderThread::Get().IsGraphicsThread())
+        {
+            RenderThread::Get().Invoke([this, binding, buffer = std::move(buffer)]() mutable { SetStorageBuffer(binding, std::move(buffer)); });
+            return;
+        }
+
+        for (size_t i = 0; i < m_StorageBuffers.size(); i++)
+        {
+            if (m_StorageBuffers[i].first != binding)
+                continue;
+            if (buffer)
+                m_StorageBuffers[i].second = std::move(buffer);
+            else
+                m_StorageBuffers.erase(m_StorageBuffers.begin() + i);
+            ++m_Revision;
+            return;
+        }
+        if (buffer)
+        {
+            m_StorageBuffers.emplace_back(binding, std::move(buffer));
+            ++m_Revision;
+        }
     }
 
     Material::~Material()

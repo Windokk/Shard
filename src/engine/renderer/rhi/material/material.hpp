@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include "engine/assets/vfs/filesystem.hpp"
+#include "engine/renderer/rhi/resources/buffer/storage_buffer.hpp"
 
 namespace Shard::Engine::Rendering {
 
@@ -60,6 +61,11 @@ namespace Shard::Engine::Rendering {
             virtual uint64_t GetTextureParameter(const std::string& name) const = 0;
 
             virtual uint32_t GetTexturesCount() const = 0;
+
+            // Storage buffers bound before every draw of this material, by slot. A null buffer removes the slot. Any thread.
+            void SetStorageBuffer(uint32_t binding, std::shared_ptr<StorageBuffer> buffer);
+
+            const std::vector<std::pair<uint32_t, std::shared_ptr<StorageBuffer>>>& GetStorageBuffers() const { return m_StorageBuffers; }
 
             std::shared_ptr<Shader> GetShader() const { return m_Shader; }
             std::shared_ptr<Pipeline> GetPipeline() const { return m_Pipeline; }
@@ -111,6 +117,7 @@ namespace Shard::Engine::Rendering {
                 m_DoubleSided = other.m_DoubleSided;
                 m_ScalarParameters = other.m_ScalarParameters;
                 m_SamplersParameters = other.m_SamplersParameters;
+                m_StorageBuffers = other.m_StorageBuffers;
             }
 
             void SetPipeline(std::shared_ptr<Pipeline> pipeline){
@@ -130,6 +137,7 @@ namespace Shard::Engine::Rendering {
             bool m_DoubleSided = false;
             std::unordered_map<std::string, NumericValue> m_ScalarParameters;
             std::unordered_map<std::string, uint32_t> m_SamplersParameters;
+            std::vector<std::pair<uint32_t, std::shared_ptr<StorageBuffer>>> m_StorageBuffers;
             Filesystem::AssetID m_AssetID;
     };
 

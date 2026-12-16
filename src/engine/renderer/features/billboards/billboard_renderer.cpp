@@ -1,4 +1,5 @@
 #include "billboard_renderer.hpp"
+#include "engine/renderer/frontend/render_feature.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -165,7 +166,7 @@ namespace Shard::Engine::Rendering {
             pass->customUniforms["firstInstance"] = 0;
             m_Layers[layer].pass = pass;
 
-            renderer->AddRenderPass(pass, kPassNames[layer], {"ForwardPass"});
+            renderer->AddRenderPass(pass, kPassNames[layer], {"ForwardPass", Rendering::kTransparentPassName});
         }
     }
 

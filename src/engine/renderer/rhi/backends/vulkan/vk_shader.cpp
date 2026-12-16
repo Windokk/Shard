@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <thread>
 
 #include "vk_buffer.hpp"
 
@@ -157,9 +158,8 @@ namespace Shard::Engine::Rendering {
         m_Valid = false;
     }
 
-    bool VKProgram::Load(const std::vector<std::pair<ShaderStageKind, std::string>>& files, const std::string& name, const std::vector<std::string>& defines)
+    bool VKProgram::Prepare(const std::vector<std::pair<ShaderStageKind, std::string>>& files, const std::string& name, const std::vector<std::string>& defines, ShaderBinary& binary)
     {
-        m_Name = name;
 
         ShaderCompiler::Options options;
         for (const std::string& define : defines)
@@ -192,7 +192,6 @@ namespace Shard::Engine::Rendering {
         const std::filesystem::path userPath = UserCachePathFor(files.front().second, packagePath);
         const std::filesystem::path cachePath = pluginShader ? userPath : packagePath;
 
-        ShaderBinary binary;
         bool fromCache = false;
 
         {
@@ -211,7 +210,12 @@ namespace Shard::Engine::Rendering {
 
         if (!fromCache)
         {
-            ShaderCompiler::Result result = ShaderCompiler::CompileProgram(stages, options);
+            ShaderCompiler::Result result;
+            {
+                static std::mutex compileMutex;
+                std::lock_guard<std::mutex> lock(compileMutex);
+                result = ShaderCompiler::CompileProgram(stages, options);
+            }
             if (!result.ok)
             {
                 DEBUG_ERROR("Could not compile the shader '", name, "' for Vulkan :\n", result.log);
@@ -230,6 +234,21 @@ namespace Shard::Engine::Rendering {
             if (file)
                 file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         }
+
+        return true;
+    }
+
+    bool VKProgram::Load(const std::vector<std::pair<ShaderStageKind, std::string>>& files, const std::string& name, const std::vector<std::string>& defines)
+    {
+        ShaderBinary binary;
+        if (!Prepare(files, name, defines, binary))
+            return false;
+        return Install(std::move(binary), name);
+    }
+
+    bool VKProgram::Install(ShaderBinary&& binary, const std::string& name)
+    {
+        m_Name = name;
 
         VKProgram fresh;
         fresh.m_Name = name;
@@ -582,8 +601,9 @@ namespace Shard::Engine::Rendering {
         return ok;
     }
 
-    VKComputeShader::VKComputeShader(const Filesystem::Path& path)
+    VKComputeShader::VKComputeShader(const Filesystem::Path& path, const std::vector<std::string>& defines, bool async)
     {
+        m_Defines = defines;
         if (!path.Exists() || path.IsDirectory())
         {
             DEBUG_ERROR("Compute shader file not found : ", path.full);
@@ -591,7 +611,32 @@ namespace Shard::Engine::Rendering {
         }
 
         m_FilePath = path.full;
-        m_Program.Load({{ShaderStageKind::Compute, NativePath(path)}}, path.GetFilename(false));
+        if (!async)
+        {
+            m_Program.Load({{ShaderStageKind::Compute, NativePath(path)}}, path.GetFilename(false), defines);
+            return;
+        }
+
+        m_Async = std::make_shared<AsyncCompile>();
+        std::thread([state = m_Async, file = NativePath(path), name = path.GetFilename(false), defines]
+        {
+            state->ok = VKProgram::Prepare({{ShaderStageKind::Compute, file}}, name, defines, state->binary);
+            state->done.store(true, std::memory_order_release);
+        }).detach();
+    }
+
+    bool VKComputeShader::Poll()
+    {
+        if (!m_Async)
+            return m_Program.IsValid();
+        if (!m_Async->done.load(std::memory_order_acquire))
+            return false;
+
+        std::shared_ptr<AsyncCompile> state = std::move(m_Async);
+        m_Async = nullptr;
+        if (state->ok)
+            m_Program.Install(std::move(state->binary), Filesystem::Path(m_FilePath).GetFilename(false));
+        return m_Program.IsValid();
     }
 
     std::vector<UniformInfo> VKComputeShader::GetActiveUniforms() { return ListUniforms(m_Program.GetUniformMap()); }
@@ -618,7 +663,7 @@ namespace Shard::Engine::Rendering {
     {
         if (m_FilePath.empty())
             return false;
-        return m_Program.Load({{ShaderStageKind::Compute, NativePath(Filesystem::Path(m_FilePath))}}, Filesystem::Path(m_FilePath).GetFilename(false));
+        return m_Program.Load({{ShaderStageKind::Compute, NativePath(Filesystem::Path(m_FilePath))}}, Filesystem::Path(m_FilePath).GetFilename(false), m_Defines);
     }
 
 }

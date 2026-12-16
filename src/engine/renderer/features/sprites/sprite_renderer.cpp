@@ -1,4 +1,5 @@
 #include "sprite_renderer.hpp"
+#include "engine/renderer/frontend/render_feature.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -135,7 +136,7 @@ namespace Shard::Engine::Rendering {
             pass->customUniforms["firstInstance"] = 0;
             m_Passes[g] = pass;
 
-            renderer->AddRenderPass(pass, kPassNames[g], {"ForwardPass"});
+            renderer->AddRenderPass(pass, kPassNames[g], {"ForwardPass", Rendering::kTransparentPassName});
         }
     }
 

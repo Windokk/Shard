@@ -42,27 +42,55 @@ namespace Shard::Engine::Rendering{
         }
     }
 
-    GLComputeShader::GLComputeShader(const Filesystem::Path &path)
+    GLComputeShader::GLComputeShader(const Filesystem::Path &path, const std::vector<std::string>& defines, bool async)
     {
+        m_Defines = defines;
         if (!path.Exists() || path.IsDirectory())
             return;
 
         m_FilePath = path.full;
 
-        std::string computeCode = ResolveGLSLIncludes(path);
+        std::string computeCode = InjectGLSLDefines(ResolveGLSLIncludes(path), defines);
         const char* computeSource = computeCode.c_str();
+
+        const bool parallel = async && GLAD_GL_KHR_parallel_shader_compile;
+        if (parallel)
+            glMaxShaderCompilerThreadsKHR(0xFFFFFFFFu);
 
         GLuint computeShader = glCreateShader(GL_COMPUTE_SHADER);
         glShaderSource(computeShader, 1, &computeSource, NULL);
         glCompileShader(computeShader);
-        CompileErrors(computeShader, "COMPUTE");
 
         m_Program = glCreateProgram();
         glAttachShader(m_Program, computeShader);
         glLinkProgram(m_Program);
+
+        m_PendingShader = computeShader;
+        if (!parallel)
+            Finish();
+    }
+
+    bool GLComputeShader::Poll()
+    {
+        if (m_PendingShader == 0)
+            return IsValid();
+
+        GLint done = GL_FALSE;
+        glGetProgramiv(m_Program, GL_COMPLETION_STATUS_KHR, &done);
+        if (done != GL_TRUE)
+            return false;
+
+        Finish();
+        return IsValid();
+    }
+
+    void GLComputeShader::Finish()
+    {
+        CompileErrors(m_PendingShader, "COMPUTE");
         CompileErrors(m_Program, "PROGRAM");
 
-        glDeleteShader(computeShader);
+        glDeleteShader(m_PendingShader);
+        m_PendingShader = 0;
 
         GLint localSize[3] = { 0, 0, 0 };
         glGetProgramiv(m_Program, GL_COMPUTE_WORK_GROUP_SIZE, localSize);
@@ -264,7 +292,10 @@ namespace Shard::Engine::Rendering{
         if (m_FilePath.empty())
             return false;
 
-        GLComputeShader fresh{ Filesystem::Path(m_FilePath) };
+        if (m_PendingShader != 0)
+            Finish();
+
+        GLComputeShader fresh{ Filesystem::Path(m_FilePath), m_Defines };
         if (fresh.m_CompileFailed || fresh.m_Program == 0)
             return false;
 

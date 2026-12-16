@@ -171,4 +171,105 @@ namespace Shard::Engine::Rendering::VK {
         return true;
     }
 
+
+    namespace {
+        void BufferBarrier(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size,
+                           VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+        {
+            VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+            b.srcStageMask = srcStage;
+            b.srcAccessMask = srcAccess;
+            b.dstStageMask = dstStage;
+            b.dstAccessMask = dstAccess;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.buffer = buffer;
+            b.offset = offset;
+            b.size = size;
+
+            VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dependency.bufferMemoryBarrierCount = 1;
+            dependency.pBufferMemoryBarriers = &b;
+            vkCmdPipelineBarrier2(cmd, &dependency);
+        }
+
+        constexpr VkAccessFlags2 kAnyAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    }
+
+    bool RecordBufferFill(Buffer& destination, VkDeviceSize offset, VkDeviceSize size, uint32_t value)
+    {
+        if (size == 0)
+            return true;
+
+        Context& context = Context::Get();
+        context.EnsureOutsideRendering();
+        VkCommandBuffer cmd = context.Cmd();
+
+        BufferBarrier(cmd, destination.buffer, offset, size, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kAnyAccess, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        vkCmdFillBuffer(cmd, destination.buffer, offset, size, value);
+        BufferBarrier(cmd, destination.buffer, offset, size, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kAnyAccess);
+        return true;
+    }
+
+    bool RecordBufferCopy(const Buffer& source, VkDeviceSize sourceOffset, Buffer& destination, VkDeviceSize destinationOffset, VkDeviceSize size)
+    {
+        if (size == 0)
+            return true;
+
+        Context& context = Context::Get();
+        context.EnsureOutsideRendering();
+        VkCommandBuffer cmd = context.Cmd();
+
+        BufferBarrier(cmd, source.buffer, sourceOffset, size, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        BufferBarrier(cmd, destination.buffer, destinationOffset, size, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kAnyAccess, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+        VkBufferCopy region{sourceOffset, destinationOffset, size};
+        vkCmdCopyBuffer(cmd, source.buffer, destination.buffer, 1, &region);
+
+        BufferBarrier(cmd, source.buffer, sourceOffset, size, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kAnyAccess);
+        BufferBarrier(cmd, destination.buffer, destinationOffset, size, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kAnyAccess);
+        return true;
+    }
+
+    bool RecordBufferReadback(const Buffer& source, VkDeviceSize offset, VkDeviceSize size, Buffer& staging)
+    {
+        Context& context = Context::Get();
+        context.EnsureOutsideRendering();
+
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.size = std::max<VkDeviceSize>(size, 4);
+        info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo allocationInfo{};
+        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
+        allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+        VmaAllocationInfo result{};
+        if (VK_CHECK(vmaCreateBuffer(context.GetAllocator(), &info, &allocationInfo, &staging.buffer, &staging.allocation, &result)) != VK_SUCCESS)
+        {
+            staging.buffer = VK_NULL_HANDLE;
+            return false;
+        }
+        staging.size = info.size;
+        staging.usage = info.usage;
+        staging.mapped = static_cast<uint8_t*>(result.pMappedData);
+
+        VkCommandBuffer cmd = context.Cmd();
+        BufferBarrier(cmd, source.buffer, offset, size, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferCopy region{offset, 0, size};
+        vkCmdCopyBuffer(cmd, source.buffer, staging.buffer, 1, &region);
+        BufferBarrier(cmd, staging.buffer, 0, size, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        BufferBarrier(cmd, source.buffer, offset, size, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kAnyAccess);
+        return true;
+    }
+
+    void ReadStaging(const Buffer& staging, VkDeviceSize size, void* out)
+    {
+        if (!staging.IsValid() || !staging.mapped || !out)
+            return;
+        vmaInvalidateAllocation(Context::Get().GetAllocator(), staging.allocation, 0, size);
+        std::memcpy(out, staging.mapped, static_cast<size_t>(size));
+    }
+
 }
