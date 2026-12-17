@@ -68,14 +68,14 @@
       "blend": "max",
       "weight": 1.0,
       "enabled": true,
-      "material": "rocks_ground",
       "mask": {
         "slope": [
           43.5,
           392.5,
           16.5
         ]
-      }
+      },
+      "material": "rocks_ground"
     },
     {
       "id": "flat-3",
@@ -104,9 +104,9 @@
       "enabled": true,
       "bake": {
         "operator": "hydraulic",
-        "iterations": 1616,
+        "iterations": 3969,
         "talus": 35.0,
-        "strength": 1.0
+        "strength": 9.239999771118164
       }
     },
     {
@@ -132,6 +132,36 @@
         }
       },
       "value": 1.0
+    },
+    {
+      "id": "spline",
+      "kind": "spline",
+      "target": "height",
+      "name": "spline",
+      "blend": "replace",
+      "weight": 1.0,
+      "enabled": true,
+      "spline": {
+        "width": 10.0,
+        "falloff": 10.0,
+        "closed": false,
+        "clearing": 0.0,
+        "points": [
+          [
+            16.494567955736215,
+            -53.42415731261238
+          ],
+          [
+            35.33358718321948,
+            -10.714322569606505
+          ],
+          [
+            101.23851876768131,
+            11.909683786790547
+          ]
+        ],
+        "material": "sand"
+      }
     }
   ],
   "materials": [
@@ -140,13 +170,13 @@
       "material": "materials/landscape/forest_ground.mat",
       "tiling": 2.0,
       "heightBlend": 1.0,
-      "detail": 4.0
+      "detail": 10.0
     },
     {
       "id": "rocks_ground",
       "tiling": 2.0,
       "heightBlend": 1.0,
-      "detail": 4.0,
+      "detail": 10.0,
       "color": [
         0.4285714030265808,
         0.4285714030265808,
@@ -160,14 +190,14 @@
       "material": "materials/landscape/rocky_terrain.mat",
       "tiling": 2.0,
       "heightBlend": 1.0,
-      "detail": 4.0
+      "detail": 10.0
     },
     {
       "id": "sand",
       "material": "materials/landscape/sand.mat",
-      "tiling": 0.5,
+      "tiling": 5.099999904632568,
       "heightBlend": 1.0,
-      "detail": 4.0
+      "detail": 10.0
     }
   ],
   "channels": [
@@ -184,27 +214,30 @@
       "meshes": [
         "models/grass_a.fbx"
       ],
-      "spacing": 0.3499999940395355,
+      "spacing": 0.25,
       "slope": [
         0.0,
         90.0
       ],
       "scale": [
         0.800000011920929,
-        20.0
+        13.489999771118164
       ],
-      "alignToNormal": 0.0,
-      "maxDistance": 60.0,
+      "alignToNormal": 1.0,
+      "maxDistance": 500.0,
       "seed": 1,
       "castShadows": false,
       "wind": 0.8100000023841858,
-      "fade": 15.0,
+      "fade": 407.0,
       "meshMaterials": [
         "materials/landscape/scatter/Grass.mat"
+      ],
+      "materials": [
+        "rocky_terrain"
       ]
     }
   ],
   "render": {
-    "foliageBudget": 42000
+    "foliageBudget": 253500
   }
 }

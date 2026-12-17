@@ -312,7 +312,7 @@ namespace Shard::Engine{
 
                 void RegisterEngineSystems();
                 void RegisterConsoleCommands();
-                void StepPhysics(int step, float fixedDeltaTime);
+                void StepPhysics(int step, int stepCount, float fixedDeltaTime);
                 void TickAudio();
                 enum class ScriptTick { Fixed, Update, Late };
                 void TickScripts(ScriptTick kind);

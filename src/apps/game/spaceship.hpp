@@ -53,10 +53,7 @@ private:
     bool m_DashHeld = false;        // the trigger is an axis: the press is its crossing of one half
     Shard::Vec3 m_Velocity{ 0.f, 0.f, 0.f };    // world, units per second
     Shard::Vec3 m_AngularRates{ 0.f, 0.f, 0.f };// pitch, yaw, roll as stick-scaled degrees per second
-    Shard::Vec3 m_Position{ 0.f, 0.f, 0.f };           // the position after the last physics step
-    Shard::Vec3 m_PreviousPosition{ 0.f, 0.f, 0.f };
-    Shard::Quat m_PreviousFrame{ 0.f, 0.f, 0.f, 1.f };
-    Shard::Vec3 m_CameraPosition{ 0.f, 0.f, 0.f };
+    Shard::Vec3 m_CameraPosition{ 0.f, 0.f, 0.f };     // the lagging camera pivot, advanced once per fixed step
     Shard::Quat m_CameraRotation{ 0.f, 0.f, 0.f, 1.f };
     bool m_CameraSnap = true;
 };

@@ -8,9 +8,6 @@
             "albedo": "textures/landscape/rocky_terrain_02_4k/textures/rocky_terrain_02_diff_4k.jpg"
         },
         {
-            "metallicMap": "textures/white.png"
-        },
-        {
             "roughnessMap": "textures/landscape/rocky_terrain_02_4k/textures/rocky_terrain_02_rough_4k.jpg"
         },
         {

@@ -1,0 +1,12 @@
+{
+    "compress": true,
+    "customHeight": 1024,
+    "customWidth": 1024,
+    "generateMips": true,
+    "magFilter": "Linear",
+    "maxSize": 0,
+    "minFilter": "LinearMipmapLinear",
+    "sizeMode": "Custom",
+    "wrapS": "Repeat",
+    "wrapT": "Repeat"
+}

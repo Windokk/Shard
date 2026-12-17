@@ -17,10 +17,10 @@
             "normalMap": "textures/landscape/rock_path_4k/textures/rock_path_nor_gl_4k.jpg"
         },
         {
-            "metallic": 0.0
+            "metallic": 1.0
         },
         {
-            "roughness": 1.0
+            "roughness": 10.0
         },
         {
             "useEnvReflections": false

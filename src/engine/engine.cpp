@@ -566,7 +566,7 @@ namespace Shard::Engine{
             add("Worlds.Update", Phase::PreSim, [this](SystemContext&){ UpdateWorlds(); });
 
             add("Scripts.FixedTick", Phase::Fixed, [this](SystemContext&){ if(m_PlayMode) TickScripts(ScriptTick::Fixed); });
-            add("Physics.Step", Phase::Fixed, [this](SystemContext& c){ if(m_PlayMode) StepPhysics(c.fixedStep, c.fixedDeltaTime); });
+            add("Physics.Step", Phase::Fixed, [this](SystemContext& c){ if(m_PlayMode) StepPhysics(c.fixedStep, c.fixedStepCount, c.fixedDeltaTime); });
 
             add("Audio.Tick", Phase::Update, [this](SystemContext&){ if(m_PlayMode) TickAudio(); });
             add("Scripts.Tick", Phase::Update, [this](SystemContext&){
@@ -979,16 +979,16 @@ namespace Shard::Engine{
             return true;
         }
 
-        void EngineInstance::StepPhysics(int step, float fixedDeltaTime)
+        void EngineInstance::StepPhysics(int step, int stepCount, float fixedDeltaTime)
         {
             SHARD_PROFILE_SCOPE(Debugging::ProfileCategory::Physics);
 
-            // Intermediate steps re-sync bodies. The last step's results are picked up by Late's Physics.Sync.
-            if(step > 0)
-                m_Context.physicsManager->TickBodies(fixedDeltaTime);
-
             m_Context.physicsManager->CollectGravityFields();
             m_Context.physicsManager->StepSimulation(fixedDeltaTime, m_ActivateAllPhysics);
+
+            // Intermediate steps re-sync bodies right away so the next step's fixed scripts read the pose this step left. The last step's results are picked up by Late's Physics.Sync.
+            if(step < stepCount - 1)
+                m_Context.physicsManager->TickBodies(fixedDeltaTime);
 
             // Cleared here, not per frame: play mode can run zero steps at first and the wake-up must survive until a step runs.
             m_ActivateAllPhysics = false;
