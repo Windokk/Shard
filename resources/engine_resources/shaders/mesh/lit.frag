@@ -82,6 +82,7 @@ uniform bool showShadows;
 uniform int excludedLightingTerms;
 
 uniform bool shadowsEnabled;
+uniform float shadowDistance;
 uniform int dirShadowFilterRadius;
 uniform float dirShadowFilterSpread;
 uniform float dirShadowNormalBias;
@@ -359,6 +360,13 @@ vec3 SampleLightmap(vec2 uv)
     if (tile.x < 0.5)
         return textureLod(sampler2D(lightmapHandle2), pageUV, 0.0).rgb;
     return textureLod(sampler2D(lightmapHandle3), pageUV, 0.0).rgb;
+}
+
+float ShadowRangeWeight() {
+    if (shadowDistance <= 0.0)
+        return 1.0;
+    float depth = abs((viewMatrix * vec4(worldPos, 1.0)).z);
+    return 1.0 - smoothstep(0.9 * shadowDistance, shadowDistance, depth);
 }
 
 int selectCascade(int lightIndex){
@@ -879,7 +887,12 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
     vec3 result = vec3(0.0);
     coatN = normalize(N);
 
+    float shadowWeight = showShadows && shadowsEnabled ? ShadowRangeWeight() : 0.0;
+
     if (viewMode == 10) {
+        if (ShadowRangeWeight() <= 0.0)
+            return vec4(1.0);
+
         for (int i = 0; i < lightNB; ++i) {
             Light l = lights[i];
             if (l.type != 0 || l.castShadow != 1 || l.shadowIndex < 0)
@@ -917,10 +930,10 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         vec3 L = -normalize(l.direction.xyz);
         float visibility = 1.0;
 
-        if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0) {
+        if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0) {
             int cascadeIdx = selectCascade(l.shadowIndex);
             visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N), l.sourceSize);
-            visibility = min(visibility, ContactVisibility(L));
+            visibility = mix(1.0, min(visibility, ContactVisibility(L)), shadowWeight);
         }
 
         result += ComputeLightDisney(l, L, V, TerminatorNormal(N, worldNormal, L), baseColor.rgb, roughnessValue, metallicValue, visibility * TerminatorSoften(N, L), 1.0);
@@ -942,8 +955,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         vec3 L = vec3(0.0);
 
         if (l.type >= LIGHT_TYPE_RECT) {
-            if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0)
-                visibility = ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal);
+            if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0)
+                visibility = mix(1.0, ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal), shadowWeight);
             vec3 areaLight = ShadeAreaLight(l, worldPos, worldNormal, V, baseColor.rgb, roughnessValue, metallicValue);
             if (coatAmount > 0.0) {
                 areaLight = areaLight * (1.0 - coatAmount * CoatFresnel(dot(coatN, V)))
@@ -962,8 +975,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             attenuation = LightRangeFalloff(l.radius, dist) / max(dist * dist, 1e-4);
 
-            if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0){
-                visibility = ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal);
+            if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0){
+                visibility = mix(1.0, ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal), shadowWeight);
             }
         }
         else if (l.type == 2) {
@@ -982,8 +995,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             attenuation *= spotIntensity;
 
-            if (showShadows && shadowsEnabled && l.castShadow == 1 && l.shadowIndex >= 0) {
-                visibility = ShadowCalculationSpot(l.shadowIndex, L, spotLightSpaceMatrices[l.shadowIndex], worldNormal);
+            if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0) {
+                visibility = mix(1.0, ShadowCalculationSpot(l.shadowIndex, L, spotLightSpaceMatrices[l.shadowIndex], worldNormal), shadowWeight);
             }
         }
 

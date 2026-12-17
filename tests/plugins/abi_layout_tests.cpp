@@ -444,7 +444,7 @@ static_assert(offsetof(ShardViewportInput, delta_time) == 88, "ShardViewportInpu
 static_assert(sizeof(ShardViewportToolDesc) == 72, "ShardViewportToolDesc");
 static_assert(offsetof(ShardViewportToolDesc, input) == 40, "ShardViewportToolDesc.input");
 static_assert(offsetof(ShardViewportToolDesc, user) == 64, "ShardViewportToolDesc.user");
-static_assert(sizeof(ShardUiApi) == 936, "ShardUiApi");
+static_assert(sizeof(ShardUiApi) == 952, "ShardUiApi");
 static_assert(offsetof(ShardUiApi, is_item_double_clicked) == 616, "ShardUiApi.is_item_double_clicked");
 static_assert(offsetof(ShardUiApi, draw_line) == 624, "ShardUiApi.draw_line");
 static_assert(offsetof(ShardUiApi, draw_polyline) == 632, "ShardUiApi.draw_polyline");
@@ -457,6 +457,8 @@ static_assert(offsetof(ShardUiApi, is_key_down) == 832, "ShardUiApi.is_key_down"
 static_assert(offsetof(ShardUiApi, image) == 872, "ShardUiApi.image");
 static_assert(offsetof(ShardUiApi, begin_drag_drop_source) == 888, "ShardUiApi.begin_drag_drop_source");
 static_assert(offsetof(ShardUiApi, end_drag_drop_target) == 928, "ShardUiApi.end_drag_drop_target");
+static_assert(offsetof(ShardUiApi, asset_field) == 936, "ShardUiApi.asset_field");
+static_assert(offsetof(ShardUiApi, set_keyboard_focus_here) == 944, "ShardUiApi.set_keyboard_focus_here");
 static_assert(sizeof(ShardJobsApi) == 72, "ShardJobsApi");
 static_assert(offsetof(ShardJobsApi, worker_count) == 8, "ShardJobsApi.worker_count");
 static_assert(offsetof(ShardJobsApi, run) == 16, "ShardJobsApi.run");
@@ -566,11 +568,13 @@ static_assert(offsetof(ShardSpriteBatchDesc, texture) == 24, "ShardSpriteBatchDe
 static_assert(offsetof(ShardSpriteBatchDesc, material) == 32, "ShardSpriteBatchDesc.material");
 static_assert(offsetof(ShardSpriteBatchDesc, origin) == 40, "ShardSpriteBatchDesc.origin");
 static_assert(sizeof(ShardInstance) == 40, "ShardInstance");
-static_assert(sizeof(ShardInstanceBatchDesc) == 56, "ShardInstanceBatchDesc");
+static_assert(sizeof(ShardInstanceBatchDesc) == 72, "ShardInstanceBatchDesc");
 static_assert(offsetof(ShardInstanceBatchDesc, mesh) == 8, "ShardInstanceBatchDesc.mesh");
 static_assert(offsetof(ShardInstanceBatchDesc, materials) == 16, "ShardInstanceBatchDesc.materials");
 static_assert(offsetof(ShardInstanceBatchDesc, maxInstances) == 28, "ShardInstanceBatchDesc.maxInstances");
 static_assert(offsetof(ShardInstanceBatchDesc, origin) == 32, "ShardInstanceBatchDesc.origin");
+static_assert(offsetof(ShardInstanceBatchDesc, windStrength) == 56, "ShardInstanceBatchDesc.windStrength");
+static_assert(offsetof(ShardInstanceBatchDesc, fadeEnd) == 64, "ShardInstanceBatchDesc.fadeEnd");
 static_assert(sizeof(ShardVertex2D) == 20, "ShardVertex2D");
 static_assert(offsetof(ShardVertex2D, color) == 8, "ShardVertex2D.color");
 static_assert(offsetof(ShardVertex2D, uv) == 12, "ShardVertex2D.uv");
@@ -792,7 +796,7 @@ static_assert(SHARD_SYSTEM_EXCLUSIVE == 1 && SHARD_SYSTEM_MAIN_THREAD == 2, "sys
 static_assert(SHARD_PRIORITY_EARLIEST == -200 && SHARD_PRIORITY_EARLY == -100 && SHARD_PRIORITY_NORMAL == 0 && SHARD_PRIORITY_LATE == 100 && SHARD_PRIORITY_LATEST == 200, "priorities");
 static_assert(SHARD_LOG_INFO == 0 && SHARD_LOG_WARNING == 1 && SHARD_LOG_ERROR == 2, "log levels");
 static_assert(SHARD_COLLIDER_MESH == 1 && SHARD_COLLIDER_BOXES == 2 && SHARD_COLLIDER_HEIGHTFIELD == 3, "collider kinds (height fields 1.14)");
-static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 16, "the ABI revision of these headers");
+static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 17, "the ABI revision of these headers");
 
 TEST(AbiLayout, HeadersPinLayout)
 {

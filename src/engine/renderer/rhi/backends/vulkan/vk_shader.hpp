@@ -50,7 +50,9 @@ namespace Shard::Engine::Rendering {
 
             uint32_t GetSamplerUnit(const ReflectedBinding& binding, uint32_t element) const;
 
-            bool FlushUniforms(uint32_t& dynamicOffset);
+            // False when there is nothing to bind or no room left in the ring (see Context::AllocUniform).
+            bool FlushUniforms(uint32_t& dynamicOffset, bool priority = false);
+            bool HasUniformBlock() const { return !m_Shadow.empty(); }
 
             VkDescriptorSet GetUniformSet() const { return m_UniformSet; }
 
@@ -63,6 +65,7 @@ namespace Shard::Engine::Rendering {
 
             bool Build();
             bool BuildLayouts();
+            bool CreateUniformSet();
             void IndexReflection();
 
             bool m_Valid = false;
@@ -74,6 +77,7 @@ namespace Shard::Engine::Rendering {
             std::array<VkDescriptorSetLayout, BindingSets::Count> m_SetLayouts{};
             VkPipelineLayout m_PipelineLayout = VK_NULL_HANDLE;
             VkDescriptorSet m_UniformSet = VK_NULL_HANDLE;
+            uint32_t m_UniformSetGeneration = 0;
 
             std::vector<uint8_t> m_Shadow;
             bool m_Dirty = true;

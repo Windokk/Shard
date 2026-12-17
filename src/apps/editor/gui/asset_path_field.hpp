@@ -11,5 +11,6 @@ namespace Shard::Editor::GUI{
         ShaderName
     };
 
-    bool DrawAssetPathField(const char* id, std::string& value, const char* extensions, AssetBrowser* browser, AssetPathMode mode = AssetPathMode::File, const char* emptyLabel = "None");
+    // `width` : of the field and its buttons together, 0 = what is left of the line
+    bool DrawAssetPathField(const char* id, std::string& value, const char* extensions, AssetBrowser* browser, AssetPathMode mode = AssetPathMode::File, const char* emptyLabel = "None", float width = 0.0f);
 }

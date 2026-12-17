@@ -200,13 +200,13 @@ namespace Shard::Engine::Rendering {
         rawPass->customUniforms["contactLength"] = environment.contactShadowLength;
     }
 
-    void SSAOManager::BindSSAOTexture(std::shared_ptr<Material> material)
+    void SSAOManager::BindSSAOTexture(const std::shared_ptr<Shader>& shader)
     {
         if (!m_BlurFramebuffer)
             return;
 
         uint64_t handle = m_BlurFramebuffer->GetColorAttachmentBindlessHandle();
-        material->GetShader()->SetUVec2("ssaoTextureHandle",
+        shader->SetUVec2("ssaoTextureHandle",
             (uint32_t)(handle & 0xFFFFFFFFu),
             (uint32_t)(handle >> 32));
     }

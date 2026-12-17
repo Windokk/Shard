@@ -1,0 +1,210 @@
+{
+  "format": "shard.landscape",
+  "version": 1,
+  "name": "Landscape",
+  "topology": {
+    "type": "plane",
+    "origin": [
+      -2048,
+      0,
+      -2048
+    ],
+    "roots": [
+      1,
+      1
+    ],
+    "rootSize": 4096
+  },
+  "tiles": {
+    "cells": 256,
+    "border": 2,
+    "maxLevel": 6,
+    "height": {
+      "range": [
+        -100,
+        1000
+      ]
+    }
+  },
+  "streaming": {
+    "budgetMB": 512,
+    "synthesizeBelowData": true,
+    "detail": 0.0
+  },
+  "layers": [
+    {
+      "id": "generator",
+      "kind": "generator",
+      "target": "height",
+      "name": "generator",
+      "blend": "replace",
+      "weight": 1.0,
+      "enabled": true,
+      "generator": {
+        "type": "fbm",
+        "seed": 15,
+        "wavelength": 200.0,
+        "amplitude": 80.0,
+        "height": 0.0,
+        "gain": 0.5,
+        "minWavelength": 0.25
+      }
+    },
+    {
+      "id": "flat",
+      "kind": "flat",
+      "target": "surface",
+      "name": "dirt",
+      "blend": "max",
+      "weight": 1.0,
+      "enabled": true,
+      "material": "forest_ground"
+    },
+    {
+      "id": "flat-2",
+      "kind": "flat",
+      "target": "surface",
+      "name": "rock",
+      "blend": "max",
+      "weight": 1.0,
+      "enabled": true,
+      "material": "rocks_ground",
+      "mask": {
+        "slope": [
+          43.5,
+          392.5,
+          16.5
+        ]
+      }
+    },
+    {
+      "id": "flat-3",
+      "kind": "flat",
+      "target": "surface",
+      "name": "moss",
+      "blend": "max",
+      "weight": 1.0,
+      "enabled": true,
+      "mask": {
+        "slope": [
+          0.0,
+          17.0,
+          14.5
+        ]
+      },
+      "material": "rocky_terrain"
+    },
+    {
+      "id": "erosion",
+      "kind": "bake",
+      "target": "height",
+      "name": "erosion",
+      "blend": "add",
+      "weight": 1.0,
+      "enabled": true,
+      "bake": {
+        "operator": "hydraulic",
+        "iterations": 1616,
+        "talus": 35.0,
+        "strength": 1.0
+      }
+    },
+    {
+      "id": "sculpt",
+      "kind": "sculpt",
+      "target": "height",
+      "name": "sculpt",
+      "blend": "add",
+      "weight": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "scatter",
+      "kind": "flat",
+      "target": "scatter",
+      "name": "scatter",
+      "blend": "replace",
+      "weight": 1.0,
+      "enabled": true,
+      "mask": {
+        "painted": {
+          "default": 0.0
+        }
+      },
+      "value": 1.0
+    }
+  ],
+  "materials": [
+    {
+      "id": "forest_ground",
+      "material": "materials/landscape/forest_ground.mat",
+      "tiling": 2.0,
+      "heightBlend": 1.0,
+      "detail": 4.0
+    },
+    {
+      "id": "rocks_ground",
+      "tiling": 2.0,
+      "heightBlend": 1.0,
+      "detail": 4.0,
+      "color": [
+        0.4285714030265808,
+        0.4285714030265808,
+        0.4285714030265808
+      ],
+      "roughness": 1.0,
+      "material": "materials/landscape/rock_path.mat"
+    },
+    {
+      "id": "rocky_terrain",
+      "material": "materials/landscape/rocky_terrain.mat",
+      "tiling": 2.0,
+      "heightBlend": 1.0,
+      "detail": 4.0
+    },
+    {
+      "id": "sand",
+      "material": "materials/landscape/sand.mat",
+      "tiling": 0.5,
+      "heightBlend": 1.0,
+      "detail": 4.0
+    }
+  ],
+  "channels": [
+    {
+      "id": "scatter",
+      "format": "r8",
+      "default": 0.0
+    }
+  ],
+  "scatter": [
+    {
+      "id": "scatter",
+      "type": "foliage",
+      "meshes": [
+        "models/grass_a.fbx"
+      ],
+      "spacing": 0.25,
+      "slope": [
+        0.0,
+        90.0
+      ],
+      "scale": [
+        0.800000011920929,
+        20.0
+      ],
+      "alignToNormal": 0.0,
+      "maxDistance": 60.0,
+      "seed": 1,
+      "castShadows": false,
+      "wind": 0.8100000023841858,
+      "fade": 15.0,
+      "meshMaterials": [
+        "materials/landscape/scatter/Grass.mat"
+      ]
+    }
+  ],
+  "render": {
+    "foliageBudget": 500000
+  }
+}

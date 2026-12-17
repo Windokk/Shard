@@ -141,9 +141,14 @@ This runs the editor, loads the game module, opens the example project and uses 
   - "Little Astronaut" (https://skfb.ly/6TpWY) by Jelle Vermandere is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
   - "SPACESHIP - CB1" (https://skfb.ly/oI8UU) by Kerem Kavalci is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
   - "Night Sky Visible Spectrum Monochromatic" (https://skfb.ly/osLuS) by commonfactory is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+  - [Grass Medium 01](https://polyhaven.com/a/grass_medium_01)
 
 - Textures :
   - [Qwantani Afternoon (Pure Sky)](https://polyhaven.com/a/qwantani_afternoon_puresky)
+  - [Forest Ground 06](https://polyhaven.com/a/forest_ground_06)
+  - [Sand 03](https://polyhaven.com/a/sand_03)
+  - [Rock Path](https://polyhaven.com/a/rock_path)
+  - [Rocky Terrain 02](https://polyhaven.com/a/rocky_terrain_02)
 
 ## Philosophy
 

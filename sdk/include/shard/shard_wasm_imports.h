@@ -453,6 +453,8 @@ SHARD_WASM_IMPORT("ui.end_drag_drop_source") void shard_wasm_ui_end_drag_drop_so
 SHARD_WASM_IMPORT("ui.begin_drag_drop_target") int32_t shard_wasm_ui_begin_drag_drop_target(void);
 SHARD_WASM_IMPORT("ui.accept_drag_drop_payload") int32_t shard_wasm_ui_accept_drag_drop_payload(ShardStr type, void* out, uint64_t capacity, uint64_t* size);
 SHARD_WASM_IMPORT("ui.end_drag_drop_target") void shard_wasm_ui_end_drag_drop_target(void);
+SHARD_WASM_IMPORT("ui.asset_field") int32_t shard_wasm_ui_asset_field(ShardStr label, char* buffer, uint64_t capacity, ShardStr extensions);
+SHARD_WASM_IMPORT("ui.set_keyboard_focus_here") void shard_wasm_ui_set_keyboard_focus_here(void);
 
 /* ---- shard.gizmo ---- */
 SHARD_WASM_IMPORT("gizmo.line") void shard_wasm_gizmo_line(const float from[3], const float to[3], const float rgba[4]);
@@ -960,6 +962,8 @@ __attribute__((weak, used)) const ShardUiApi shard_wasm_ui_table = {
     shard_wasm_ui_begin_drag_drop_target,
     shard_wasm_ui_accept_drag_drop_payload,
     shard_wasm_ui_end_drag_drop_target,
+    shard_wasm_ui_asset_field,
+    shard_wasm_ui_set_keyboard_focus_here,
 };
 
 /* What a callback of the plugin is handed (ShardGizmoApi) : the module passes its own, built from the imports, and exports it */
@@ -1534,7 +1538,7 @@ SHARD_WASM_ASSERT(offsetof(ShardDebugApi, triangles) == 44, "ShardDebugApi.trian
 SHARD_WASM_ASSERT(offsetof(ShardDebugApi, text) == 48, "ShardDebugApi.text");
 SHARD_WASM_ASSERT(offsetof(ShardDebugApi, text_screen) == 52, "ShardDebugApi.text_screen");
 SHARD_WASM_ASSERT(offsetof(ShardDebugApi, clear) == 56, "ShardDebugApi.clear");
-SHARD_WASM_ASSERT(sizeof(ShardUiApi) == 468 && _Alignof(ShardUiApi) == 4, "ShardUiApi");
+SHARD_WASM_ASSERT(sizeof(ShardUiApi) == 476 && _Alignof(ShardUiApi) == 4, "ShardUiApi");
 SHARD_WASM_ASSERT(offsetof(ShardUiApi, structSize) == 0, "ShardUiApi.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardUiApi, text) == 4, "ShardUiApi.text");
 SHARD_WASM_ASSERT(offsetof(ShardUiApi, text_colored) == 8, "ShardUiApi.text_colored");
@@ -1652,6 +1656,8 @@ SHARD_WASM_ASSERT(offsetof(ShardUiApi, end_drag_drop_source) == 452, "ShardUiApi
 SHARD_WASM_ASSERT(offsetof(ShardUiApi, begin_drag_drop_target) == 456, "ShardUiApi.begin_drag_drop_target");
 SHARD_WASM_ASSERT(offsetof(ShardUiApi, accept_drag_drop_payload) == 460, "ShardUiApi.accept_drag_drop_payload");
 SHARD_WASM_ASSERT(offsetof(ShardUiApi, end_drag_drop_target) == 464, "ShardUiApi.end_drag_drop_target");
+SHARD_WASM_ASSERT(offsetof(ShardUiApi, asset_field) == 468, "ShardUiApi.asset_field");
+SHARD_WASM_ASSERT(offsetof(ShardUiApi, set_keyboard_focus_here) == 472, "ShardUiApi.set_keyboard_focus_here");
 SHARD_WASM_ASSERT(sizeof(ShardGizmoApi) == 32 && _Alignof(ShardGizmoApi) == 4, "ShardGizmoApi");
 SHARD_WASM_ASSERT(offsetof(ShardGizmoApi, structSize) == 0, "ShardGizmoApi.structSize");
 SHARD_WASM_ASSERT(offsetof(ShardGizmoApi, line) == 4, "ShardGizmoApi.line");

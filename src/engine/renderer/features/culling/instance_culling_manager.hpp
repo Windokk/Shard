@@ -1,0 +1,96 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "engine/renderer/rhi/frustum.hpp"
+#include "engine/renderer/rhi/instance_draw.hpp"
+
+namespace Shard::Engine::Rendering {
+
+    class IRenderContext;
+    class StorageBuffer;
+    class ComputeShader;
+    class ComputePipeline;
+    class Mesh;
+    struct DrawCommand;
+
+    // Per-instance GPU culling and level of detail of the instance batches. For each view, a compute pass keeps the instances that are in the frustum and not
+    // faded out, sorts them by level of detail into a list of indices, and writes the indirect arguments of the draws (one per batch, level and submesh).
+    class InstanceCullingManager
+    {
+        public:
+            struct View
+            {
+                FrustumPlanes planes{};
+                bool hasPlanes = false;
+                glm::vec3 eye{ 0.0f };      // the main camera, in render space : what fading and levels of detail measure from
+                float lodScale = 0.0f;      // projection[1][1] of the main camera, biased ; 0 : everything at the first level
+            };
+
+            static constexpr uint32_t kMaxLods = 3;
+
+            void Init(IRenderContext* renderer);
+
+            bool IsReady() const { return m_Ready; }
+
+            // The lower levels of detail of a mesh, made at the first call (empty : the mesh has none worth drawing). Call on the graphics thread.
+            const std::vector<std::shared_ptr<Mesh>>& LodsOf(const std::shared_ptr<Mesh>& mesh);
+
+            void BeginFrame() { ++m_Frame; }
+
+            // Culls the instance batches of `drawList` for the view `key`, once a frame : later calls with the same key reuse the result. Sets `instanceArgs` on
+            // the instanced commands of the list. To be called outside a render pass.
+            bool Prepare(const std::string& key, std::vector<DrawCommand>& drawList, const View& view);
+
+            // What the draw of `command` reads in the view `key`. False : that batch was not culled for this view.
+            bool Find(const std::string& key, const DrawCommand& command, CulledInstances& out) const;
+
+            // The indirect arguments of the view, for the occlusion culling (null : nothing culled this frame)
+            StorageBuffer* ArgsOf(const std::string& key) const;
+
+        private:
+            struct Batch
+            {
+                uint32_t firstVisible = 0;
+                uint32_t firstDraw = 0;
+                uint32_t count = 0;
+                uint32_t lods = 1;
+                uint32_t submeshes = 1;
+            };
+
+            struct ViewState
+            {
+                uint64_t frame = 0;
+                std::unordered_map<const InstanceDraw*, Batch> batches;
+                std::shared_ptr<StorageBuffer> visible;
+                std::shared_ptr<StorageBuffer> args;
+                uint32_t visibleCapacity = 0;
+                uint32_t drawCapacity = 0;
+                std::vector<uint32_t> argData;
+            };
+
+            struct LodEntry
+            {
+                std::weak_ptr<Mesh> source;
+                std::vector<std::shared_ptr<Mesh>> levels;
+            };
+
+            static constexpr uint32_t kArgsBinding = 23;
+
+            IRenderContext* m_Renderer = nullptr;
+            bool m_Ready = false;
+            uint64_t m_Frame = 1;
+
+            std::shared_ptr<ComputeShader> m_Shader;
+            std::shared_ptr<ComputePipeline> m_Pipeline;
+
+            std::unordered_map<std::string, ViewState> m_Views;
+            std::unordered_map<const Mesh*, LodEntry> m_Lods;
+    };
+}

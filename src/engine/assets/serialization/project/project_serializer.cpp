@@ -195,7 +195,8 @@ namespace Shard::Engine::Serialization{
 
                     readBool("enabled", out.enabled);
                     readUint("directionalResolution", out.directionalResolution, 256u, 8192u);
-                    readFloat("directionalDistance", out.directionalDistance, 0.0f, 100000.0f);
+                    readFloat("directionalDistance", out.distance, 0.0f, 100000.0f);
+                    readFloat("distance", out.distance, 0.0f, 100000.0f);
                     if(shadows.contains("cascadeSplits") && shadows["cascadeSplits"].is_array()){
                         out.cascadeSplits.clear();
                         for(const json& split : shadows["cascadeSplits"])
@@ -356,7 +357,7 @@ namespace Shard::Engine::Serialization{
             json out = json::object();
             out["enabled"] = shadows.enabled;
             out["directionalResolution"] = shadows.directionalResolution;
-            out["directionalDistance"] = shadows.directionalDistance;
+            out["distance"] = shadows.distance;
             out["cascadeSplits"] = shadows.cascadeSplits;
             out["cascadeColors"] = json::array();
             for(const glm::vec3& color : shadows.cascadeColors)

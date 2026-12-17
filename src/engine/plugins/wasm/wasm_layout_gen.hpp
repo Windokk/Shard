@@ -63,7 +63,7 @@ namespace Shard::Engine::Plugins::Wasm {
         { "shard.assets", "assets", 1, Permission::FsReadProject },
         { "shard.jobs", "jobs", 0, Permission::None },
         { "shard.debug", "debug", 0, Permission::None },
-        { "shard.editor", "editor", 5, Permission::Editor },
+        { "shard.editor", "editor", 6, Permission::Editor },
     };
 
     /// The native tables of the host, as the sandbox's imports call them (null where the host does not have the interface)
@@ -116,7 +116,7 @@ namespace Shard::Engine::Plugins::Wasm {
         apis.assets = static_cast<const ShardAssetsApi*>(query("shard.assets", 1));
         apis.jobs = static_cast<const ShardJobsApi*>(query("shard.jobs", 0));
         apis.debug = static_cast<const ShardDebugApi*>(query("shard.debug", 0));
-        apis.editor = static_cast<const ShardEditorApi*>(query("shard.editor", 5));
+        apis.editor = static_cast<const ShardEditorApi*>(query("shard.editor", 6));
         return apis;
     }
 
@@ -768,7 +768,7 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_clear = 56;
         }
         namespace ShardUiApi {
-            inline constexpr uint32_t kSize = 468, kAlign = 4;
+            inline constexpr uint32_t kSize = 476, kAlign = 4;
             inline constexpr uint32_t o_structSize = 0;
             inline constexpr uint32_t o_text = 4;
             inline constexpr uint32_t o_text_colored = 8;
@@ -886,6 +886,8 @@ namespace Shard::Engine::Plugins::Wasm {
             inline constexpr uint32_t o_begin_drag_drop_target = 456;
             inline constexpr uint32_t o_accept_drag_drop_payload = 460;
             inline constexpr uint32_t o_end_drag_drop_target = 464;
+            inline constexpr uint32_t o_asset_field = 468;
+            inline constexpr uint32_t o_set_keyboard_focus_here = 472;
         }
         namespace ShardGizmoApi {
             inline constexpr uint32_t kSize = 32, kAlign = 4;

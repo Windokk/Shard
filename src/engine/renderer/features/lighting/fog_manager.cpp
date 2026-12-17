@@ -98,6 +98,7 @@ namespace Shard::Engine::Rendering {
         m_MarchMaterial->SetScalarParameter("lightCount", lightCount);
         m_MarchMaterial->SetScalarParameter("dirCascadeCount", static_cast<int>(shadows.GetSettings().cascadeSplits.size() + 1));
         m_MarchMaterial->SetScalarParameter("shadowsEnabled", shadows.GetSettings().enabled ? 1 : 0);
+        m_MarchMaterial->SetScalarParameter("shadowDistance", shadows.GetSettings().distance);
         m_MarchMaterial->SetScalarParameter("noiseFrame", m_Renderer->GetNoiseFrame());
         m_MarchMaterial->SetScalarParameter("density", fog.density);
         m_MarchMaterial->SetScalarParameter("albedo", fog.albedo);

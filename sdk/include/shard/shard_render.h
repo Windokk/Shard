@@ -1,4 +1,4 @@
-/* Interface "shard.render" 1.2 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills,
+/* Interface "shard.render" 1.3 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills,
  * sprites, instances and a 2D overlay.
  *
  * The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer
@@ -208,6 +208,11 @@ typedef struct ShardInstanceBatchDesc {
     uint32_t materialCount;
     uint32_t maxInstances;
     double origin[3];
+    /* 1.3. What the vertex shader does to the instances of a batch drawn in one call ; all 0 : nothing. A host before 1.3 ignores them */
+    float windStrength;         /* metres the top of an instance sways in the wind, its lowest point staying */
+    float fadeStart;            /* distance to the camera, in metres, where an instance starts to shrink */
+    float fadeEnd;              /* where it is gone ; 0 : no fade */
+    float reserved;
 } ShardInstanceBatchDesc;
 
 /* ---- The 2D overlay ---- */

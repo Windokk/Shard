@@ -25,7 +25,7 @@ namespace Shard::Engine::Rendering {
             // `keepDepthPrepass` : something else needs the opaque scene depth (a render feature, RenderFeature::NeedsSceneDepth)
             void Update(bool keepDepthPrepass = false);
 
-            void BindSSAOTexture(std::shared_ptr<Material> material);
+            void BindSSAOTexture(const std::shared_ptr<Shader>& shader);
 
             void RefreshSamplers(IRenderContext* renderer);
 

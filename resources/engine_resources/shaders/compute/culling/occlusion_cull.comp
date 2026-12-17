@@ -25,6 +25,8 @@ layout(std430, binding = 20) readonly buffer Instances { Instance instances[]; }
 layout(std430, binding = 21) buffer State { uint state[]; };
 layout(std430, binding = 22) writeonly buffer Commands { DrawCommand commands[]; };
 
+layout(std430, binding = 23) readonly buffer InstanceArgs { uint instanceArgs[]; };     // instance_cull.comp
+
 layout(binding = 48) uniform sampler2D uHiZ;
 
 uniform mat4 viewProj;
@@ -148,7 +150,9 @@ void main()
     }
 
     commands[i].count = inst.draw.x;
-    commands[i].instanceCount = toDraw;
+    // draw.z : the instances of a batch, 1 otherwise. draw.w : when they were culled one by one, 1 + the draw that holds their number
+    uint drawn = inst.draw.w != 0u ? instanceArgs[(inst.draw.w - 1u) * 5u + 1u] : inst.draw.z;
+    commands[i].instanceCount = toDraw * drawn;
     commands[i].firstIndex = inst.draw.y;
     commands[i].baseVertex = 0;
     commands[i].baseInstance = 0u;

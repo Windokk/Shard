@@ -597,7 +597,7 @@ namespace Shard::Engine::Rendering{
                     BindMaterial(command.material, pipeline->GetSpecifications().shader);
             }
             else{
-                m_Scene->BindMaterialScene(command.material);
+                m_Scene->BindMaterialScene(command.material, pipeline->GetSpecifications().shader);
                 BindPassData(pass, command.material);
                 BindMaterial(command.material, pipeline->GetSpecifications().shader);
             }

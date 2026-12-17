@@ -36,9 +36,11 @@ namespace Shard::Engine::Rendering {
 
             static bool IsCullable(const DrawCommand& command);
 
-            bool PrepareFirstPhase(const std::string& passKey, std::vector<DrawCommand>& drawList, const glm::mat4& viewProj, const Target& target);
+            // `instanceArgs` : what the per-instance culling of this view wrote, null without it
+            bool PrepareFirstPhase(const std::string& passKey, std::vector<DrawCommand>& drawList, const glm::mat4& viewProj, const Target& target,
+                                   StorageBuffer* instanceArgs = nullptr);
 
-            void PrepareSecondPhase(const std::string& passKey, const glm::mat4& viewProj, const Target& target);
+            void PrepareSecondPhase(const std::string& passKey, const glm::mat4& viewProj, const Target& target, StorageBuffer* instanceArgs = nullptr);
 
             uint32_t GetIndirectBuffer(const std::string& passKey) const;
 
@@ -91,12 +93,13 @@ namespace Shard::Engine::Rendering {
             void EnsureCapacity(PassState& pass, uint32_t slots, bool& instancesDirty);
             void EnsureHiZ(PassState& pass, uint32_t width, uint32_t height);
             void BuildHiZ(PassState& pass, const Target& target);
-            void DispatchCull(const std::string& passKey, PassState& pass, const glm::mat4& viewProj, int phase);
+            void DispatchCull(const std::string& passKey, PassState& pass, const glm::mat4& viewProj, int phase, StorageBuffer* instanceArgs);
 
             // High on purpose, 0-15 belong to lit.frag, light culling and the probes.
             static constexpr uint32_t kInstanceBinding = 20;
             static constexpr uint32_t kStateBinding = 21;
             static constexpr uint32_t kCommandBinding = 22;
+            static constexpr uint32_t kInstanceArgsBinding = 23;
             static constexpr uint32_t kDepthUnit = 47;
             static constexpr uint32_t kHiZUnit = 48;
 

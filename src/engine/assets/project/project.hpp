@@ -88,7 +88,7 @@ namespace Shard::Engine::Projects{
 
         uint32_t directionalResolution = 2048;
 
-        float directionalDistance = 0.0f;
+        float distance = 0.0f;
 
         // The suns' shadow maps share a fixed budget of texture units in lit.frag
         static constexpr uint32_t MaxCascades = 6;

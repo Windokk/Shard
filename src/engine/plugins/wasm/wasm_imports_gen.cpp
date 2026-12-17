@@ -379,6 +379,8 @@ namespace Shard::Engine::Plugins::Wasm {
             { "ui.begin_drag_drop_target", { {  }, { I } }, false },
             { "ui.accept_drag_drop_payload", { { I, I, L, I }, { I } }, false },
             { "ui.end_drag_drop_target", { {  }, {  } }, false },
+            { "ui.asset_field", { { I, I, L, I }, { I } }, false },
+            { "ui.set_keyboard_focus_here", { {  }, {  } }, false },
             { "gizmo.line", { { I, I, I }, {  } }, false },
             { "gizmo.point", { { I, F, I }, {  } }, false },
             { "gizmo.circle", { { I, I, F, I }, {  } }, false },
@@ -2938,6 +2940,25 @@ namespace Shard::Engine::Plugins::Wasm {
                 const ShardUiApi* api = s.ui;
                 if (!api || !SHARD_HAS(api, end_drag_drop_target) || !s.Allowed(Permission::Editor)) {  return true; }
                 api->end_drag_drop_target();
+                return true;
+            });
+            imports.Add("ui.asset_field", { { I, I, L, I }, { I } }, [&s](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                const ShardUiApi* api = s.ui;
+                if (!api || !SHARD_HAS(api, asset_field) || !s.Allowed(Permission::Editor)) { r[0] = 0; return true; }
+                std::string p0; if (!ReadStr(in, a[0], p0)) return false;
+                InOutText p1(in, a[1], a[2]); if (!p1.ok) return false;
+                std::string p3; if (!ReadStr(in, a[3], p3)) return false;
+                const auto rv = api->asset_field(ToStr(p0), p1.Data(), p1.Capacity(), ToStr(p3));
+                if (!p1.Commit()) return false;
+                r[0] = uint32_t(rv);
+                return true;
+            });
+            imports.Add("ui.set_keyboard_focus_here", { {  }, {  } }, [&s](Instance& in, const uint64_t* a, uint64_t* r) -> bool {
+                (void)in; (void)a; (void)r;
+                const ShardUiApi* api = s.ui;
+                if (!api || !SHARD_HAS(api, set_keyboard_focus_here) || !s.Allowed(Permission::Editor)) {  return true; }
+                api->set_keyboard_focus_here();
                 return true;
             });
         }

@@ -109,14 +109,14 @@ The maps of each kind of light are the layers of one texture array : one for the
 | Setting | Key | Default | |
 |---|---|---|---|
 | Enable Shadows | `enabled` | on | Off, every light is unshadowed. |
+| Distance | `distance` | 0 | How far from the camera (along its view direction) shadows are drawn, in world units, for every kind of light and the fog. They fade out over the last 10 %. The camera still renders up to its own far plane. The sun's cascades are fitted to this range, and point and spot lights entirely beyond it render no shadow map. 0 follows the camera's far plane. Projects saved with `directionalDistance` are read as `distance`. |
 | **Directional** | | | |
 | Resolution | `directionalResolution` | 2048 | Side of each cascade's map. |
-| Distance | `directionalDistance` | 0 | How far from the camera the sun's shadows reach, in world units. 0 follows the camera's far plane. |
 | Cascades | `cascadeSplits`, `cascadeColors` | 3 cascades (splits 0.27, 0.54; red, green, blue) | Edited as a bar : drag a handle to move the split between two cascades, right-click it to merge them, *Split* / *Remove* add or drop one. `cascadeSplits` holds where each cascade but the last ends, as a fraction (0 to 1, ascending) of the range from the camera's near plane to *Distance* ; `cascadeColors` holds one `[r, g, b]` per cascade, shown in the Shadow Cascades debug view. 1 to 6 cascades. |
 | Stabilize Cascades | `stabilizeCascades` | on | Snaps each cascade to its texels so shadows don't shimmer when the camera moves. |
 | Caster Range | `casterRange` | 500 | How far from a cascade, towards the sun, casters are still drawn. A caster further than this casts no shadow on it. |
 | Double-sided Casters | `directionalDoubleSided` | on | Draws both faces into the sun's maps. With it off, only the faces turned away from the sun are drawn, which lets light through the edges of single-surface roofs and walls. |
-| Conservative Rasterization | `directionalConservativeRaster` | off | Draws every texel a caster touches (it costs about three times the time of a cascade on a dense level, hence off by default), so a gap thinner than a texel (the joints of a model) doesn't let a line of light through. Needs `GL_NV_conservative_raster` (OpenGL) or `VK_EXT_conservative_rasterization` (Vulkan) ; ignored on a GPU without it, and the two APIs then differ by a thin line of light. |
+| Conservative Rasterization | `directionalConservativeRaster` | off | Draws every texel a caster touches (it costs about three times the time of a cascade on a dense level, hence off by default), so a gap thinner than a texel (the joints of a model) doesn't let a line of light through. Needs `GL_NV_conservative_raster` (OpenGL) or `VK_EXT_conservative_rasterization` (Vulkan) ; ignored on a GPU without it, and the two APIs then differ by a thin line of light. Tiled surfaces (terrain) are never drawn conservatively : Vulkan would rasterize the zero-area triangles of their skirts and draw lines of shadow along the tile edges. |
 | Normal Bias | `directionalNormalBias` | 2 | Texels the lit point is moved along the normal before the lookup, more on a surface that grazes the light. |
 | Depth Bias | `directionalDepthBias` | 0.75 | Constant depth offset, in texels. |
 | Slope Bias | `directionalSlopeBias` | 1 | Scale of the receiver plane bias that follows the surface's slope across the filter. |
@@ -254,6 +254,33 @@ In the filtered path, reflections follow the normal maps and spread with the rou
 | Edge Fade | 0.1 | Fraction of the screen from its edges over which a reflection fades out. |
 
 Orthographic cameras and the studio views (material previews) have no SSR. The textures are the size of the viewport (Hi-Z, colour pyramid, results and histories : about 520 MB at 4K on Half, 130 MB at 1080p), and the `SSR Hi-Z`, `SSR Colour`, `SSR Surface`, `SSR Trace`, `SSR Reuse`, `SSR Temporal` and `SSR Resolve` GPU scopes show in the profiler.
+
+## Instance batches
+
+An instance batch (`instance_batch_create` in `shard.render`, up to 4096 instances) is one mesh drawn many times : grass, debris, props. The renderer draws each sub-mesh of a batch with **one draw call**, in every pass. The transforms sit in a storage buffer (binding 30) that the `INSTANCED` variant of the pass's vertex shader reads ; the batch is culled as a whole, against the box of all its instances, so a batch should hold instances that stand close together. On Vulkan its instances are then culled one by one (below).
+
+A vertex shader of your own does what `lit.vert` does under `#ifdef INSTANCED` (`#include "engine:common/instancing.glsl"`, then `model * InstanceMatrix()` instead of `model`). One that does not, is drawn one instance at a time.
+
+**Per-instance culling and levels of detail** (Vulkan). Before each pass, a compute shader (`compute/culling/instance_cull.comp`) keeps the instances of a batch that the view's frustum holds and that have not faded out, and sorts them by level of detail ; the draws are indirect. The camera's passes share one result, each shadow view has its own. `InstanceMatrix()` follows, so a shader of your own needs nothing more.
+
+The engine makes two lower levels of a batch's mesh the first time it is used, from 300 triangles up, skinned meshes excepted : about a quarter and a tenth of the triangles. A mesh of many small separate pieces (blades, leaf cards) keeps fewer pieces and widens them ; edges are then collapsed by the quadric error metric. A level takes over when an instance's radius on screen falls under a quarter, then 8 %, of half the screen height, measured from the main camera, shadows included.
+
+| Console variable | Default | |
+| --- | --- | --- |
+| `render.instance_culling` | true | false : every instance of a visible batch is drawn |
+| `render.instance_lod` | true | false : the full mesh at every distance |
+| `render.instance_lod_bias` | 1 | above 1 the levels switch farther away, below 1 closer |
+
+**Wind and fade** (`shard.render` 1.3). A batch may ask for both in its `ShardInstanceBatchDesc`, and every pass applies them in the vertex shader, so shadows and motion vectors follow :
+
+- `windStrength` : how far, in metres, the top of an instance sways. The lowest point of the mesh stays put and the bend grows with the square of the height. Gusts travel along a fixed horizontal direction and carry on from one batch to the next. `render.wind` scales it for the whole scene (0 to 2).
+- `fadeStart`, `fadeEnd` : the distance to the main camera where an instance starts to shrink towards its origin, and where it is gone. It needs no transparency, so it works with opaque materials.
+
+A shader of your own gets them with `InstanceWorldPosition(model, localPosition)` in place of `model * InstanceMatrix() * position`. A batch drawn one instance at a time has neither.
+
+A batch without `SHARD_OBJECT_CAST_SHADOWS` is left out of the shadow maps. One that casts and sways has them drawn again every frame : for grass, shadows cost far more than the wind itself.
+
+Two cases are still drawn one instance at a time : a batch with a translucent material, whose instances are sorted against the rest of the scene, and the OpenGL backend.
 
 ## Tiled surfaces
 

@@ -5,6 +5,7 @@
 
 #include <shard/shard_editor.h>
 
+#include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/plugin_ui.hpp"
 #include "engine/plugins/abi/c_plugin.hpp"
 #include "engine/plugins/manager.hpp"
@@ -14,7 +15,9 @@ namespace Shard::Editor::GUI {
 
     namespace {
         struct Painter {
+            // Camera relative : of a point minus `eye`. In world coordinates the floats of the product lose it far from the origin.
             glm::mat4 viewProjection{ 1.0f };
+            glm::dvec3 eye{ 0.0 };
             ImVec2 min, max;
             ImDrawList* list = nullptr;
         } gPainter;
@@ -25,6 +28,7 @@ namespace Shard::Editor::GUI {
             return IM_COL32(channel(c[0]), channel(c[1]), channel(c[2]), channel(c[3]));
         }
 
+        // `p` is relative to the camera, as for Segment
         bool Project(const glm::vec3& p, ImVec2& out)
         {
             const glm::vec4 clip = gPainter.viewProjection * glm::vec4(p, 1.0f);
@@ -47,6 +51,8 @@ namespace Shard::Editor::GUI {
         }
 
         glm::vec3 V(const float v[3]) { return glm::vec3(v[0], v[1], v[2]); }
+        // A position of a plugin, relative to the camera : shapes are built around it there, where floats are fine
+        glm::vec3 P(const float v[3]) { return glm::vec3(glm::dvec3(V(v)) - gPainter.eye); }
 
         void Circle(const glm::vec3& center, glm::vec3 normal, float radius, ImU32 color)
         {
@@ -64,24 +70,24 @@ namespace Shard::Editor::GUI {
             }
         }
 
-        void SHARD_CALL Line(const float from[3], const float to[3], const float rgba[4]) { Segment(V(from), V(to), Color(rgba)); }
+        void SHARD_CALL Line(const float from[3], const float to[3], const float rgba[4]) { Segment(P(from), P(to), Color(rgba)); }
         void SHARD_CALL Point(const float position[3], float size, const float rgba[4])
         {
             ImVec2 p;
-            if (Project(V(position), p)) gPainter.list->AddCircleFilled(p, std::fmax(size, 1.0f), Color(rgba));
+            if (Project(P(position), p)) gPainter.list->AddCircleFilled(p, std::fmax(size, 1.0f), Color(rgba));
         }
-        void SHARD_CALL CircleFn(const float center[3], const float normal[3], float radius, const float rgba[4]) { Circle(V(center), V(normal), radius, Color(rgba)); }
+        void SHARD_CALL CircleFn(const float center[3], const float normal[3], float radius, const float rgba[4]) { Circle(P(center), V(normal), radius, Color(rgba)); }
         void SHARD_CALL Sphere(const float center[3], float radius, const float rgba[4])
         {
             const ImU32 c = Color(rgba);
-            Circle(V(center), glm::vec3(1, 0, 0), radius, c);
-            Circle(V(center), glm::vec3(0, 1, 0), radius, c);
-            Circle(V(center), glm::vec3(0, 0, 1), radius, c);
+            Circle(P(center), glm::vec3(1, 0, 0), radius, c);
+            Circle(P(center), glm::vec3(0, 1, 0), radius, c);
+            Circle(P(center), glm::vec3(0, 0, 1), radius, c);
         }
         void SHARD_CALL Box(const float center[3], const float half[3], const float rgba[4])
         {
             const ImU32 c = Color(rgba);
-            const glm::vec3 m = V(center), h = V(half);
+            const glm::vec3 m = P(center), h = V(half);
             auto corner = [&](int i) { return m + glm::vec3((i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z); };
             for (int i = 0; i < 8; ++i)
                 for (int bit = 1; bit < 8; bit <<= 1)
@@ -90,9 +96,9 @@ namespace Shard::Editor::GUI {
         void SHARD_CALL Arrow(const float from[3], const float to[3], const float rgba[4])
         {
             const ImU32 c = Color(rgba);
-            Segment(V(from), V(to), c, 2.0f);
+            Segment(P(from), P(to), c, 2.0f);
             ImVec2 a, b;
-            if (!Project(V(from), a) || !Project(V(to), b)) return;
+            if (!Project(P(from), a) || !Project(P(to), b)) return;
             const float dx = a.x - b.x, dy = a.y - b.y, length = std::sqrt(dx * dx + dy * dy);
             if (length < 1.0f) return;
             const float ux = dx / length, uy = dy / length, head = std::fmin(12.0f, length * 0.5f);
@@ -102,7 +108,7 @@ namespace Shard::Editor::GUI {
         void SHARD_CALL Text(const float position[3], ShardStr text, const float rgba[4])
         {
             ImVec2 p;
-            if (Project(V(position), p) && text.data) gPainter.list->AddText(p, Color(rgba), text.data, text.data + text.size);
+            if (Project(P(position), p) && text.data) gPainter.list->AddText(p, Color(rgba), text.data, text.data + text.size);
         }
 
         ShardGizmoApi MakeGizmos()
@@ -160,19 +166,37 @@ namespace Shard::Editor::GUI {
         return ActiveViewportTool() != nullptr;
     }
 
-    void DrawPluginViewportToolButtons()
+    void DrawViewportModeSelector()
     {
         const auto tools = ViewportTools();
+        const auto active = ActiveViewportTool();
+
+        // A plugin names its tool "Sculpt" : the mode reads "Sculpt Mode"
+        const auto modeName = [](const std::string& name) {
+            const bool named = name.size() >= 4 && name.compare(name.size() - 4, 4, "Mode") == 0;
+            return named ? name : name + " Mode";
+        };
+        const std::string preview = active ? ICON_LC_PUZZLE " " + modeName(active->name) + "  " : std::string(ICON_LC_MOUSE_POINTER_2 " Select Mode  ");
+
+        // highlighted while the mouse belongs to a plugin, as the gizmo buttons show the one in use
+        if (active) ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        const bool open = ImGui::BeginCombo("##ViewportMode", preview.c_str(), ImGuiComboFlags_WidthFitPreview);
+        if (active) ImGui::PopStyleColor();
+        if (!open) {
+            if (active && !active->tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", active->tooltip.c_str());
+            return;
+        }
+
+        if (ImGui::Selectable(ICON_LC_MOUSE_POINTER_2 " Select Mode", !active)) SetActiveViewportTool(tools, nullptr);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select and move actors");
         for (const auto& tool : tools) {
-            ImGui::SameLine();
             ImGui::PushID(tool.get());
-            const bool on = tool->active;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(tool->name.c_str())) SetActiveViewportTool(tools, on ? nullptr : tool.get());
-            if (on) ImGui::PopStyleColor();
+            const std::string label = ICON_LC_PUZZLE " " + modeName(tool->name);
+            if (ImGui::Selectable(label.c_str(), tool->active)) SetActiveViewportTool(tools, tool.get());
             if (!tool->tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tool->tooltip.c_str());
             ImGui::PopID();
         }
+        ImGui::EndCombo();
     }
 
     bool RunPluginViewportTool(const ShardViewportInput& input)
@@ -181,11 +205,12 @@ namespace Shard::Editor::GUI {
         return tool && tool->input && tool->input(input);
     }
 
-    void DrawPluginViewportTool(const glm::mat4& viewProjection, const float min[2], const float max[2], const ShardViewportInput& input)
+    void DrawPluginViewportTool(const glm::mat4& viewProjection, const glm::dvec3& eye, const float min[2], const float max[2], const ShardViewportInput& input)
     {
         const auto tool = ActiveViewportTool();
         if (!tool || !tool->draw) return;
         gPainter.viewProjection = viewProjection;
+        gPainter.eye = eye;
         gPainter.min = ImVec2(min[0], min[1]);
         gPainter.max = ImVec2(max[0], max[1]);
         gPainter.list = ImGui::GetWindowDrawList();
@@ -195,19 +220,23 @@ namespace Shard::Editor::GUI {
         gPainter.list = nullptr;
     }
 
-    void DrawPluginGizmos(const glm::mat4& viewProjection, const float min[2], const float max[2],
+    void DrawPluginGizmos(const glm::mat4& projection, const std::shared_ptr<Engine::Objects::Actor>& camera, const float min[2], const float max[2],
                           const std::vector<std::shared_ptr<Engine::Objects::Actor>>& selected)
     {
         using namespace Engine::Plugins;
         const auto gizmos = PluginManager::Get().Extensions().Get<EditorGizmoItem>("editor.gizmo");
         const auto actorGizmos = PluginManager::Get().Extensions().Get<EditorActorGizmoItem>("editor.actorgizmo");
         if ((gizmos.empty() && actorGizmos.empty()) || selected.empty()) return;
-        gPainter.viewProjection = viewProjection;
+        const glm::dvec3 eye = camera->transform->GetWorldPositionD();
+        const glm::dquat rotation = camera->transform->GetWorldRotationD();
         gPainter.min = ImVec2(min[0], min[1]);
         gPainter.max = ImVec2(max[0], max[1]);
         gPainter.list = ImGui::GetWindowDrawList();
         gPainter.list->PushClipRect(gPainter.min, gPainter.max, true);
         for (const auto& actor : selected) {
+            // An actor's gizmo draws with what get_world_transform answers : coordinates of the actor's reference frame
+            gPainter.viewProjection = projection * glm::mat4_cast(glm::conjugate(actor->transform->RootToFrameRotation(rotation)));
+            gPainter.eye = glm::dvec3(actor->transform->RootToFramePosition(eye));
             const uint64_t handle = EditorActorHandle(actor);
             for (const auto& gizmo : gizmos)
                 if (gizmo->draw) gizmo->draw(&kGizmos, handle);

@@ -1,0 +1,69 @@
+#version 430 core
+
+// Keeps the instances of one batch that a view can see, sorted by level of detail : for each level a list of instance indices, and in the indirect
+// arguments of its draws the number of them. See InstanceCullingManager.
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 30) readonly buffer InstanceTransforms {   // common/instancing.glsl
+    vec4 instanceWind;
+    vec4 instanceFade;
+    mat4 instanceTransforms[];
+};
+layout(std430, binding = 31) writeonly buffer InstanceVisible { uint instanceVisible[]; };
+layout(std430, binding = 23) buffer DrawArgs { uint drawArgs[]; };     // 5 words per draw, the second one is the instance count
+
+uniform mat4 uModel;
+uniform vec4 uPlane0, uPlane1, uPlane2, uPlane3, uPlane4, uPlane5;
+uniform vec4 uEye;          // main camera, lod scale (0 : first level only)
+uniform vec4 uSphere;       // bounding sphere of the mesh : centre, radius
+uniform vec4 uLodSizes;     // projected radius under which the second, then the third level is drawn
+uniform int uCount;
+uniform int uLods;
+uniform int uSubmeshes;
+uniform int uFirstDraw;
+uniform int uFirstVisible;
+
+bool Outside(vec4 plane, vec3 centre, float radius)
+{
+    return dot(plane.xyz, centre) + plane.w < -radius;
+}
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(uCount))
+        return;
+
+    mat4 object = uModel * instanceTransforms[i];
+
+    // faded out : the vertex shader would shrink it to nothing
+    if (instanceFade.y > 0.0 && distance(uEye.xyz, object[3].xyz) >= instanceFade.y)
+        return;
+
+    vec3 centre = (object * vec4(uSphere.xyz, 1.0)).xyz;
+    float radius = uSphere.w * max(max(length(object[0].xyz), length(object[1].xyz)), length(object[2].xyz));
+    float reach = radius + instanceWind.x * 2.0;    // render.wind goes to 2
+
+    if (Outside(uPlane0, centre, reach) || Outside(uPlane1, centre, reach) || Outside(uPlane2, centre, reach) ||
+        Outside(uPlane3, centre, reach) || Outside(uPlane4, centre, reach) || Outside(uPlane5, centre, reach))
+        return;
+
+    int lod = 0;
+    if (uEye.w > 0.0 && uLods > 1)
+    {
+        // spread the switch distance from an instance to the next, so that no ring shows
+        float spread = 0.85 + 0.3 * fract(float(i) * 0.618034);
+        float size = radius * uEye.w * spread / max(distance(uEye.xyz, centre), 1e-3);
+        if (size < uLodSizes.x) lod = 1;
+        if (size < uLodSizes.y) lod = 2;
+        lod = min(lod, uLods - 1);
+    }
+
+    int draw = uFirstDraw + lod * uSubmeshes;
+    uint index = atomicAdd(drawArgs[draw * 5 + 1], 1u);
+    for (int s = 1; s < uSubmeshes; s++)
+        atomicAdd(drawArgs[(draw + s) * 5 + 1], 1u);
+
+    instanceVisible[uFirstVisible + lod * uCount + int(index)] = i;
+}

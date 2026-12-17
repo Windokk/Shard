@@ -293,7 +293,7 @@ namespace Shard::Editor::GUI{
             };
 
             bool            AllowSorting = true;
-            bool            AllowDragUnselected = false;
+            bool            AllowDragUnselected = true;
             bool            AllowBoxSelect = true;
             ImVec2 ItemSize        = ImVec2(90.0f, 138.0f);
             ImVec2 ThumbnailSize   = ImVec2(80.0f, 80.0f);

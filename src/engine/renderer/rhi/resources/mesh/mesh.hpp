@@ -49,6 +49,7 @@ namespace Shard::Engine::Rendering {
     class Mesh;
     class Pipeline;
     class VertexLayout;
+    struct InstanceDraw;
 
     // The bone matrices of a skinned object, shared by every draw command of it. The renderer packs the palettes of the frame into one GPU buffer
     // (`gpuOffset` : the first matrix of this one, set when it does) and the shaders skin the vertices from it. `revision` changes with the bones, so a
@@ -88,6 +89,12 @@ namespace Shard::Engine::Rendering {
         // Set for the tiles of a tiled surface : the draw uses the "TILED_SURFACE" variant of its shader and draws one instance of the mesh (a grid) per tile
         std::shared_ptr<const SurfaceDraw> surface;
         bool surfaceAround = false;     // the tiles of every direction (the shadow list) rather than those in the camera's frustum
+
+        // Set for an instance batch : the draw uses the "INSTANCED" variant of its shader and draws one instance per transform
+        std::shared_ptr<const InstanceDraw> instances;
+        uint16_t instanceSubmesh = 0;
+        uint8_t instanceLod = 0;        // above 0 : `mesh` is a lower level of detail, drawn only with the instances culled for it
+        int32_t instanceArgs = -1;      // the draw's slot in the indirect arguments of the view being prepared (InstanceCullingManager)
 
         glm::vec3 boundsMin = glm::vec3(0);
         glm::vec3 boundsMax = glm::vec3(0);

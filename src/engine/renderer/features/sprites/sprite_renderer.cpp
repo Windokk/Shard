@@ -1,5 +1,4 @@
 #include "sprite_renderer.hpp"
-#include "engine/renderer/frontend/render_feature.hpp"
 
 #include <algorithm>
 #include <cmath>

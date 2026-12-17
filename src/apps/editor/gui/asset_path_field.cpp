@@ -8,6 +8,7 @@
 #include "imgui/imgui.h"
 
 #include "apps/editor/gui/IconsLucide.h"
+#include "apps/editor/gui/notifications.hpp"
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/panels/asset_browser/asset_browser.hpp"
 
@@ -103,11 +104,11 @@ namespace Shard::Editor::GUI{
         }
     }
 
-    bool DrawAssetPathField(const char* id, std::string& value, const char* extensions, AssetBrowser* browser, AssetPathMode mode, const char* emptyLabel)
+    bool DrawAssetPathField(const char* id, std::string& value, const char* extensions, AssetBrowser* browser, AssetPathMode mode, const char* emptyLabel, float width)
     {
         const ImGuiStyle& style = ImGui::GetStyle();
         const float buttonSize = ImGui::GetFrameHeight();
-        const float fieldWidth = ImGui::GetContentRegionAvail().x - 3.0f * (buttonSize + style.ItemInnerSpacing.x);
+        const float fieldWidth = (width > 0.0f ? width : ImGui::GetContentRegionAvail().x) - 3.0f * (buttonSize + style.ItemInnerSpacing.x);
         const bool empty = value.empty();
         const std::string idString = id;
         const std::string popupId = "##AssetPathPicker" + idString;
@@ -134,12 +135,15 @@ namespace Shard::Editor::GUI{
             ImGui::SetTooltip("%s\nClick to pick, or drop one from the browser", empty ? "Nothing selected" : value.c_str());
 
         if(ImGui::BeginDragDropTarget()){
-            for(const std::string& dropped : DragDrop::PeekAssetDragDropPayload()){
-                if(!MatchesExtensions(dropped, extensions))
-                    continue;
+            const std::vector<std::string> payload = DragDrop::PeekAssetDragDropPayload();
+            const auto match = std::find_if(payload.begin(), payload.end(), [&](const std::string& name){ return MatchesExtensions(name, extensions); });
+            if(match != payload.end()){
                 if(!DragDrop::AcceptAssetDragDropPayload().empty())
-                    assign(ToStoredName(dropped, mode));
-                break;
+                    assign(ToStoredName(*match, mode));
+            }
+            else if(!payload.empty() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)){
+                DEBUG_WARNING(payload.front(), " : this field takes ", extensions, " assets");
+                Notifications::Error("%s : this field takes %s assets", payload.front().c_str(), extensions);
             }
             ImGui::EndDragDropTarget();
         }

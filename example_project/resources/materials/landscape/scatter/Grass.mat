@@ -1,0 +1,32 @@
+{
+    "doubleSided": false,
+    "recievesShadows": false,
+    "renderMode": "masked",
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "albedo": "textures/landscape/grass/grass_medium_01_diff_4k.jpg"
+        },
+        {
+            "metallicMap": "textures/white.png"
+        },
+        {
+            "normalMap": "textures/default_normal.png"
+        },
+        {
+            "metallic": 0.0
+        },
+        {
+            "roughness": 1.0
+        },
+        {
+            "useEnvReflections": false
+        },
+        {
+            "opacityMask": "textures/landscape/grass/grass_medium_01_alpha_4k.png"
+        },
+        {
+            "alphaCutoff": 0.5
+        }
+    ]
+}

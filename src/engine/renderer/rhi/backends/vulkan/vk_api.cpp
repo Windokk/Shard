@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/instance_draw.hpp"
 #include "engine/renderer/rhi/depth_convention.hpp"
 #include "vk_api.hpp"
 
@@ -760,6 +761,9 @@ namespace Shard::Engine::Rendering {
         if (command.surface)
             if (std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
                 pipeline = tiled;
+        if (command.instances)
+            if (std::shared_ptr<Pipeline> instanced = pipeline->GetVariant("INSTANCED"))
+                pipeline = instanced;
         std::shared_ptr<Shader> shader = pipeline->GetSpecifications().shader;
         VKShader* vkShader = static_cast<VKShader*>(shader.get());
         const uint32_t program = vkShader->Program().GetId();
@@ -829,6 +833,10 @@ namespace Shard::Engine::Rendering {
         if (command.surface)
             if (std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
                 pipeline = tiled;
+        // The transforms of an instance batch are read by the vertex shader
+        if (command.instances)
+            if (std::shared_ptr<Pipeline> instanced = pipeline->GetVariant("INSTANCED"))
+                pipeline = instanced;
 
         VKShader* vkShader = static_cast<VKShader*>(pipeline->GetSpecifications().shader.get());
         if (!vkShader || !vkShader->Program().IsValid())
@@ -906,7 +914,7 @@ namespace Shard::Engine::Rendering {
         }
         else
         {
-            m_Scene->BindMaterialScene(command.material);
+            m_Scene->BindMaterialScene(command.material, pipeline->GetSpecifications().shader);
             BindPassData(pass, command.material);
             static_cast<VKMaterial*>(command.material.get())->Bind(pipeline->GetSpecifications().shader);
         }
@@ -936,6 +944,42 @@ namespace Shard::Engine::Rendering {
             meshInstances = BindSurfaceDraw(*this, surface, around ? surface.around : surface.view, *pipelineBase->GetSpecifications().shader);
             if (meshInstances == 0)
                 return;
+        }
+
+        // An instance batch : one draw for all of it when the shader reads the transforms, one per instance when it does not
+        const InstanceDraw* instances = fullscreen ? nullptr : command.instances.get();
+        bool perInstance = false;
+        CulledInstances culled;
+        bool useCulled = false;
+        if (instances)
+        {
+            Shader& bound = *pipelineBase->GetSpecifications().shader;
+            if (instances->Count() == 0 || !instances->buffer)
+                return;
+            if (bound.GetActiveUniformsMap().count("uInstanceFirst") != 0)
+            {
+                useCulled = m_Scene && m_Scene->GetCulledInstances(command, culled);
+                if (!useCulled && command.instanceLod > 0)
+                    return;     // the first level draws every instance
+                instances->buffer->Bind(InstanceDraw::kBinding);
+                if (useCulled)
+                    culled.visible->Bind(InstanceDraw::kVisibleBinding);
+                bound.SetInt("uInstanceFirst", useCulled ? int(culled.firstVisible) : 0);
+                bound.SetBool("uInstanceCulled", useCulled);
+                if (m_Scene && bound.GetActiveUniformsMap().count("uInstanceClock") != 0)
+                {
+                    const InstanceFrame frame = m_Scene->GetInstanceFrame();
+                    bound.SetVec4("uInstanceClock", glm::vec4(frame.time, frame.previousTime, frame.windScale, 0.0f));
+                    bound.SetVec3("uInstanceEye", frame.eye);
+                }
+                meshInstances = instances->Count();
+            }
+            else
+            {
+                if (command.instanceLod > 0)
+                    return;
+                perInstance = true;
+            }
         }
 
         VKMesh* mesh = fullscreen ? nullptr : static_cast<VKMesh*>(command.mesh.get());
@@ -1051,8 +1095,10 @@ namespace Shard::Engine::Rendering {
             for (const auto& [binding, buffer] : command.material->GetStorageBuffers())
                 buffer->Bind(binding);
 
-        BindDescriptors(program, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutChanged);
+        const bool bound = BindDescriptors(program, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutChanged, fullscreen);
         m_BoundLayout = program.GetPipelineLayout();
+        if (!bound)
+            return;
 
         if (fullscreen && command.indirectArgs && command.proceduralVertexCount > 0)
         {
@@ -1092,9 +1138,31 @@ namespace Shard::Engine::Rendering {
             return;
         }
 
+        if (perInstance)
+        {
+            Shader& each = *pipelineBase->GetSpecifications().shader;
+            for (const glm::mat4& transform : instances->set->transforms)
+            {
+                each.SetMat4("model", command.modelMatrix * transform);
+                each.SetMat4("previousModel", (command.hasPreviousModel ? command.previousModelMatrix : command.modelMatrix) * transform);
+                if (BindDescriptors(program, VK_PIPELINE_BIND_POINT_GRAPHICS, false, false))
+                    vkCmdDrawIndexed(cmd, command.indexCount, 1, command.indexOffset, 0, 0);
+            }
+            // the next draw sets its matrices again
+            m_LastDraw = LastDraw{};
+            return;
+        }
+
         VKStorageBuffer* indirect = (m_IndirectBuffer != 0 && command.cullSlot >= 0) ? VKStorageBuffer::Find(m_IndirectBuffer) : nullptr;
+        uint32_t indirectSlot = uint32_t(command.cullSlot);
+        // culled instances : their number is only known to the GPU (the occlusion culling's arguments already carry it over)
+        if (!indirect && useCulled)
+        {
+            indirect = VKStorageBuffer::Find(culled.args->GetHandle());
+            indirectSlot = culled.argsSlot;
+        }
         if (indirect)
-            vkCmdDrawIndexedIndirect(cmd, indirect->GetBuffer(), VkDeviceSize(command.cullSlot) * 5 * sizeof(uint32_t), 1, 0);
+            vkCmdDrawIndexedIndirect(cmd, indirect->GetBuffer(), VkDeviceSize(indirectSlot) * 5 * sizeof(uint32_t), 1, 0);
         else
             vkCmdDrawIndexed(cmd, command.indexCount, meshInstances, command.indexOffset, 0, 0);
     }
@@ -1171,8 +1239,10 @@ namespace Shard::Engine::Rendering {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vkPipeline);
         m_BoundPipeline = VK_NULL_HANDLE;
 
-        BindDescriptors(program, VK_PIPELINE_BIND_POINT_COMPUTE, layoutChanged);
+        const bool bound = BindDescriptors(program, VK_PIPELINE_BIND_POINT_COMPUTE, layoutChanged, true);
         m_BoundLayout = program.GetPipelineLayout();
+        if (!bound)
+            return;
 
         if (indirect)
             vkCmdDispatchIndirect(cmd, indirect->GetBuffer(), VkDeviceSize(indirectOffset));
@@ -1180,7 +1250,7 @@ namespace Shard::Engine::Rendering {
             vkCmdDispatch(cmd, groups[0], groups[1], groups[2]);
     }
 
-    void VKRendererAPI::BindDescriptors(VKProgram& program, VkPipelineBindPoint bindPoint, bool layoutChanged)
+    bool VKRendererAPI::BindDescriptors(VKProgram& program, VkPipelineBindPoint bindPoint, bool layoutChanged, bool priority)
     {
         VK::Context& context = VK::Context::Get();
         VkCommandBuffer cmd = context.Cmd();
@@ -1404,8 +1474,10 @@ namespace Shard::Engine::Rendering {
         }
 
         uint32_t uniformOffset = 0;
-        if (program.FlushUniforms(uniformOffset))
+        if (program.FlushUniforms(uniformOffset, priority))
             bind(BindingSets::Uniforms, program.GetUniformSet(), 1, &uniformOffset);
+        else if (program.HasUniformBlock())
+            return false;
 
         for (const ReflectedBinding& binding : reflection.bindings)
         {
@@ -1415,6 +1487,8 @@ namespace Shard::Engine::Rendering {
                 break;
             }
         }
+
+        return true;
     }
 
 }

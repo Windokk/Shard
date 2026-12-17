@@ -1,4 +1,4 @@
-/* Interface "shard.editor" 1.5 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
+/* Interface "shard.editor" 1.6 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
  *
  * ImGui has no stable ABI, so a plugin does not draw with it : it adds a panel and draws the contents with the widgets of ShardUiApi, which
  * the editor implements with its own ImGui. The panel is a window of the editor's Window menu (hidden until the user opens it). Its draw
@@ -27,7 +27,10 @@
  * a dirty mark, Ctrl+S and close handling).
  *
  * 1.5 added to ShardEditorApi (from add_viewport_tool on) : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons,
- * wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers. */
+ * wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers.
+ *
+ * 1.6 added to ShardUiApi (asset_field, set_keyboard_focus_here) : the field the editor picks an asset with, the one of its Properties panel, and typing into
+ * a field as soon as it appears. */
 #ifndef SHARD_EDITOR_H
 #define SHARD_EDITOR_H
 
@@ -214,6 +217,15 @@ typedef struct ShardUiApi {
     int32_t (SHARD_CALL *begin_drag_drop_target)(void);
     int32_t (SHARD_CALL *accept_drag_drop_payload)(ShardStr type, void* out, uint64_t capacity, uint64_t* size);
     void    (SHARD_CALL *end_drag_drop_target)(void);
+
+    /* ---- 1.6 ---- */
+
+    /* The editor's asset field : the path of an asset in the project (`buffer`, as input_text), picked from a searchable list, dropped from the
+     * content browser, taken from its selection, shown in it or cleared. `extensions` : what it takes (".mat", ".png;.jpg"), empty = any. */
+    int32_t (SHARD_CALL *asset_field)(ShardStr label, char* buffer, uint64_t capacity, ShardStr extensions);
+
+    /* The widget drawn next takes the keyboard : to call once, the frame a field appears (renaming in place). */
+    void (SHARD_CALL *set_keyboard_focus_here)(void);
 } ShardUiApi;
 
 /* What an inspector or a gizmo draws with over the viewport (ShardGizmoFn) : lines in the world, in the units of the project, with a colour
@@ -290,8 +302,8 @@ typedef struct ShardAssetEditorDesc {
     void* user;
 } ShardAssetEditorDesc;
 
-/* Viewport tools (1.5) : a mode of the viewport where the mouse belongs to a plugin (a brush, a path drawer, a measuring tape), chosen with a toggle
- * button of the viewport's toolbar. One tool is active at a time. */
+/* Viewport tools (1.5) : a mode of the viewport where the mouse belongs to a plugin (a brush, a path drawer, a measuring tape), chosen in the mode
+ * dropdown of the viewport's toolbar, after the editor's own "Select Mode". One tool is active at a time. */
 #define SHARD_VIEWPORT_BUTTON_LEFT    1u
 #define SHARD_VIEWPORT_BUTTON_RIGHT   2u
 #define SHARD_VIEWPORT_BUTTON_MIDDLE  4u
@@ -331,13 +343,13 @@ typedef struct ShardViewportInput {
 typedef uint32_t (SHARD_CALL *ShardViewportInputFn)(void* user, const ShardViewportInput* input);
 /* After the input of the frame, to draw the tool's cursor and what it affects (the brush's circle on the ground) over the viewport with `gizmo`. */
 typedef void (SHARD_CALL *ShardViewportDrawFn)(void* user, const ShardGizmoApi* gizmo, const ShardViewportInput* input);
-/* The tool was switched on or off (by its button, by another tool, or by set_viewport_tool_active). Off also ends a stroke the tool had begun. */
+/* The tool was switched on or off (from the mode dropdown, by another tool, or by set_viewport_tool_active). Off also ends a stroke the tool had begun. */
 typedef void (SHARD_CALL *ShardViewportActiveFn)(void* user, int32_t active);
 
 typedef struct ShardViewportToolDesc {
     uint32_t structSize;
-    ShardStr name;                  /* the label of the toolbar button, unique among this plugin's tools */
-    ShardStr tooltip;               /* shown when the button is hovered, may be empty */
+    ShardStr name;                  /* the mode's name ("Sculpt" reads "Sculpt Mode"), unique among this plugin's tools */
+    ShardStr tooltip;               /* shown when the mode is hovered, may be empty */
     ShardViewportInputFn input;     /* required */
     ShardViewportDrawFn draw;       /* optional */
     ShardViewportActiveFn on_active;/* optional */
@@ -417,7 +429,7 @@ typedef struct ShardEditorApi {
      * SHARD_E_NOT_FOUND : no asset editor is registered for that extension. */
     ShardResult (SHARD_CALL *open_asset_editor)(ShardPluginCtx ctx, ShardStr path);
     /* ---- 1.5 : thread : main ---- */
-    /* A viewport tool (see ShardViewportToolDesc) : adds a toggle button to the viewport's toolbar. SHARD_E_INVALID_ARG : no name or no `input`,
+    /* A viewport tool (see ShardViewportToolDesc) : adds a mode to the viewport's mode dropdown. SHARD_E_INVALID_ARG : no name or no `input`,
      * SHARD_E_ALREADY_EXISTS : this plugin has a tool of that name. */
     ShardResult (SHARD_CALL *add_viewport_tool)(ShardPluginCtx ctx, const ShardViewportToolDesc* desc);
     /* Switches one of this plugin's tools on (the active one, if any, is switched off first) or off, as its button does. Takes effect on the next

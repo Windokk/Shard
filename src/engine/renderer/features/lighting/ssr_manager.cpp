@@ -473,12 +473,8 @@ namespace Shard::Engine::Rendering {
         m_Produced = true;
     }
 
-    void SSRManager::BindSSR(const std::shared_ptr<Material>& material, bool allowed)
+    void SSRManager::BindSSR(const std::shared_ptr<Shader>& shader, bool allowed)
     {
-        if (!material)
-            return;
-
-        std::shared_ptr<Shader> shader = material->GetShader();
         if (!shader)
             return;
 

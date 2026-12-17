@@ -150,7 +150,7 @@ namespace Shard::Engine::Rendering {
             void BeginRendering();
             void PrepareSampledImages(VKShader& shader);
 
-            void BindDescriptors(VKProgram& program, VkPipelineBindPoint bindPoint, bool layoutChanged);
+            bool BindDescriptors(VKProgram& program, VkPipelineBindPoint bindPoint, bool layoutChanged, bool priority);
             void DispatchCommon(const std::shared_ptr<ComputePipeline>& pipelineBase, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ, class VKStorageBuffer* indirect, uint32_t indirectOffset);
 
             // In target pixels, from the bottom left.

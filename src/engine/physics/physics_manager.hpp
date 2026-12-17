@@ -232,7 +232,7 @@ namespace Shard::Engine::Physics
     struct RaycastResult
     {
         bool hit = false;
-        Objects::Components::PhysicsBody* hitBody = nullptr;
+        Objects::Components::PhysicsBody* hitBody = nullptr;    // null for a body no component owns (a plugin's collider) : check it
         float hitDistance = -1.0f;
         glm::dvec3 point = glm::dvec3(0.0);
         glm::vec3 normal = glm::vec3(0.0f, 1.0f, 0.0f);

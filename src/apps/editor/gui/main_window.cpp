@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include <imgui_internal.h>
 #include "engine/renderer/rhi/depth_convention.hpp"
 #include "engine/plugins/abi/c_plugin.hpp"
 #include "engine/plugins/manager.hpp"
@@ -622,6 +623,9 @@ namespace Shard::Editor::Core{
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+        ImGui::GetCurrentContext()->TestEngineHookItems = true;     // imgui_id_check.cpp
+#endif
         Shard::Editor::GUI::InstallPluginUi(this);
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;

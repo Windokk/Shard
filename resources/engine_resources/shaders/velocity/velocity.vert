@@ -4,6 +4,7 @@ layout(location = 0) in vec3 aPos;
 
 #include "../common/skinning.glsl"
 #include "../common/tiled_surface.glsl"
+#include "../common/instancing.glsl"
 
 uniform mat4 model;
 uniform mat4 previousModel;
@@ -40,9 +41,21 @@ void main()
     localPos = previousPos = TiledSurfaceVertex(aPos).position;
 #endif
 
-    vec4 world = model * vec4(localPos, 1.0);
+    mat4 objectModel = model;
+    mat4 previousObjectModel = previousModel;
+#ifdef INSTANCED
+    objectModel = model * InstanceMatrix();
+    previousObjectModel = previousModel * InstanceMatrix();
+#endif
+    vec4 world = objectModel * vec4(localPos, 1.0);
+    vec4 previousWorld = previousObjectModel * vec4(previousPos, 1.0);
+#ifdef INSTANCED
+    // the instances do not move within their batch, but for the wind
+    world = InstanceWorldPosition(model, localPos);
+    previousWorld = InstanceWorldPosition(previousModel, previousPos, uInstanceClock.y);
+#endif
     vCurrentClip = uViewProjection * world;
-    vPreviousClip = uPrevViewProjection * (previousModel * vec4(previousPos, 1.0));
+    vPreviousClip = uPrevViewProjection * previousWorld;
 
     gl_Position = (uProjection * uView) * world;
 }

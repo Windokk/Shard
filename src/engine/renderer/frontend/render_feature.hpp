@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/render_snapshot.hpp"
 #include "engine/renderer/rhi/render_view.hpp"
 
@@ -25,11 +26,6 @@ namespace Shard::Engine::Rendering {
         uint32_t velocity = 0;
         bool historyValid = false;
     };
-
-    // The pass that draws on the scene's HDR target after the opaque geometry and before the post-process and the tonemap, with the scene's depth attached and tested.
-    // A feature puts its draw commands in it with IRenderContext::AddOrUpdateCommands({...}, {kTransparentPassName}, false) from TransparentPass, and removes them the same way.
-    // The pass draws back to front, farthest command first by the view depth of its bounds centre. Inside one command the shader orders instances.
-    inline constexpr const char* kTransparentPassName = "TransparentPass";
 
     struct TransparentContext
     {

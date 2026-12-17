@@ -7,6 +7,7 @@
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/rhi/resources/buffer/storage_buffer.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
+#include "engine/renderer/rhi/instance_draw.hpp"
 #include "engine/renderer/rhi/resources/texture/texture.hpp"
 #include "engine/renderer/rhi/shader/compute_shader.hpp"
 #include "engine/renderer/rhi/pipelines/compute_pipeline.hpp"
@@ -130,9 +131,12 @@ namespace Shard::Engine::Rendering {
         pass.hizLevels = (uint32_t)std::floor(std::log2((double)std::max(width, height))) + 1;
     }
 
-    void OcclusionCullingManager::DispatchCull(const std::string& passKey, PassState& pass, const glm::mat4& viewProj, int phase)
+    void OcclusionCullingManager::DispatchCull(const std::string& passKey, PassState& pass, const glm::mat4& viewProj, int phase, StorageBuffer* instanceArgs)
     {
         m_CullPipeline->Bind();
+
+        // read only for the draws that name a slot in it (draw.w) ; otherwise any buffer will do
+        (instanceArgs ? instanceArgs : pass.state.get())->Bind(kInstanceArgsBinding);
 
         pass.instances->Bind(kInstanceBinding);
         pass.state->Bind(kStateBinding);
@@ -165,7 +169,7 @@ namespace Shard::Engine::Rendering {
                 if (commands[slot * 5 + 1] != 0)
                 {
                     drawn++;
-                    triangles += commands[slot * 5] / 3;
+                    triangles += uint64_t(commands[slot * 5] / 3) * commands[slot * 5 + 1];
                 }
             }
 
@@ -175,7 +179,7 @@ namespace Shard::Engine::Rendering {
                 stats.cullableCommands = (uint32_t)pass.slotOf.size();
                 for (const InstanceGPU& instance : pass.cpuInstances)
                     if (instance.boundsMin.w > 0.5f)
-                        stats.trianglesCullable += instance.draw.x / 3;
+                        stats.trianglesCullable += uint64_t(instance.draw.x / 3) * instance.draw.z;
                 stats.drawnInPhase1 = drawn;
                 stats.trianglesDrawn = triangles;
             }
@@ -231,7 +235,8 @@ namespace Shard::Engine::Rendering {
         }
     }
 
-    bool OcclusionCullingManager::PrepareFirstPhase(const std::string& passKey, std::vector<DrawCommand>& drawList, const glm::mat4& viewProj, const Target& target)
+    bool OcclusionCullingManager::PrepareFirstPhase(const std::string& passKey, std::vector<DrawCommand>& drawList, const glm::mat4& viewProj, const Target& target,
+                                                    StorageBuffer* instanceArgs)
     {
         if (!m_Ready || target.width == 0 || target.height == 0 || target.depthTexture == 0)
             return false;
@@ -285,7 +290,10 @@ namespace Shard::Engine::Rendering {
             instance.model = command.modelMatrix;
             instance.boundsMin = glm::vec4(command.boundsMin, 1.0f);
             instance.boundsMax = glm::vec4(command.boundsMax, 0.0f);
-            instance.draw = glm::uvec4(command.indexCount, command.indexOffset, 0u, 0u);
+            // a lower level of detail draws nothing without the per-instance culling
+            const uint32_t instanceCount = !command.instances ? 1u : command.instanceLod > 0 ? 0u : command.instances->Count();
+            const uint32_t culledSlot = instanceArgs && command.instances && command.instanceArgs >= 0 ? uint32_t(command.instanceArgs) + 1u : 0u;
+            instance.draw = glm::uvec4(command.indexCount, command.indexOffset, instanceCount, culledSlot);
 
             if (std::memcmp(&pass.cpuInstances[slot], &instance, sizeof(InstanceGPU)) != 0)
             {
@@ -323,11 +331,12 @@ namespace Shard::Engine::Rendering {
         if (instancesDirty)
             pass.instances->SetData(pass.cpuInstances.data(), pass.capacity * (uint32_t)sizeof(InstanceGPU));
 
-        DispatchCull(passKey, pass, viewProj, 1);
+        DispatchCull(passKey, pass, viewProj, 1, instanceArgs);
         return true;
     }
 
-    void OcclusionCullingManager::PrepareSecondPhase(const std::string& passKey, const glm::mat4& viewProj, const Target& target)
+    void OcclusionCullingManager::PrepareSecondPhase(const std::string& passKey, const glm::mat4& viewProj, const Target& target,
+                                                     StorageBuffer* instanceArgs)
     {
         auto it = m_Passes.find(passKey);
         if (it == m_Passes.end())
@@ -336,7 +345,7 @@ namespace Shard::Engine::Rendering {
         PassState& pass = it->second;
 
         BuildHiZ(pass, target);
-        DispatchCull(passKey, pass, viewProj, 2);
+        DispatchCull(passKey, pass, viewProj, 2, instanceArgs);
     }
 
     const OcclusionCullingManager::PassStats* OcclusionCullingManager::GetStats(const std::string& passKey) const

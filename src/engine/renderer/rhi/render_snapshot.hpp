@@ -21,6 +21,7 @@ namespace Shard::Engine::Rendering {
 
     class Mesh;
     class Material;
+    struct InstanceSet;
     class Texture2D;
     class Framebuffer;
     class EnvironmentMap;
@@ -40,6 +41,10 @@ namespace Shard::Engine::Rendering {
         // The bone matrices of a posed skinned mesh (null : drawn as it is). A new vector with every pose, so the pointer says whether it changed.
         std::shared_ptr<const std::vector<glm::mat4>> bones;
 
+        // An instance batch : the mesh is drawn once per transform, with one draw call (worldMatrix places the batch)
+        std::shared_ptr<const InstanceSet> instances;
+
+        bool castShadows = true;    // false : left out of what the shadow maps draw
         bool staticLighting = true;
         int lightmapResolution = 0;
         int lightmapPage = -1;

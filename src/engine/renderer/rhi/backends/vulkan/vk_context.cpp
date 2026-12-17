@@ -337,10 +337,10 @@ namespace Shard::Engine::Rendering::VK {
         return true;
     }
 
-    bool Context::CreateUniformRing()
+    bool Context::AllocUniformBuffer(uint32_t bytesPerSlot, VkBuffer& buffer, VmaAllocation& allocation, uint8_t*& mapped)
     {
         VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bufferInfo.size = static_cast<VkDeviceSize>(kUniformBytesPerSlot) * kSlots + kUniformTailPadding;
+        bufferInfo.size = static_cast<VkDeviceSize>(bytesPerSlot) * kSlots + kUniformTailPadding;
         bufferInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
@@ -350,12 +350,17 @@ namespace Shard::Engine::Rendering::VK {
         allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
         VmaAllocationInfo result{};
-        if (VK_CHECK(vmaCreateBuffer(m_Allocator, &bufferInfo, &allocationInfo, &m_UniformRing, &m_UniformRingAllocation, &result)) != VK_SUCCESS)
+        if (VK_CHECK(vmaCreateBuffer(m_Allocator, &bufferInfo, &allocationInfo, &buffer, &allocation, &result)) != VK_SUCCESS)
             return false;
 
-        m_UniformRingMapped = static_cast<uint8_t*>(result.pMappedData);
-        SetObjectName(VK_OBJECT_TYPE_BUFFER, m_UniformRing, "Uniform ring");
-        if (!m_UniformRingMapped)
+        mapped = static_cast<uint8_t*>(result.pMappedData);
+        SetObjectName(VK_OBJECT_TYPE_BUFFER, buffer, "Uniform ring");
+        return mapped != nullptr;
+    }
+
+    bool Context::CreateUniformRing()
+    {
+        if (!AllocUniformBuffer(m_UniformBytesPerSlot, m_UniformRing, m_UniformRingAllocation, m_UniformRingMapped))
             return false;
 
         VkBufferCreateInfo stagingInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -559,6 +564,11 @@ namespace Shard::Engine::Rendering::VK {
     bool Context::Init(const InitInfo& info)
     {
         g_Context = this;
+
+        // A slot starts at a multiple of the size : it has to be aligned for any device (256 is the largest alignment allowed).
+        m_UniformBytesPerSlot = (info.uniformBytesPerSlot + 255u) & ~255u;
+        m_MaxUniformBytesPerSlot = std::max((info.maxUniformBytesPerSlot + 255u) & ~255u, m_UniformBytesPerSlot);
+        m_UniformFullFrame = ~0ull;
 
         if (!CreateInstanceAndDevice(info) || !CreateSlots() || !CreateUniformRing() || !CreateBindless() || !CreateDummies())
         {
@@ -941,19 +951,65 @@ namespace Shard::Engine::Rendering::VK {
         m_Slots[m_Current].setCache[key] = set;
     }
 
-    bool Context::AllocUniform(uint32_t size, uint32_t& offset, void*& mapped)
+    bool Context::GrowUniformRing(uint32_t neededBytes)
+    {
+        const uint64_t wanted = std::max<uint64_t>(static_cast<uint64_t>(m_UniformBytesPerSlot) * 2, neededBytes);
+        const uint32_t bytesPerSlot = static_cast<uint32_t>(std::min<uint64_t>(wanted, m_MaxUniformBytesPerSlot));
+        if (bytesPerSlot <= m_UniformBytesPerSlot || bytesPerSlot < neededBytes)
+            return false;
+
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = nullptr;
+        uint8_t* mapped = nullptr;
+        if (!AllocUniformBuffer(bytesPerSlot, buffer, allocation, mapped))
+        {
+            if (buffer)
+                vmaDestroyBuffer(m_Allocator, buffer, allocation);
+            // Not to be tried again on every draw.
+            m_MaxUniformBytesPerSlot = m_UniformBytesPerSlot;
+            return false;
+        }
+
+        // The commands already recorded still read the old buffer.
+        VmaAllocator allocator = m_Allocator;
+        VkBuffer oldBuffer = m_UniformRing;
+        VmaAllocation oldAllocation = m_UniformRingAllocation;
+        Defer([allocator, oldBuffer, oldAllocation] { vmaDestroyBuffer(allocator, oldBuffer, oldAllocation); });
+
+        m_UniformRing = buffer;
+        m_UniformRingAllocation = allocation;
+        m_UniformRingMapped = mapped;
+        m_UniformBytesPerSlot = bytesPerSlot;
+        m_UniformRingGeneration++;
+        DEBUG_INFO("The uniform ring grew to ", bytesPerSlot / 1024, " KiB per frame.");
+        return true;
+    }
+
+    bool Context::AllocUniform(uint32_t size, uint32_t& offset, void*& mapped, bool priority)
     {
         // A slot that has not begun its frame still holds data from 4 frames ago. BeginSlot waits for it on the first Cmd(), so call Cmd() before allocating.
         Cmd();
 
         Slot& slot = m_Slots[m_Current];
         const uint32_t align = m_Caps.uniformAlignment;
-        const uint32_t start = (slot.uniformUsed + align - 1) / align * align;
+        uint32_t start = (slot.uniformUsed + align - 1) / align * align;
 
-        if (start + size > kUniformBytesPerSlot)
-            return false;
+        const bool atMaximum = m_UniformBytesPerSlot >= m_MaxUniformBytesPerSlot;
+        const uint32_t reserve = atMaximum && !priority ? std::min(m_UniformBytesPerSlot / 8, 1024u * 1024u) : 0;
 
-        offset = m_Current * kUniformBytesPerSlot + start;
+        if (static_cast<uint64_t>(start) + size > m_UniformBytesPerSlot - reserve)
+        {
+            if (!GrowUniformRing(size))
+            {
+                if (m_UniformFullFrame != m_FrameCounter)
+                    DEBUG_ERROR("The uniform ring of the frame is full (", m_UniformBytesPerSlot / 1024, " KiB) : the draws that do not fit are skipped.");
+                m_UniformFullFrame = m_FrameCounter;
+                return false;
+            }
+            start = 0;
+        }
+
+        offset = m_Current * m_UniformBytesPerSlot + start;
         mapped = m_UniformRingMapped + offset;
         slot.uniformUsed = start + size;
         return true;

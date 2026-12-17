@@ -33,7 +33,7 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 | [`shard_audio.h`](#shard_audioh) | `shard.audio` 1.0 | sounds |
 | [`shard_collision.h`](#shard_collisionh) | `shard.collision` 1.0 | collision profiles, overlap and hit events, temporary changes and the reason two actors do or do not collide |
 | [`shard_debug.h`](#shard_debugh) | `shard.debug` 1.0 | drawing for the developer, in the world, from anywhere : a navigation mesh, the path an agent follows, a field of view, a voxel chunk's bounds, a bone, a network ghost, the node a graph is running |
-| [`shard_editor.h`](#shard_editorh) | `shard.editor` 1.5 | the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets |
+| [`shard_editor.h`](#shard_editorh) | `shard.editor` 1.6 | the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets |
 | [`shard_experimental.h`](#shard_experimentalh) | `shard.experimental.world_ecs` 0.1 | the engine's entities from the main thread, outside the systems |
 | [`shard_input.h`](#shard_inputh) | `shard.input` 1.1 | keyboard, mouse and gamepads, polled ; and the window system's events, in order |
 | [`shard_jobs.h`](#shard_jobsh) | `shard.jobs` 1.0 | the engine's worker threads, for a plugin's own work |
@@ -41,7 +41,7 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 | [`shard_physics.h`](#shard_physicsh) | `shard.physics` 1.3 | the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself |
 | [`shard_ragdoll.h`](#shard_ragdollh) | `shard.ragdoll` 1.0 | bodies joined by limited joints, made by a plugin : a character that falls, a hanging chain, a creature whose animation is driven by motors |
 | [`shard_reflect.h`](#shard_reflecth) | `shard.reflect` 1.0 | what exists in the engine and in the other plugins, described at run time ; and functions plugins offer to be called by name |
-| [`shard_render.h`](#shard_renderh) | `shard.render` 1.2 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
+| [`shard_render.h`](#shard_renderh) | `shard.render` 1.3 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
 | [`shard_scripts.h`](#shard_scriptsh) | `shard.scripts` 1.3 | scripts, the components that carry a plugin's gameplay code |
 | [`shard_time.h`](#shard_timeh) | `shard.time` 1.0 | the simulation's clock, and a fingerprint of its state |
 | [`shard_timers.h`](#shard_timersh) | `shard.timers` 1.0 | delays, repeating timers and coroutines, run by the simulation |
@@ -66,7 +66,7 @@ Changing a struct without bumping `SHARD_ABI_MINOR` is a bug : `tests/plugins/ab
 | | Value | |
 |---|---|---|
 | `SHARD_ABI_MAJOR` | `1` |  |
-| `SHARD_ABI_MINOR` | `16` |  |
+| `SHARD_ABI_MINOR` | `17` |  |
 
 Calling convention of every function pointer in the tables. Empty on `x86_64` and arm64.
 
@@ -1814,7 +1814,7 @@ void clear(void);
 
 ### shard_editor.h
 
-Interface `"shard.editor"` 1.5 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
+Interface `"shard.editor"` 1.6 : the editor's windows, menus, toolbar, inspectors and gizmos, drawn with a small set of widgets.
 
 ImGui has no stable ABI, so a plugin does not draw with it : it adds a panel and draws the contents with the widgets of `ShardUiApi`, which the editor implements with its own ImGui. The panel is a window of the editor's Window menu (hidden until the user opens it). Its draw function runs every frame while the window is open, on the editor's main thread, and may call the widgets then and only then. The same widgets draw an inspector (below a component in the Properties panel) ; `ShardGizmoApi` draws over the viewport.
 
@@ -1831,6 +1831,8 @@ Widgets that take a value change it in place and return `SHARD_TRUE` on the fram
 1.4 added to `ShardEditorApi` (from `add_drop_handler` on) : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content browser or the Properties panel), and custom asset editors (a window the editor manages for each open asset of a plugin's extension, with a dirty mark, Ctrl+S and close handling).
 
 1.5 added to `ShardEditorApi` (from `add_viewport_tool` on) : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons, wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers.
+
+1.6 added to `ShardUiApi` (`asset_field`, `set_keyboard_focus_here`) : the field the editor picks an asset with, the one of its Properties panel, and typing into a field as soon as it appears.
 
 | | Value | |
 |---|---|---|
@@ -2114,6 +2116,20 @@ int32_t accept_drag_drop_payload(ShardStr type, void* out, uint64_t capacity, ui
 void end_drag_drop_target(void);
 ```
 
+**1.6**
+
+The editor's asset field : the path of an asset in the project (`buffer`, as `input_text`), picked from a searchable list, dropped from the content browser, taken from its selection, shown in it or cleared. `extensions` : what it takes (`".mat"`, `".png;.jpg"`), empty = any.
+
+```c
+int32_t asset_field(ShardStr label, char* buffer, uint64_t capacity, ShardStr extensions);
+```
+
+The widget drawn next takes the keyboard : to call once, the frame a field appears (renaming in place).
+
+```c
+void set_keyboard_focus_here(void);
+```
+
 #### ShardGizmoApi
 
 What an inspector or a gizmo draws with over the viewport (`ShardGizmoFn`) : lines in the world, in the units of the project, with a colour r, g, b, a in 0..1. Valid during the callback only.
@@ -2256,7 +2272,7 @@ ShardAssetEditorEventFn on_save;    // optional : Ctrl+S in the window, or "Save
 void* user;
 ```
 
-Viewport tools (1.5) : a mode of the viewport where the mouse belongs to a plugin (a brush, a path drawer, a measuring tape), chosen with a toggle button of the viewport's toolbar. One tool is active at a time.
+Viewport tools (1.5) : a mode of the viewport where the mouse belongs to a plugin (a brush, a path drawer, a measuring tape), chosen in the mode dropdown of the viewport's toolbar, after the editor's own `"Select Mode"`. One tool is active at a time.
 
 | | Value | |
 |---|---|---|
@@ -2317,7 +2333,7 @@ After the input of the frame, to draw the tool's cursor and what it affects (the
 typedef void (*ShardViewportDrawFn)(void* user, const ShardGizmoApi* gizmo, const ShardViewportInput* input);
 ```
 
-The tool was switched on or off (by its button, by another tool, or by `set_viewport_tool_active`). Off also ends a stroke the tool had begun.
+The tool was switched on or off (from the mode dropdown, by another tool, or by `set_viewport_tool_active`). Off also ends a stroke the tool had begun.
 
 ```c
 typedef void (*ShardViewportActiveFn)(void* user, int32_t active);
@@ -2327,8 +2343,8 @@ typedef void (*ShardViewportActiveFn)(void* user, int32_t active);
 
 ```c
 uint32_t structSize;
-ShardStr name;    // the label of the toolbar button, unique among this plugin's tools
-ShardStr tooltip;    // shown when the button is hovered, may be empty
+ShardStr name;    // the mode's name ("Sculpt" reads "Sculpt Mode"), unique among this plugin's tools
+ShardStr tooltip;    // shown when the mode is hovered, may be empty
 ShardViewportInputFn input;    // required
 ShardViewportDrawFn draw;    // optional
 ShardViewportActiveFn on_active;    // optional
@@ -2473,7 +2489,7 @@ ShardResult open_asset_editor(ShardPluginCtx ctx, ShardStr path);
 
 **1.5 : thread : main**
 
-A viewport tool (see `ShardViewportToolDesc`) : adds a toggle button to the viewport's toolbar. `SHARD_E_INVALID_ARG` : no name or no `input`, `SHARD_E_ALREADY_EXISTS` : this plugin has a tool of that name.
+A viewport tool (see `ShardViewportToolDesc`) : adds a mode to the viewport's mode dropdown. `SHARD_E_INVALID_ARG` : no name or no `input`, `SHARD_E_ALREADY_EXISTS` : this plugin has a tool of that name.
 
 ```c
 ShardResult add_viewport_tool(ShardPluginCtx ctx, const ShardViewportToolDesc* desc);
@@ -3619,7 +3635,7 @@ ShardResult function_call(ShardPluginCtx ctx, ShardStr name, const ShardValue* a
 
 ### shard_render.h
 
-Interface `"shard.render"` 1.2 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
+Interface `"shard.render"` 1.3 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
 
 The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer RESOURCES (a mesh, a texture, a material), and RETAINED things that use them (a render object, a batch of sprites, an overlay), which the host copies into each frame's snapshot. Nothing here draws `"now"` : a call records, the frame draws. The GPU work happens on the render thread ; the plugin never waits for it, and a handle can be used at once even if its upload is not done (what is not uploaded yet is not drawn).
 
@@ -3846,6 +3862,15 @@ const ShardMaterial* materials;
 uint32_t materialCount;
 uint32_t maxInstances;
 double origin[3];
+```
+
+1.3. What the vertex shader does to the instances of a batch drawn in one call ; all 0 : nothing. A host before 1.3 ignores them
+
+```c
+float windStrength;    // metres the top of an instance sways in the wind, its lowest point staying
+float fadeStart;    // distance to the camera, in metres, where an instance starts to shrink
+float fadeEnd;    // where it is gone ; 0 : no fade
+float reserved;
 ```
 
 **The 2D overlay**
@@ -5724,6 +5749,10 @@ bool InputFloat(std::string_view label, float& value) const;
 bool InputInt(std::string_view label, int& value) const;
 /// A text box : edits `value` in place (up to 1023 bytes)
 bool InputText(std::string_view label, std::string& value) const;
+/// The editor's asset field : `value` is the path of an asset in the project, `extensions` what it takes (".mat;.png"). Picked from a list,
+/// dropped from the content browser, taken from its selection, shown in it or cleared. A text box on an editor older than 1.6.
+void SetKeyboardFocusHere() const;
+bool AssetField(std::string_view label, std::string& value, std::string_view extensions = {}) const;
 bool ColorEdit(std::string_view label, Color& color) const;
 void ProgressBar(float fraction, std::string_view overlay = {}) const;
 void PlotLines(std::string_view label, const std::vector<float>& values) const;
@@ -5925,7 +5954,7 @@ static constexpr uint32_t Ctrl = SHARD_VIEWPORT_MOD_CTRL, Shift = SHARD_VIEWPORT
 
 #### `ViewportTool`
 
-A mode of the viewport where the mouse is the plugin's : the editor adds a toggle button named `name` to the viewport's toolbar
+A mode of the viewport where the mouse is the plugin's : the editor adds `name` to the mode dropdown of the viewport's toolbar
 
 ```cpp
 std::string name;
@@ -5988,7 +6017,7 @@ bool AddAssetEditor(const std::string& extension, AssetEditor editor) const;
 bool SetAssetEditorDirty(std::string_view path, bool dirty) const;
 /// Opens (or focuses) the editor window of that asset, as a double click does. False when no asset editor handles its extension.
 bool OpenAssetEditor(std::string_view path) const;
-/// Adds a viewport tool (a brush, a path drawer) : a toggle button in the toolbar, and while it is active the mouse goes to `tool.input`
+/// Adds a viewport tool (a brush, a path drawer) : a mode in the viewport's mode dropdown, and while it is active the mouse goes to `tool.input`
 /// with a ray under the cursor. The camera keeps the right button and W A S D. False outside the editor, before 1.5, without `input`, or when this plugin has a tool of that name.
 bool AddViewportTool(ViewportTool tool) const;
 /// Switches one of this plugin's viewport tools on or off, as its button does (the change lands on the next editor frame)
@@ -7300,7 +7329,8 @@ bool SetFlags(uint32_t flags) const;
 InstanceBatch() = default;
 explicit InstanceBatch(ShardInstanceBatch handle) : Owned(handle);
 ShardInstanceBatch Handle() const;
-static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS);
+/// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade)
+static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS, float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f);
 bool Set(const Instance* instances, uint32_t count) const;
 bool Set(const std::vector<Instance>& instances) const;
 ```

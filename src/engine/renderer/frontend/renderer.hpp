@@ -20,6 +20,7 @@
 #include "engine/renderer/features/immediate/immediate_renderer.hpp"
 #include "engine/renderer/features/immediate/thumbnail_service.hpp"
 #include "engine/renderer/features/culling/occlusion_culling_manager.hpp"
+#include "engine/renderer/features/culling/instance_culling_manager.hpp"
 #include "engine/renderer/features/billboards/billboard_renderer.hpp"
 #include "engine/renderer/features/sprites/sprite_renderer.hpp"
 #include "engine/renderer/features/tiled_surface/tiled_surface_renderer.hpp"
@@ -104,7 +105,7 @@ namespace Shard::Engine::Rendering {
 bool GetCurrentView(RenderView& out) override;
 
             void BindWorldState(RendererAPI& api, std::shared_ptr<Shader> shader, glm::mat4 modelMatrix, int objectID, bool applyPassGlobals) override;
-            void BindMaterialScene(std::shared_ptr<Material> material) override;
+            void BindMaterialScene(std::shared_ptr<Material> material, const std::shared_ptr<Shader>& shader) override;
 
             void RenderImmediate(const std::shared_ptr<RenderPass>& pass, const RenderView& view) override;
 
@@ -143,6 +144,8 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<ComputeShader> CreateComputeShaderAsync(const std::string& path, const std::vector<std::string>& defines) override;
             std::shared_ptr<TiledSurface::ITiledSurface> CreateTiledSurface(const TiledSurface::TiledSurfaceDesc& desc) override { return m_TiledSurfaces.Create(desc); }
             bool IsMainView() const override { return m_ViewStack.empty(); }
+            InstanceFrame GetInstanceFrame() override { return m_InstanceFrame; }
+            bool GetCulledInstances(const DrawCommand& command, CulledInstances& out) override;
             glm::ivec2 GetViewportSize() const { return glm::ivec2(m_ViewportBuffer ? m_ViewportBuffer->GetWidth() : 0, m_ViewportBuffer ? m_ViewportBuffer->GetHeight() : 0); }
 
             void SetRenderPipeline(const std::string& name);
@@ -237,6 +240,8 @@ bool GetCurrentView(RenderView& out) override;
             void EndRenderPass();
 
             bool PrepareOcclusionCulling(const std::string& passName, const std::shared_ptr<RenderPass>& pass);
+            // Culls the instances the pass is about to draw, and names the view it reads them under (m_InstanceViewKey)
+            void PrepareInstanceCulling(const std::string& passName, const std::shared_ptr<RenderPass>& pass);
             bool HasTransmissiveCommands(const RenderPass& pass) const;
             void ExecuteTransmissivePass(const std::shared_ptr<RenderPass>& pass);
             void ExecuteOcclusionCulledPass(const std::string& passName, const std::shared_ptr<RenderPass>& pass);
@@ -288,12 +293,16 @@ bool GetCurrentView(RenderView& out) override;
                 LightmapTileHandles lightmapTileHandles{};
                 uint64_t seenInSync = 0;
                 bool moving = false;
+                bool castShadows = true;
                 std::shared_ptr<SkinPalette> skin;      // shared with its draw commands, the bones change in place
                 std::shared_ptr<const std::vector<glm::mat4>> bonesSource;
                 bool skinnedCommands = false;
+                std::shared_ptr<const InstanceDraw> instances;   // shared with its draw commands
             };
             std::unordered_map<uint64_t, SyncedMesh> m_SyncedMeshes;
             uint64_t m_SyncCount = 0;
+            InstanceFrame m_InstanceFrame;   // advanced once a frame, in SyncSceneDrawLists
+            std::chrono::steady_clock::time_point m_InstanceClockStart = std::chrono::steady_clock::now();
             uint64_t m_SyncedRoutingRevision = 0;
             Core::WorldPosition m_SyncOrigin;
             bool m_VelocityRequested = false;
@@ -357,6 +366,8 @@ bool GetCurrentView(RenderView& out) override;
             TiledSurface::TiledSurfaceRenderer m_TiledSurfaces;
             std::shared_ptr<OcclusionCullingManager> m_OcclusionCulling;
             std::atomic<bool> m_OcclusionCullingEnabled{true};
+            std::shared_ptr<InstanceCullingManager> m_InstanceCulling;
+            std::string m_InstanceViewKey;      // empty outside the passes of DrawFrame, and in pushed views : no per-instance culling
             int m_OcclusionPhase = 0;
             int m_TransmissionPhase = 0;
             uint64_t m_TransmissionHandle = 0;

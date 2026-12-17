@@ -99,6 +99,19 @@ namespace Shard {
             if (changed) value = buffer;
             return changed;
         }
+        /// The editor's asset field : `value` is the path of an asset in the project, `extensions` what it takes (".mat;.png"). Picked from a list,
+        /// dropped from the content browser, taken from its selection, shown in it or cleared. A text box on an editor older than 1.6.
+        // the widget drawn next takes the keyboard : to call once, the frame a field appears
+        void SetKeyboardFocusHere() const { if (SHARD_UI_HAS(set_keyboard_focus_here)) m_Api->set_keyboard_focus_here(); }
+        bool AssetField(std::string_view label, std::string& value, std::string_view extensions = {}) const
+        {
+            if (!SHARD_UI_HAS(asset_field)) return InputText(label, value);
+            char buffer[1024];
+            std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+            const bool changed = m_Api->asset_field(Str(label), buffer, sizeof(buffer), Str(extensions)) == SHARD_TRUE;
+            if (changed) value = buffer;
+            return changed;
+        }
         bool ColorEdit(std::string_view label, Color& color) const
         {
             float c[4] = { color.r, color.g, color.b, color.a };
@@ -385,7 +398,7 @@ namespace Shard {
         static constexpr uint32_t Ctrl = SHARD_VIEWPORT_MOD_CTRL, Shift = SHARD_VIEWPORT_MOD_SHIFT, Alt = SHARD_VIEWPORT_MOD_ALT;
     };
 
-    /// A mode of the viewport where the mouse is the plugin's : the editor adds a toggle button named `name` to the viewport's toolbar
+    /// A mode of the viewport where the mouse is the plugin's : the editor adds `name` to the mode dropdown of the viewport's toolbar
     struct ViewportTool {
         std::string name;
         std::string tooltip;
@@ -596,7 +609,7 @@ namespace Shard {
 
         // ---- shard.editor 1.5 ----
 
-        /// Adds a viewport tool (a brush, a path drawer) : a toggle button in the toolbar, and while it is active the mouse goes to `tool.input`
+        /// Adds a viewport tool (a brush, a path drawer) : a mode in the viewport's mode dropdown, and while it is active the mouse goes to `tool.input`
         /// with a ray under the cursor. The camera keeps the right button and W A S D. False outside the editor, before 1.5, without `input`, or when this plugin has a tool of that name.
         bool AddViewportTool(ViewportTool tool) const
         {

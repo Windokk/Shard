@@ -2,6 +2,7 @@
 
 #include <glm/packing.hpp>
 
+#include "engine/renderer/rhi/instance_draw.hpp"
 #include "engine/renderer/features/raytracing/bvh.hpp"
 #include "engine/core/jobs/parallel_for.hpp"
 #include "engine/world/engine.hpp"
@@ -265,7 +266,19 @@ namespace Shard::Engine::Rendering::Raytracing {
                 modelSnap.materialIndicesPerSubmesh[submeshIdx] = materialIndex;
             }
 
-            snapshot.models.push_back(std::move(modelSnap));
+            if (!proxy.instances)
+            {
+                snapshot.models.push_back(std::move(modelSnap));
+                continue;
+            }
+            // an instance batch : one model of the traced scene per instance
+            for (size_t i = 0; i < proxy.instances->transforms.size(); ++i)
+            {
+                ModelSnapshot one = modelSnap;
+                one.worldMatrix = proxy.worldMatrix * proxy.instances->transforms[i];
+                one.key = proxy.key | uint64_t(i & 0xFFFFFF);
+                snapshot.models.push_back(std::move(one));
+            }
         }
 
         return snapshot;

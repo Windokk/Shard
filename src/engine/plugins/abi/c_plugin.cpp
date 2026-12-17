@@ -453,9 +453,9 @@ namespace Shard::Engine::Plugins {
                 { SHARD_IFACE_ASSETS, 1, 1, AssetsApi() },
                 { SHARD_IFACE_REFLECT, 1, 0, ReflectApi() },
                 { SHARD_IFACE_NET, 1, 0, NetApi() },
-                { SHARD_IFACE_RENDER, 1, 2, RenderApi() },
+                { SHARD_IFACE_RENDER, 1, 3, RenderApi() },
                 { SHARD_IFACE_DEBUG, 1, 0, DebugApi() },
-                { SHARD_IFACE_EDITOR, 1, 5, EditorApi() },
+                { SHARD_IFACE_EDITOR, 1, 6, EditorApi() },
                 // Experimental: major 0, only handed out for the exact minor
                 { SHARD_IFACE_EXPERIMENTAL_WORLD_ECS, 0, 1, WorldEcsApi() },
             };

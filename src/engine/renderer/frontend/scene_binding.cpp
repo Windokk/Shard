@@ -66,6 +66,7 @@ namespace Shard::Engine::Rendering{
         {
             const Projects::ShadowSettings& shadows = m_ShadowManager->GetSettings();
             shader->SetBool("shadowsEnabled", shadows.enabled);
+            shader->SetFloat("shadowDistance", shadows.distance);
             shader->SetInt("dirShadowFilterRadius", int(shadows.directionalFilterRadius));
             shader->SetFloat("dirShadowFilterSpread", shadows.directionalFilterSpread);
             shader->SetFloat("dirShadowNormalBias", shadows.directionalNormalBias);
@@ -256,11 +257,12 @@ namespace Shard::Engine::Rendering{
         }
     }
 
-    void Renderer::BindMaterialScene(std::shared_ptr<Material> material)
+    void Renderer::BindMaterialScene(std::shared_ptr<Material> material, const std::shared_ptr<Shader>& shader)
     {
         if(material->GetRecieveShadows())
             GetShadowManager()->BindShadowMaps(material);
-        GetSSAOManager()->BindSSAOTexture(material);
+        // on the shader of the draw : the material's own, or one of its variants (skinned, instanced, tiled)
+        GetSSAOManager()->BindSSAOTexture(shader);
 
         bool screenSpaceView = true;
         if (HasViewOverride())
@@ -269,6 +271,6 @@ namespace Shard::Engine::Rendering{
             if (GetCurrentView(currentView))
                 screenSpaceView = currentView.lighting != ViewLighting::Studio;
         }
-        GetSSRManager()->BindSSR(material, screenSpaceView);
+        GetSSRManager()->BindSSR(shader, screenSpaceView);
     }
 }

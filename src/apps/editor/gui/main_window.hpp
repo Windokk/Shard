@@ -81,6 +81,8 @@ namespace Shard::Editor::Core {
             return selectedActors.empty() ? nullptr : selectedActors.back();
         }
 
+        GUI::AssetBrowser* GetAssetBrowser() const { return assetBrowser; }
+
         const std::vector<std::shared_ptr<Engine::Objects::Actor>>& GetSelectedActors() const {
             return selectedActors;
         }

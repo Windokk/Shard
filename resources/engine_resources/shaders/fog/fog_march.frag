@@ -28,6 +28,7 @@ uniform float dirCascadeSplits[NUM_CASCADES];
 uniform int dirCascadeCount;
 uniform mat4 spotLightSpaceMatrices[MAX_SPOT_LIGHTS];
 uniform int shadowsEnabled;
+uniform float shadowDistance;
 
 uniform int lightCount;
 uniform int noiseFrame;
@@ -83,13 +84,21 @@ float SpotVisibility(int slot, vec3 p)
     return proj.z - 0.0005 <= textureLod(spotShadowMapArray, vec3(proj.xy, float(slot)), 0.0).r ? 1.0 : 0.0;
 }
 
+float ShadowRangeWeight(vec3 p)
+{
+    if (shadowDistance <= 0.0)
+        return 1.0;
+    return 1.0 - smoothstep(0.9 * shadowDistance, shadowDistance, abs((viewMatrix * vec4(p, 1.0)).z));
+}
+
 vec3 InScatter(vec3 p, vec3 rayDir)
 {
     vec3 radiance = ambient;
+    float shadowWeight = shadowsEnabled != 0 ? ShadowRangeWeight(p) : 0.0;
 
     for (int i = 0; i < lightCount; ++i) {
         Light l = lights[i];
-        bool shadowed = shadowsEnabled != 0 && l.castShadow == 1 && l.shadowIndex >= 0;
+        bool shadowed = shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0;
         vec3 L;
         float attenuation = 1.0;
         float visibility = 1.0;
@@ -97,7 +106,7 @@ vec3 InScatter(vec3 p, vec3 rayDir)
         if (l.type == 0) {
             L = -normalize(l.direction.xyz);
             if (shadowed)
-                visibility = SunVisibility(l.shadowIndex, p);
+                visibility = mix(1.0, SunVisibility(l.shadowIndex, p), shadowWeight);
         } else {
             vec3 toLight = l.position.xyz - p;
             float dist = length(toLight);
@@ -113,7 +122,7 @@ vec3 InScatter(vec3 p, vec3 rayDir)
                 float cosTheta = dot(L, normalize(-l.direction.xyz));
                 attenuation *= clamp((cosTheta - l.outerCutoff) / (l.innerCutoff - l.outerCutoff), 0.0, 1.0);
                 if (shadowed && attenuation > 0.0)
-                    visibility = SpotVisibility(l.shadowIndex, p);
+                    visibility = mix(1.0, SpotVisibility(l.shadowIndex, p), shadowWeight);
             }
         }
 

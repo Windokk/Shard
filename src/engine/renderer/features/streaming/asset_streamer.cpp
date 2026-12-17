@@ -1,3 +1,4 @@
+#include "engine/renderer/rhi/instance_draw.hpp"
 #include "engine/renderer/features/streaming/asset_streamer.hpp"
 
 #include <algorithm>
@@ -190,7 +191,9 @@ namespace Shard::Engine::Rendering {
                 continue;
 
             glm::vec3 min, max;
-            WorldBounds(proxy.worldMatrix, proxy.mesh->GetBoundsMin(), proxy.mesh->GetBoundsMax(), min, max);
+            // an instance batch : the box of all its instances
+            WorldBounds(proxy.worldMatrix, proxy.instances ? proxy.instances->boundsMin : proxy.mesh->GetBoundsMin(),
+                        proxy.instances ? proxy.instances->boundsMax : proxy.mesh->GetBoundsMax(), min, max);
             const float distance = hasCamera ? glm::length(glm::max(glm::max(min - scene.camera.position, scene.camera.position - max), glm::vec3(0.0f))) : 0.0f;
             const bool visible = !hasCamera || AABBInFrustum(planes, min, max);
 
@@ -205,7 +208,8 @@ namespace Shard::Engine::Rendering {
             if (byHandle.empty() || proxy.materials.empty())
                 continue;
 
-            const float scale = std::max({ glm::length(glm::vec3(proxy.worldMatrix[0])), glm::length(glm::vec3(proxy.worldMatrix[1])), glm::length(glm::vec3(proxy.worldMatrix[2])), 1e-6f });
+            const float scale = std::max({ glm::length(glm::vec3(proxy.worldMatrix[0])), glm::length(glm::vec3(proxy.worldMatrix[1])), glm::length(glm::vec3(proxy.worldMatrix[2])), 1e-6f }) *
+                                (proxy.instances ? proxy.instances->maxScale : 1.0f);
 
             for (const SubMesh& submesh : proxy.mesh->GetSubMeshes())
             {
@@ -214,7 +218,10 @@ namespace Shard::Engine::Rendering {
                     continue;
 
                 glm::vec3 subMin, subMax;
-                WorldBounds(proxy.worldMatrix, submesh.boundsMin, submesh.boundsMax, subMin, subMax);
+                if (proxy.instances)
+                    subMin = min, subMax = max;
+                else
+                    WorldBounds(proxy.worldMatrix, submesh.boundsMin, submesh.boundsMax, subMin, subMax);
                 const float subDistance = hasCamera ? glm::length(glm::max(glm::max(subMin - scene.camera.position, scene.camera.position - subMax), glm::vec3(0.0f))) : 0.0f;
                 const bool subVisible = !hasCamera || AABBInFrustum(planes, subMin, subMax);
                 const float ppm = hasCamera ? PixelsPerMeter(scene.camera, height, subDistance) : 1e9f;

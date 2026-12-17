@@ -6,7 +6,7 @@ add_executable(ShardHeadless
 target_compile_definitions(ShardHeadless PRIVATE BUILD_ENGINE BUILD_GAME)
 
 target_include_directories(ShardHeadless PRIVATE
-  ${CMAKE_SOURCE_DIR}/src/
+  ${Shard_SOURCE_DIR}/src/
 )
 
 target_link_libraries(ShardHeadless PRIVATE Engine)

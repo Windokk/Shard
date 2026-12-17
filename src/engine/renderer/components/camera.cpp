@@ -93,6 +93,7 @@ namespace Shard::Engine::Objects::Components {
         std::shared_ptr<Transform> tr = parent->transform;
 
         glm::vec3 position = tr->GetWorldPosition();
+        eye = position;
 
         glm::mat4 rot = glm::mat4_cast(tr->GetWorldRotationQuat());
         glm::mat4 trans = glm::translate(glm::mat4(1.0f), position);
@@ -120,7 +121,10 @@ namespace Shard::Engine::Objects::Components {
     void Camera::ScreenRay(float x, float y, glm::vec3& origin, glm::vec3& direction) const
     {
         const glm::vec2 ndc((2.0f * x) / float(std::max(width, 1)) - 1.0f, 1.0f - (2.0f * y) / float(std::max(height, 1)));
-        const glm::mat4 inverse = glm::inverse(projection * view);
+        // Unprojected around the camera, then moved there : in world space the two points would round to the same float far from the origin
+        glm::mat4 rotationView = view;
+        rotationView[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        const glm::mat4 inverse = glm::inverse(projection * rotationView);
 
         // Two points of the pixel's ray : on the near plane, and further. Not the far plane, which may be infinitely far.
         const glm::vec4 nearPoint = inverse * glm::vec4(ndc, Rendering::Depth::kViewNear, 1.0f);
@@ -128,6 +132,7 @@ namespace Shard::Engine::Objects::Components {
         origin = glm::vec3(nearPoint) / nearPoint.w;
         const glm::vec3 along = glm::vec3(further) / further.w - origin;
         direction = glm::dot(along, along) > 0.0f ? glm::normalize(along) : glm::vec3(0.0f, 0.0f, -1.0f);
+        origin += eye;
     }
 
     glm::mat4 Camera::GetGizmoProjection() const

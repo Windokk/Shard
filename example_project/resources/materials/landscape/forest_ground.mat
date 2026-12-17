@@ -1,0 +1,29 @@
+{
+    "doubleSided": false,
+    "recievesShadows": true,
+    "renderMode": "opaque",
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "albedo": "textures/landscape/forest_ground_06_4k/textures/forest_ground_06_diff_4k.jpg"
+        },
+        {
+            "normalMap": "textures/landscape/forest_ground_06_4k/textures/forest_ground_06_nor_gl_4k.jpg"
+        },
+        {
+            "metallic": 0.0
+        },
+        {
+            "roughness": 1.0
+        },
+        {
+            "useEnvReflections": false
+        },
+        {
+            "roughnessMap": "textures/landscape/forest_ground_06_4k/textures/forest_ground_06_rough_4k.jpg"
+        },
+        {
+            "aoMap": "textures/landscape/forest_ground_06_4k/textures/forest_ground_06_ao_4k.jpg"
+        }
+    ]
+}

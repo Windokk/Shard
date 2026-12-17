@@ -8,6 +8,7 @@ out vec2 geomTexCoord;
 
 #include "../common/skinning.glsl"
 #include "../common/tiled_surface.glsl"
+#include "../common/instancing.glsl"
 
 uniform mat4 model;
 
@@ -27,5 +28,12 @@ void main() {
     geomTexCoord = tiled.texCoord;
 #endif
 #endif
-    gl_Position = model * vec4(localPos, 1.0);
+    mat4 objectModel = model;
+#ifdef INSTANCED
+    objectModel = model * InstanceMatrix();
+#endif
+    gl_Position = objectModel * vec4(localPos, 1.0);
+#ifdef INSTANCED
+    gl_Position = InstanceWorldPosition(model, localPos);
+#endif
 }

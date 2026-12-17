@@ -24,6 +24,8 @@
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/resources/framebuffer/framebuffer.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
+#include "engine/renderer/rhi/instance_draw.hpp"
+#include "engine/renderer/rhi/renderer_api.hpp"
 #include "engine/renderer/rhi/resources/texture/texture.hpp"
 #include "engine/world/actor.hpp"
 #include "engine/world/engine.hpp"
@@ -114,9 +116,13 @@ namespace Shard::Engine::Plugins::CAbi {
             std::vector<ShardMaterial> materials;
             uint32_t flags = 0;
             double origin[3] = {};
+            float windStrength = 0, fadeStart = 0, fadeEnd = 0;
             std::vector<ShardInstance> instances;
             uint32_t maxInstances = 0;
             int componentBase = 0;
+            // the instances as the renderer takes them, made again when they or the mesh's bounds change
+            std::shared_ptr<const InstanceSet> set;
+            glm::vec3 setMeshMin = glm::vec3(0), setMeshMax = glm::vec3(0);
         };
 
         struct SpriteBatchRec {
@@ -922,7 +928,12 @@ namespace Shard::Engine::Plugins::CAbi {
                 rec->materials.assign(desc->materials, desc->materials + desc->materialCount);
                 rec->flags = desc->flags;
                 rec->maxInstances = std::min<uint32_t>(desc->maxInstances, uint32_t(kMaxInstancesPerBatch));
-                if (desc->structSize >= sizeof(ShardInstanceBatchDesc)) std::memcpy(rec->origin, desc->origin, sizeof(rec->origin));
+                if (desc->structSize >= offsetof(ShardInstanceBatchDesc, windStrength)) std::memcpy(rec->origin, desc->origin, sizeof(rec->origin));
+                if (desc->structSize >= sizeof(ShardInstanceBatchDesc)) {
+                    rec->windStrength = std::isfinite(desc->windStrength) ? std::max(desc->windStrength, 0.f) : 0.f;
+                    rec->fadeEnd = std::isfinite(desc->fadeEnd) ? std::max(desc->fadeEnd, 0.f) : 0.f;
+                    rec->fadeStart = std::isfinite(desc->fadeStart) ? std::clamp(desc->fadeStart, 0.f, rec->fadeEnd) : 0.f;
+                }
                 rec->componentBase = gNextComponentId.fetch_add(int(kMaxInstancesPerBatch));
                 *out = gInstanceBatches.Add(PluginOwner(handle), rec);
                 return SHARD_OK;
@@ -937,6 +948,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 if (!r) return SHARD_E_STALE_HANDLE;
                 std::lock_guard<std::mutex> lock(r->mutex);
                 r->instances.assign(instances, instances + std::min(count, r->maxInstances));
+                r->set.reset();
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
         }
@@ -1136,21 +1148,82 @@ namespace Shard::Engine::Plugins::CAbi {
             if (!mesh) return;
             std::vector<std::shared_ptr<Material>> materials = MaterialsOf(owner, batch.materials, meshRec->slots);
             std::lock_guard<std::mutex> lock(batch.mutex);
-            for (size_t i = 0; i < batch.instances.size(); ++i) {
-                const ShardInstance& inst = batch.instances[i];
+            if (batch.instances.empty()) return;
+
+            const auto local = [](const ShardInstance& inst, const Core::WorldPosition& from, const glm::dvec3& origin) {
                 ShardRenderTransform t{};
                 for (int k = 0; k < 3; ++k) { t.position[k] = double(inst.position[k]); t.scale[k] = inst.scale[k]; }
                 for (int k = 0; k < 4; ++k) t.rotation[k] = inst.rotation[k];
-                MeshProxy proxy;
-                proxy.key = (uint64_t(kInstanceWorld) << 48) | ((handle & 0xFFFFFFull) << 24) | uint64_t(i & 0xFFFFFF);
-                proxy.componentId = batch.componentBase + int(i);
-                proxy.mesh = mesh;
-                proxy.materials = materials;
-                proxy.worldMatrix = WorldMatrix(t, next.renderOrigin, glm::dvec3(batch.origin[0], batch.origin[1], batch.origin[2]));
-                proxy.staticLighting = false;
-                proxy.lightmapPage = -1;
-                next.meshes.push_back(std::move(proxy));
+                return WorldMatrix(t, from, origin);
+            };
+            const glm::dvec3 origin(batch.origin[0], batch.origin[1], batch.origin[2]);
+
+            // Translucent instances are sorted against the rest of the scene one by one ; OpenGL has no instanced variant of the shaders
+            const bool separate = RendererAPI::Current()->GetAPI() == RendererAPI::API::OpenGL ||
+                std::any_of(materials.begin(), materials.end(), [](const std::shared_ptr<Material>& m) { return m && m->GetOpacity() == Opacity::Translucent; });
+            if (separate) {
+                for (size_t i = 0; i < batch.instances.size(); ++i) {
+                    MeshProxy proxy;
+                    proxy.key = (uint64_t(kInstanceWorld) << 48) | ((handle & 0xFFFFFFull) << 24) | uint64_t(i & 0xFFFFFF);
+                    proxy.componentId = batch.componentBase + int(i);
+                    proxy.mesh = mesh;
+                    proxy.materials = materials;
+                    proxy.worldMatrix = local(batch.instances[i], next.renderOrigin, origin);
+                    proxy.castShadows = (batch.flags & SHARD_OBJECT_CAST_SHADOWS) != 0;
+                    proxy.staticLighting = false;
+                    proxy.lightmapPage = -1;
+                    next.meshes.push_back(std::move(proxy));
+                }
+                return;
             }
+
+            const glm::vec3 lo = mesh->GetBoundsMin(), hi = mesh->GetBoundsMax();
+            if (!batch.set || batch.setMeshMin != lo || batch.setMeshMax != hi) {
+                auto set = std::make_shared<InstanceSet>();
+                set->transforms.reserve(batch.instances.size());
+                set->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+                set->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+                set->maxScale = 0.f;
+                const glm::vec3 centre = (lo + hi) * 0.5f, extent = (hi - lo) * 0.5f;
+                for (const ShardInstance& inst : batch.instances) {
+                    const glm::mat4 m = local(inst, Core::WorldPosition(), glm::dvec3(0.0));
+                    const glm::vec3 at = glm::vec3(m * glm::vec4(centre, 1.f));
+                    const glm::vec3 half = glm::abs(glm::vec3(m[0])) * extent.x + glm::abs(glm::vec3(m[1])) * extent.y + glm::abs(glm::vec3(m[2])) * extent.z;
+                    set->boundsMin = glm::min(set->boundsMin, at - half);
+                    set->boundsMax = glm::max(set->boundsMax, at + half);
+                    set->maxScale = std::max({ set->maxScale, std::abs(inst.scale[0]), std::abs(inst.scale[1]), std::abs(inst.scale[2]) });
+                    set->transforms.push_back(m);
+                }
+                if (batch.windStrength > 0.f) {
+                    // where the batch stands in the gusts, kept in double : the wave goes on from one batch to the next (instancing.glsl)
+                    const double place = std::fmod((origin.x * 0.928 + origin.z * 0.371) * 0.35, 6.283185307179586);
+                    set->motion.wind = glm::vec4(batch.windStrength, lo.y, 1.f / std::max(hi.y - lo.y, 1e-4f), float(place));
+                    const glm::vec3 reach(batch.windStrength * 2.f);    // render.wind goes to 2
+                    set->boundsMin -= reach;
+                    set->boundsMax += reach;
+                }
+                if (batch.fadeEnd > 0.f)
+                    // smoothstep wants two different edges
+                    set->motion.fade = glm::vec4(std::min(batch.fadeStart, batch.fadeEnd * 0.999f), batch.fadeEnd, 0.f, 0.f);
+                batch.set = std::move(set);
+                batch.setMeshMin = lo;
+                batch.setMeshMax = hi;
+            }
+
+            MeshProxy proxy;
+            proxy.key = (uint64_t(kInstanceWorld) << 48) | ((handle & 0xFFFFFFull) << 24);
+            proxy.componentId = batch.componentBase;
+            proxy.mesh = mesh;
+            proxy.materials = materials;
+            ShardInstance here{};
+            here.rotation[3] = 1.f;
+            here.scale[0] = here.scale[1] = here.scale[2] = 1.f;
+            proxy.worldMatrix = local(here, next.renderOrigin, origin);
+            proxy.instances = batch.set;
+            proxy.castShadows = (batch.flags & SHARD_OBJECT_CAST_SHADOWS) != 0;
+            proxy.staticLighting = false;
+            proxy.lightmapPage = -1;
+            next.meshes.push_back(std::move(proxy));
         });
 
         gObjects.ForEachAll([&](uint64_t handle, ObjectRec& object, PluginOwner owner) {

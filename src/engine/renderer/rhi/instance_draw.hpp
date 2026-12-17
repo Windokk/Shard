@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+namespace Shard::Engine::Rendering {
+
+    class StorageBuffer;
+
+    // How the instances of a batch move in their vertex shader, the same in every pass. As shaders/common/instancing.glsl declares it, ahead of the transforms.
+    struct InstanceMotion {
+        glm::vec4 wind{ 0.0f };     // sway of the top in metres, the lowest point of the mesh, 1 / its height, the batch's place in the gusts (radians)
+        glm::vec4 fade{ 0.0f };     // the distance to the camera where an instance starts to shrink, the one where it is gone (0 : no fade)
+    };
+
+    // What changes from a frame to the next for every instance batch
+    struct InstanceFrame {
+        float time = 0.0f;          // seconds, what the wind follows
+        float previousTime = 0.0f;  // at the frame before, for the motion vectors
+        float windScale = 1.0f;     // render.wind
+        glm::vec3 eye{ 0.0f };      // the main camera, relative to the render origin : what the fade is measured from, shadows included
+    };
+
+    // The transforms of an instance batch : a mesh drawn many times with one draw call. They are relative to the batch's origin, which is the model matrix of
+    // the draw, so a change of render origin leaves them alone. Never changes once made : new instances are a new set.
+    struct InstanceSet {
+        std::vector<glm::mat4> transforms;
+        glm::vec3 boundsMin{ 0.0f };    // of every instance, in the batch's space : what culling tests
+        glm::vec3 boundsMax{ 0.0f };
+        float maxScale = 1.0f;
+        InstanceMotion motion;          // the bounds hold the sway
+    };
+
+    // What a draw command needs to draw a set : the "INSTANCED" variant of the pass's vertex shader reads the transforms from `buffer`
+    // (shaders/common/instancing.glsl). A shader without that support is drawn once per instance instead.
+    struct InstanceDraw {
+        static constexpr uint32_t kBinding = 30;           // instancing.glsl
+        static constexpr uint32_t kVisibleBinding = 31;    // instancing.glsl : the indices of the instances a view draws
+
+        std::shared_ptr<const InstanceSet> set;
+        std::shared_ptr<StorageBuffer> buffer;
+        uint64_t serial = 0;            // says to the passes that cache their output that the instances changed
+
+        // for the per-instance culling (features/culling/instance_culling_manager.hpp)
+        glm::vec4 sphere{ 0.0f };       // bounding sphere of the mesh : centre, radius
+        uint32_t lodCount = 1;          // levels of detail of the mesh that have draw commands
+        uint32_t submeshCount = 1;
+
+        uint32_t Count() const { return set ? uint32_t(set->transforms.size()) : 0u; }
+    };
+
+    // The instances of a batch that one view draws, for one level of detail of one submesh
+    struct CulledInstances {
+        StorageBuffer* visible = nullptr;   // indices into the batch's transforms
+        StorageBuffer* args = nullptr;      // indirect arguments, 5 words per draw
+        uint32_t firstVisible = 0;
+        uint32_t argsSlot = 0;
+    };
+}

@@ -48,6 +48,11 @@ namespace Shard::Engine::Rendering
         PipelineSpecifications specs = m_Specifications;
         specs.shader = shader;
 
+        // Tiled surfaces never rasterize conservatively : their skirts are seen edge-on by a sun aligned with a tile edge, and Vulkan then draws those
+        // zero-area triangles with an extrapolated depth, which shadows the ground along the edge. A terrain has no sub-texel gap to close either way.
+        if (define == "TILED_SURFACE")
+            specs.conservativeRaster = false;
+
         std::shared_ptr<Pipeline>& variant = m_Variants[define];
         if (!variant)
             variant = Create(specs);

@@ -130,3 +130,27 @@ TEST_F(CameraTest, ScreenRayIsFiniteWithAnInfiniteFarPlane) {
     EXPECT_GT(corner.y, 0.0f);   // the top of the screen looks up
     EXPECT_LT(corner.x, 0.0f);
 }
+
+// A planet's surface is thousands of kilometres from the world's origin, where a float steps by half a metre : far more than the near plane
+TEST_F(CameraTest, ScreenRayKeepsItsDirectionFarFromTheOrigin) {
+    camera->Init(1280, 720, 0.1f, 100.0f, 60.0f, false, 10.0f);
+    const glm::quat rotation = glm::angleAxis(glm::radians(40.0f), glm::vec3(0, 1, 0)) * glm::angleAxis(glm::radians(-30.0f), glm::vec3(1, 0, 0));
+    actor->transform->SetRotation(rotation);
+    camera->UpdateMatrix();
+
+    glm::vec3 origin, centre, corner;
+    camera->ScreenRay(640.0f, 360.0f, origin, centre);
+    camera->ScreenRay(100.0f, 50.0f, origin, corner);
+
+    const glm::vec3 eye(6'371'000.0f, 1'234'567.0f, -4'000'000.0f);
+    actor->transform->SetPosition(eye);
+    camera->UpdateMatrix();
+
+    glm::vec3 farCentre, farCorner;
+    camera->ScreenRay(640.0f, 360.0f, origin, farCentre);
+    camera->ScreenRay(100.0f, 50.0f, origin, farCorner);
+
+    EXPECT_LT(glm::length(farCentre - centre), 1e-5f);
+    EXPECT_LT(glm::length(farCorner - corner), 1e-5f);
+    EXPECT_LT(glm::length(origin - eye), 1.0f);
+}

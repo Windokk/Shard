@@ -17,7 +17,7 @@ endif()
 
 # -DOUTPUT_DIR=<dir> keeps the executables and libraries of a second build tree (another checkout state, a side session) out of build/
 if(NOT OUTPUT_DIR)
-    set(OUTPUT_DIR "${CMAKE_SOURCE_DIR}/build")
+    set(OUTPUT_DIR "${Shard_SOURCE_DIR}/build")
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}")
@@ -32,16 +32,16 @@ foreach(OUTPUTCONFIG Debug Release RelWithDebInfo MinSizeRel)
     set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${OUTPUTCONFIG} "${OUTPUT_DIR}")
 endforeach()
 
-configure_file(${CMAKE_SOURCE_DIR}/src/config.h.in config.h)
+configure_file(${Shard_SOURCE_DIR}/src/config.h.in ${CMAKE_BINARY_DIR}/config.h)
 
 include_directories(${CMAKE_BINARY_DIR})
 
-include(${CMAKE_SOURCE_DIR}/cmake/ShardWarnings.cmake)
-include(${CMAKE_SOURCE_DIR}/cmake/ShardPlugin.cmake)
+include(${Shard_SOURCE_DIR}/cmake/ShardWarnings.cmake)
+include(${Shard_SOURCE_DIR}/cmake/ShardPlugin.cmake)
 
 add_subdirectory(submodules/freetype SYSTEM)
 
-include(${CMAKE_SOURCE_DIR}/cmake/ShardWasmtime.cmake)
+include(${Shard_SOURCE_DIR}/cmake/ShardWasmtime.cmake)
 
 set(SDL_SHARED ON CACHE BOOL "" FORCE)
 set(SDL_STATIC OFF CACHE BOOL "" FORCE)
@@ -64,7 +64,7 @@ set(ENABLE_PCH OFF CACHE BOOL "" FORCE)
 set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
 add_subdirectory(submodules/glslang EXCLUDE_FROM_ALL SYSTEM)
 
-set(VK_BOOTSTRAP_VULKAN_HEADER_DIR "${CMAKE_SOURCE_DIR}/submodules/Vulkan-Headers/include" CACHE FILEPATH "" FORCE)
+set(VK_BOOTSTRAP_VULKAN_HEADER_DIR "${Shard_SOURCE_DIR}/submodules/Vulkan-Headers/include" CACHE FILEPATH "" FORCE)
 set(VK_BOOTSTRAP_TEST OFF CACHE BOOL "" FORCE)
 set(VK_BOOTSTRAP_INSTALL OFF CACHE BOOL "" FORCE)
 set(VK_BOOTSTRAP_DISABLE_WARNINGS ON CACHE BOOL "" FORCE)
@@ -92,13 +92,13 @@ set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
 add_subdirectory(submodules/jolt/Build SYSTEM)
 
 file(GLOB COACD_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/submodules/coacd/src/*.cpp"
-    "${CMAKE_SOURCE_DIR}/submodules/coacd/src/btConvexHull/*.cpp"
-    "${CMAKE_SOURCE_DIR}/submodules/coacd/src/quickhull/*.cpp")
+    "${Shard_SOURCE_DIR}/submodules/coacd/src/*.cpp"
+    "${Shard_SOURCE_DIR}/submodules/coacd/src/btConvexHull/*.cpp"
+    "${Shard_SOURCE_DIR}/submodules/coacd/src/quickhull/*.cpp")
 list(FILTER COACD_SOURCES EXCLUDE REGEX ".*preprocess.*")
-add_library(CoACD STATIC ${COACD_SOURCES} "${CMAKE_SOURCE_DIR}/submodules/coacd/public/coacd.cpp")
-target_include_directories(CoACD PUBLIC "${CMAKE_SOURCE_DIR}/submodules/coacd/public")
-target_include_directories(CoACD PRIVATE "${CMAKE_SOURCE_DIR}/submodules/coacd/3rd/cdt/CDT/include" "${CMAKE_SOURCE_DIR}/cmake/coacd_shim")
+add_library(CoACD STATIC ${COACD_SOURCES} "${Shard_SOURCE_DIR}/submodules/coacd/public/coacd.cpp")
+target_include_directories(CoACD PUBLIC "${Shard_SOURCE_DIR}/submodules/coacd/public")
+target_include_directories(CoACD PRIVATE "${Shard_SOURCE_DIR}/submodules/coacd/3rd/cdt/CDT/include" "${Shard_SOURCE_DIR}/cmake/coacd_shim")
 target_compile_definitions(CoACD PUBLIC COACD_STATIC PRIVATE WITH_3RD_PARTY_LIBS=0 WITH_STD_THREADS=1)
 target_compile_features(CoACD PRIVATE cxx_std_20)
 set_target_properties(CoACD PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
@@ -120,8 +120,8 @@ add_subdirectory(src/apps/player)
 add_subdirectory(src/apps/headless)
 
 add_custom_target(ShardResources ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_SOURCE_DIR}/resources/engine_resources ${CMAKE_BINARY_DIR}/engine_resources
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_SOURCE_DIR}/resources/editor_resources ${CMAKE_BINARY_DIR}/editor_resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${Shard_SOURCE_DIR}/resources/engine_resources ${CMAKE_BINARY_DIR}/engine_resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${Shard_SOURCE_DIR}/resources/editor_resources ${CMAKE_BINARY_DIR}/editor_resources
     VERBATIM
 )
 foreach(_app ShardEditor ShardGame ShardHeadless)
@@ -134,12 +134,12 @@ if(SHARD_PLUGINS_DIR)
     add_subdirectory(${SHARD_PLUGINS_DIR} ${CMAKE_BINARY_DIR}/shard_plugins)
 endif()
 
-file(READ ${CMAKE_SOURCE_DIR}/sdk/VERSION SHARD_SDK_VERSION)
+file(READ ${Shard_SOURCE_DIR}/sdk/VERSION SHARD_SDK_VERSION)
 string(STRIP "${SHARD_SDK_VERSION}" SHARD_SDK_VERSION)
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/sdk/include/ DESTINATION sdk/include COMPONENT sdk)
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/sdk/cmake/ DESTINATION sdk/cmake COMPONENT sdk)
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/sdk/templates/ DESTINATION sdk/templates COMPONENT sdk)
-install(FILES ${CMAKE_SOURCE_DIR}/sdk/VERSION ${CMAKE_SOURCE_DIR}/sdk/README.md DESTINATION sdk COMPONENT sdk)
+install(DIRECTORY ${Shard_SOURCE_DIR}/sdk/include/ DESTINATION sdk/include COMPONENT sdk)
+install(DIRECTORY ${Shard_SOURCE_DIR}/sdk/cmake/ DESTINATION sdk/cmake COMPONENT sdk)
+install(DIRECTORY ${Shard_SOURCE_DIR}/sdk/templates/ DESTINATION sdk/templates COMPONENT sdk)
+install(FILES ${Shard_SOURCE_DIR}/sdk/VERSION ${Shard_SOURCE_DIR}/sdk/README.md DESTINATION sdk COMPONENT sdk)
 install(TARGETS ShardPkg ShardCli RUNTIME DESTINATION sdk/bin COMPONENT sdk)
 add_custom_target(ShardSDKArchive
     COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_BINARY_DIR}/sdk_stage

@@ -1,0 +1,32 @@
+{
+    "doubleSided": false,
+    "recievesShadows": true,
+    "renderMode": "opaque",
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "albedo": "textures/landscape/sand_03_4k/textures/sand_03_diff_4k.jpg"
+        },
+        {
+            "metallicMap": "textures/white.png"
+        },
+        {
+            "roughnessMap": "textures/landscape/sand_03_4k/textures/sand_03_rough_4k.jpg"
+        },
+        {
+            "normalMap": "textures/landscape/sand_03_4k/textures/sand_03_nor_gl_4k.jpg"
+        },
+        {
+            "metallic": 0.0
+        },
+        {
+            "roughness": 1.0
+        },
+        {
+            "useEnvReflections": false
+        },
+        {
+            "aoMap": "textures/landscape/sand_03_4k/textures/sand_03_ao_4k.jpg"
+        }
+    ]
+}

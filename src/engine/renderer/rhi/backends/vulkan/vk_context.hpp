@@ -30,6 +30,10 @@ namespace Shard::Engine::Rendering::VK {
         std::function<bool()> vsyncWanted;
 
         std::string pipelineCachePath;
+
+        // Loose uniforms of one frame in flight. The ring doubles when a frame fills it, up to the maximum.
+        uint32_t uniformBytesPerSlot = 24u * 1024u * 1024u;
+        uint32_t maxUniformBytesPerSlot = 96u * 1024u * 1024u;
     };
 
     struct SamplerKey
@@ -136,8 +140,12 @@ namespace Shard::Engine::Rendering::VK {
             VkDescriptorSet FindCachedSet(uint64_t key) const;
             void CacheSet(uint64_t key, VkDescriptorSet set);
 
-            bool AllocUniform(uint32_t size, uint32_t& offset, void*& mapped);
+            // False when the ring is full at its maximum size : the draw has to be skipped. A 'priority' allocation (fullscreen
+            // passes, compute) may use the last part of the ring, so that a scene too large still gets post processed.
+            bool AllocUniform(uint32_t size, uint32_t& offset, void*& mapped, bool priority = false);
             VkBuffer GetUniformRing() const { return m_UniformRing; }
+            // Changes when the ring is replaced by a larger one : descriptor sets written with GetUniformRing() are to be rewritten.
+            uint32_t GetUniformRingGeneration() const { return m_UniformRingGeneration; }
 
             VkSampler GetSampler(const SamplerKey& key);
 
@@ -192,6 +200,8 @@ namespace Shard::Engine::Rendering::VK {
             bool CreateInstanceAndDevice(const InitInfo& info);
             bool CreateSlots();
             bool CreateUniformRing();
+            bool GrowUniformRing(uint32_t neededBytes);
+            bool AllocUniformBuffer(uint32_t bytesPerSlot, VkBuffer& buffer, VmaAllocation& allocation, uint8_t*& mapped);
             bool CreateBindless();
             bool CreateDummies();
             void BeginSlot(Slot& slot);
@@ -230,7 +240,10 @@ namespace Shard::Engine::Rendering::VK {
             VkBuffer m_UniformRing = VK_NULL_HANDLE;
             VmaAllocation m_UniformRingAllocation = nullptr;
             uint8_t* m_UniformRingMapped = nullptr;
-            static constexpr uint32_t kUniformBytesPerSlot = 24u * 1024u * 1024u;
+            uint32_t m_UniformBytesPerSlot = 0;
+            uint32_t m_MaxUniformBytesPerSlot = 0;
+            uint32_t m_UniformRingGeneration = 0;
+            uint64_t m_UniformFullFrame = ~0ull;
             static constexpr uint32_t kUniformTailPadding = 64u * 1024u;
 
             std::unordered_map<SamplerKey, VkSampler, SamplerKeyHash> m_Samplers;

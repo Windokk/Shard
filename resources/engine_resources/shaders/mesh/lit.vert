@@ -9,6 +9,7 @@ layout (location = 5) in vec2 aLightmapUV;
 
 #include "../common/skinning.glsl"
 #include "../common/tiled_surface.glsl"
+#include "../common/instancing.glsl"
 
 uniform mat4 model;
 uniform mat4 uProjection;
@@ -42,6 +43,10 @@ void main()
     localTangent = mat3(skin) * localTangent;
 #endif
     vec2 uv = aTexCoord;
+    mat4 objectModel = model;
+#ifdef INSTANCED
+    objectModel = model * InstanceMatrix();
+#endif
 #ifdef TILED_SURFACE
     TiledVertex tiled = TiledSurfaceVertex(aPos);
     localPos = tiled.position;
@@ -53,8 +58,8 @@ void main()
     vTiledUpHeight = vec4(tiled.up, tiled.height);
 #endif
 
-    vec3 T_world = normalize(mat3(model) * localTangent);
-    vec3 N_world = normalize(transpose(inverse(mat3(model))) * localNormal);
+    vec3 T_world = normalize(mat3(objectModel) * localTangent);
+    vec3 N_world = normalize(transpose(inverse(mat3(objectModel))) * localNormal);
     T_world = normalize(T_world - N_world * dot(N_world, T_world));
     vec3 B_world = normalize(cross(N_world, T_world));
 
@@ -67,7 +72,10 @@ void main()
     color = aColor;
     viewMatrix = uView;
 
-    vec4 world = model * vec4(localPos, 1.0);
+    vec4 world = objectModel * vec4(localPos, 1.0);
+#ifdef INSTANCED
+    world = InstanceWorldPosition(model, localPos);
+#endif
     worldPos = world.xyz;
 
     gl_Position = (uProjection * uView) * world;

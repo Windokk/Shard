@@ -143,6 +143,7 @@ namespace Shard::Engine::Objects::Components {
             glm::mat4 view;
             glm::mat4 projection;
             glm::mat4 cameraMatrix = glm::mat4(1.0f);
+            glm::vec3 eye = glm::vec3(0.0f);
 
             int width = 0;
             int height = 0;

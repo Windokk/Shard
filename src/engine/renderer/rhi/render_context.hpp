@@ -37,6 +37,11 @@ namespace Shard::Engine::Rendering {
     class ImmediateRenderer;
     class ThumbnailService;
 
+    // The pass that draws on the scene's HDR target after the opaque geometry and before the post-process and the tonemap, with the scene's depth attached and tested.
+    // A feature puts its draw commands in it with IRenderContext::AddOrUpdateCommands({...}, {kTransparentPassName}, false) from RenderFeature::TransparentPass, and removes them the same way.
+    // The pass draws back to front, farthest command first by the view depth of its bounds centre. Inside one command the shader orders instances.
+    inline constexpr const char* kTransparentPassName = "TransparentPass";
+
     class IRenderContext{
         public:
             virtual ~IRenderContext() = default;

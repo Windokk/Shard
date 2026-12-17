@@ -198,6 +198,14 @@ namespace {
 
 namespace Shard::Editor::GUI {
 
+    namespace {
+        // The view-projection of the camera at the origin, turned as it is in the root frame : it projects (root position - camera's root position)
+        glm::mat4 RootViewProjection(Engine::Objects::Components::Camera& camera, Engine::Objects::Actor& actor)
+        {
+            return camera.GetProjection() * glm::mat4_cast(glm::quat(glm::conjugate(actor.transform->GetWorldRotationD())));
+        }
+    }
+
     ImVec2 ViewportWindow::prev_size = ImVec2(0, 0);
 
     void ViewportWindow::Draw()
@@ -321,7 +329,7 @@ namespace Shard::Editor::GUI {
         if(!gameView && parent && parent->HasSelection() && parent->settings.showGizmos && camera)
         {
             const float low[2] = { viewportImageMin.x, viewportImageMin.y }, high[2] = { viewportImageMax.x, viewportImageMax.y };
-            DrawPluginGizmos(camera->GetProjection() * camera->GetView(), low, high, parent->GetSelectedActors());
+            DrawPluginGizmos(camera->GetProjection(), cameraActor, low, high, parent->GetSelectedActors());
         }
 
         UpdatePluginTool(gameView);
@@ -385,6 +393,9 @@ namespace Shard::Editor::GUI {
 
         float toolbarWidth = ImGui::GetContentRegionAvail().x;
 
+        DrawViewportModeSelector();
+        ImGui::SameLine();
+
         const char* items[2] = { ICON_LC_LOCATE " Local  ", ICON_LC_EARTH " World  " };
         static int item_selected_idx = 0;
         const char* combo_preview_value = items[item_selected_idx];
@@ -422,7 +433,6 @@ namespace Shard::Editor::GUI {
         DrawSnapControls();
 
         DrawPluginToolbar();
-        DrawPluginViewportToolButtons();
 
         ImGui::SameLine();
 
@@ -1335,6 +1345,9 @@ namespace Shard::Editor::GUI {
         glm::vec3 nearPoint, direction;
         camera->ScreenRay(localX, localY, nearPoint, direction);
         const glm::dvec3 origin = cameraActor->transform->GetWorldPositionD();
+        // ScreenRay answers in the camera's reference frame, the plugin works in the root one
+        const glm::dquat frameToRoot = cameraActor->transform->GetWorldRotationD() * glm::inverse(glm::dquat(cameraActor->transform->GetWorldRotationQuat()));
+        direction = glm::vec3(frameToRoot * glm::dvec3(direction));
 
         ShardViewportInput input{};
         input.structSize = sizeof(input);
@@ -1354,7 +1367,7 @@ namespace Shard::Editor::GUI {
         RunPluginViewportTool(input);
 
         const float low[2] = { viewportImageMin.x, viewportImageMin.y }, high[2] = { viewportImageMax.x, viewportImageMax.y };
-        DrawPluginViewportTool(camera->GetProjection() * camera->GetView(), low, high, input);
+        DrawPluginViewportTool(RootViewProjection(*camera, *cameraActor), origin, low, high, input);
     }
 
     void ViewportWindow::ProcessInputs()
@@ -1469,7 +1482,6 @@ namespace Shard::Editor::GUI {
 
     }
     
-
     std::shared_ptr<Engine::Objects::Actor> ViewportWindow::PickActor(float localX, float localY)
     {
         Engine::Core::IEngineContext* engine = &Engine::Core::GetEngine();
@@ -1489,7 +1501,8 @@ namespace Shard::Editor::GUI {
         std::shared_ptr<Engine::Objects::Actor> pickedActor = nullptr;
         float pickedDistance = result.hit ? result.hitDistance : 10000.0f;
 
-        if (result.hit)
+        // A plugin's collider (terrain, voxels) belongs to no actor : it hides what is behind it and selects nothing
+        if (result.hit && result.hitBody)
             pickedActor = result.hitBody->parent;
 
         // A body the raycast can see is picked through its real collider, whatever its shape (mesh colliders included). A model without one, or whose body queries cannot see (collision Disabled, a mesh collider still missing its model), is tested against its mesh AABB.

@@ -48,17 +48,19 @@ namespace Shard::Editor::GUI {
     // ---- Drop hooks of plugins : true when a plugin took the drop, the editor then does nothing with it ----
     bool DispatchPluginDrop(const Engine::Plugins::EditorDropEvent& event);
 
-    void DrawPluginGizmos(const glm::mat4& viewProjection, const float min[2], const float max[2],
+    /// The gizmos of the selected actors, each drawn in its actor's reference frame, as seen by the camera actor with that projection
+    void DrawPluginGizmos(const glm::mat4& projection, const std::shared_ptr<Engine::Objects::Actor>& camera, const float min[2], const float max[2],
                           const std::vector<std::shared_ptr<Engine::Objects::Actor>>& selected);
 
-    // ---- Viewport tools of plugins (ShardViewportToolDesc) : a mode where the mouse of the viewport belongs to one plugin ----
+    // ---- Viewport modes : "Select", the editor's own, and those plugins register (ShardViewportToolDesc), where the mouse of the viewport belongs to one of them ----
     // The viewport calls them in this order each editor frame : ApplyPluginViewportToolRequests, then (when a tool is active) RunPluginViewportTool and DrawPluginViewportTool.
     /// Applies what plugins asked with set_viewport_tool_active, and drops the activation of a tool whose plugin went away. True when a tool is active.
     bool ApplyPluginViewportToolRequests();
-    /// The toggle buttons, in the viewport's toolbar. Clicking one switches it on (and the active one off), clicking the active one switches it off.
-    void DrawPluginViewportToolButtons();
+    /// The mode dropdown of the viewport's toolbar : "Select Mode", then one entry per registered tool. Choosing one switches it on and the others off.
+    void DrawViewportModeSelector();
     /// Gives the active tool the input of this frame. True when it used it (the viewport then neither selects nor box selects).
     bool RunPluginViewportTool(const ShardViewportInput& input);
-    /// The active tool's cursor and overlay, drawn in the viewport image [min, max] with the camera's view-projection
-    void DrawPluginViewportTool(const glm::mat4& viewProjection, const float min[2], const float max[2], const ShardViewportInput& input);
+    /// The active tool's cursor and overlay, drawn in the viewport image [min, max]. It draws in root world coordinates : `eye` is the camera there, `viewProjection` the one of
+    /// a camera at the origin with its root rotation
+    void DrawPluginViewportTool(const glm::mat4& viewProjection, const glm::dvec3& eye, const float min[2], const float max[2], const ShardViewportInput& input);
 }

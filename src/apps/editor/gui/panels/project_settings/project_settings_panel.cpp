@@ -694,13 +694,13 @@ namespace Shard::Editor::GUI{
 
         boolRow("Enable Shadows", "Draws the shadows of the lights. Off, every light is unshadowed (the shadow maps are still rendered : this is for comparing).",
                 shadows.enabled, shadowDefaults.enabled);
+        floatRow("Distance", "How far from the camera shadows are drawn, in world units, for every light and the fog ; they fade out over the last 10 %. The scene is still rendered up to the camera's far plane. The sun's cascades are fitted to this range : a shorter one gives sharper shadows near the camera. 0 follows the camera's far plane.",
+                 shadows.distance, shadowDefaults.distance, 1.0f, 0.0f, 100000.0f, "%.1f");
 
         m_View.Section("Directional Shadows");
 
         resolutionRow("Resolution", "Side, in texels, of each cascade shadow map of a directional light (a sun). Higher is sharper, and costs one such map per cascade in video memory.",
                       shadows.directionalResolution, shadowDefaults.directionalResolution);
-        floatRow("Distance", "How far from the camera the sun's shadows reach, in world units. 0 follows the camera's far plane. The cascades are fitted to this range : a shorter one gives sharper shadows near the camera, and nothing beyond it is shadowed.",
-                 shadows.directionalDistance, shadowDefaults.directionalDistance, 1.0f, 0.0f, 100000.0f, "%.1f");
         if (DrawCascadeEditor(shadows, shadowDefaults))
             applyShadows();
         boolRow("Stabilize Cascades", "Snaps each cascade to the texels of its map so the shadows do not shimmer when the camera moves, at the cost of a slightly looser fit.",

@@ -50,9 +50,9 @@ namespace Shard::Engine::Rendering{
 
     float ShadowManager::GetDirectionalShadowFar(float cameraNear, float cameraFar) const
     {
-        if (m_Settings.directionalDistance <= 0.0f)
+        if (m_Settings.distance <= 0.0f)
             return cameraFar;
-        return std::clamp(m_Settings.directionalDistance, cameraNear + 0.1f, std::max(cameraFar, cameraNear + 0.1f));
+        return std::clamp(m_Settings.distance, cameraNear + 0.1f, std::max(cameraFar, cameraNear + 0.1f));
     }
 
     void ShadowManager::Configure(const Projects::ShadowSettings& settings)
@@ -96,6 +96,15 @@ namespace Shard::Engine::Rendering{
 
             if(sm.second.passes.empty())
                 continue;
+
+            if(sm.second.light.type != static_cast<int>(LightType::Directional))
+            {
+                const bool hasSlot = sm.second.lightPtr && sm.second.lightPtr->shadowIndex >= 0;
+                const float nearestDepth = -(cam.view * glm::vec4(glm::vec3(sm.second.light.position), 1.0f)).z - sm.second.light.radius;
+                const bool inRange = m_Settings.distance <= 0.0f || sm.second.light.radius <= 0.0f || nearestDepth < m_Settings.distance;
+                if(auto pass = Core::GetEngine().GetRenderContext()->GetRenderPass(sm.second.passes[0]))
+                    pass->enabled = hasSlot && inRange;
+            }
 
             if(sm.second.light.type == static_cast<int>(LightType::Directional))
             {

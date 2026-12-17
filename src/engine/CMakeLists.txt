@@ -8,8 +8,8 @@ file(GLOB_RECURSE AUDIO_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/audio/*.cpp ${CMAKE_
 file(GLOB_RECURSE RHI_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/renderer/rhi/*.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/renderer/rhi/backends/glad/src/gl.c
-  ${CMAKE_SOURCE_DIR}/submodules/ufbx/ufbx.c
-  ${CMAKE_SOURCE_DIR}/submodules/volk/volk.c
+  ${Shard_SOURCE_DIR}/submodules/ufbx/ufbx.c
+  ${Shard_SOURCE_DIR}/submodules/volk/volk.c
 )
 file(GLOB SHADER_COMPILER_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/renderer/rhi/shader_compiler/*.cpp
@@ -27,8 +27,8 @@ find_package(Threads REQUIRED)
 add_library(ShardCore STATIC ${CORE_SOURCES})
 target_compile_definitions(ShardCore PRIVATE BUILD_ENGINE)
 target_include_directories(ShardCore PUBLIC
-    "${CMAKE_SOURCE_DIR}/src/"
-    "${CMAKE_SOURCE_DIR}/submodules/glm/"
+    "${Shard_SOURCE_DIR}/src/"
+    "${Shard_SOURCE_DIR}/submodules/glm/"
 )
 
 add_library(ShardPlatform STATIC ${PLATFORM_SOURCES})
@@ -57,16 +57,16 @@ endif()
 add_library(ShardAssets STATIC ${ASSETS_SOURCES})
 target_compile_definitions(ShardAssets PRIVATE BUILD_ENGINE)
 target_include_directories(ShardAssets PUBLIC
-    "${CMAKE_SOURCE_DIR}/submodules/"
-    "${CMAKE_SOURCE_DIR}/submodules/json/single_include/"
+    "${Shard_SOURCE_DIR}/submodules/"
+    "${Shard_SOURCE_DIR}/submodules/json/single_include/"
 )
 target_link_libraries(ShardAssets PUBLIC ShardPlatform ShardCore)
 
 add_library(ShardWorld STATIC ${WORLD_SOURCES})
 target_compile_definitions(ShardWorld PRIVATE BUILD_ENGINE)
 target_include_directories(ShardWorld PUBLIC
-    "${CMAKE_SOURCE_DIR}/src/"
-    "${CMAKE_SOURCE_DIR}/submodules/glm/"
+    "${Shard_SOURCE_DIR}/src/"
+    "${Shard_SOURCE_DIR}/submodules/glm/"
 )
 target_link_libraries(ShardWorld PUBLIC ShardAssets ShardPlatform ShardCore)
 
@@ -79,15 +79,15 @@ add_library(ShardAudio STATIC ${AUDIO_SOURCES})
 target_compile_definitions(ShardAudio PRIVATE BUILD_ENGINE)
 target_link_libraries(ShardAudio PUBLIC ShardWorld ShardAssets ShardPlatform ShardCore)
 
-add_library(ShardShaderCompiler STATIC ${SHADER_COMPILER_SOURCES} ${CMAKE_SOURCE_DIR}/submodules/SPIRV-Reflect/spirv_reflect.c)
+add_library(ShardShaderCompiler STATIC ${SHADER_COMPILER_SOURCES} ${Shard_SOURCE_DIR}/submodules/SPIRV-Reflect/spirv_reflect.c)
 target_compile_definitions(ShardShaderCompiler PRIVATE BUILD_ENGINE)
 target_include_directories(ShardShaderCompiler PUBLIC
-    "${CMAKE_SOURCE_DIR}/src/"
-    "${CMAKE_SOURCE_DIR}/sdk/include/"
-    "${CMAKE_SOURCE_DIR}/submodules/"
-    "${CMAKE_SOURCE_DIR}/submodules/json/single_include/"
-    "${CMAKE_SOURCE_DIR}/submodules/glm/"
-    "${CMAKE_SOURCE_DIR}/submodules/SPIRV-Reflect/"
+    "${Shard_SOURCE_DIR}/src/"
+    "${Shard_SOURCE_DIR}/sdk/include/"
+    "${Shard_SOURCE_DIR}/submodules/"
+    "${Shard_SOURCE_DIR}/submodules/json/single_include/"
+    "${Shard_SOURCE_DIR}/submodules/glm/"
+    "${Shard_SOURCE_DIR}/submodules/SPIRV-Reflect/"
 )
 target_link_libraries(ShardShaderCompiler PUBLIC glslang SPIRV glslang-default-resource-limits ShardAssets ShardCore)
 
@@ -96,10 +96,10 @@ target_compile_definitions(ShardRHI PRIVATE BUILD_ENGINE)
 target_link_libraries(ShardRHI PUBLIC ShardShaderCompiler ShardWorld ShardAssets ShardPlatform ShardCore)
 target_link_libraries(ShardRHI PUBLIC vk-bootstrap::vk-bootstrap)
 target_include_directories(ShardRHI PUBLIC
-    "${CMAKE_SOURCE_DIR}/submodules/Vulkan-Headers/include"
-    "${CMAKE_SOURCE_DIR}/submodules/volk"
-    "${CMAKE_SOURCE_DIR}/submodules/VulkanMemoryAllocator/include"
-    "${CMAKE_SOURCE_DIR}/submodules/vk-bootstrap/src"
+    "${Shard_SOURCE_DIR}/submodules/Vulkan-Headers/include"
+    "${Shard_SOURCE_DIR}/submodules/volk"
+    "${Shard_SOURCE_DIR}/submodules/VulkanMemoryAllocator/include"
+    "${Shard_SOURCE_DIR}/submodules/vk-bootstrap/src"
 )
 # volk declares the entry points itself, so the Vulkan headers must not (see volk.h)
 target_compile_definitions(ShardRHI PUBLIC VK_NO_PROTOTYPES)
@@ -112,28 +112,28 @@ target_link_libraries(ShardEngine PUBLIC ShardRenderer ShardRHI ShardPhysics Sha
 target_link_libraries(ShardEngine PRIVATE ShardWasmtime)
 
 set(COMMON_INCLUDE_DIRS 
-    "${CMAKE_SOURCE_DIR}/src/"
-    "${CMAKE_SOURCE_DIR}/submodules/"
-    "${CMAKE_SOURCE_DIR}/submodules/json/single_include/"
-    "${CMAKE_SOURCE_DIR}/submodules/jolt/"
-    "${CMAKE_SOURCE_DIR}/submodules/glm/"
-    "${CMAKE_SOURCE_DIR}/submodules/freetype/include/"
+    "${Shard_SOURCE_DIR}/src/"
+    "${Shard_SOURCE_DIR}/submodules/"
+    "${Shard_SOURCE_DIR}/submodules/json/single_include/"
+    "${Shard_SOURCE_DIR}/submodules/jolt/"
+    "${Shard_SOURCE_DIR}/submodules/glm/"
+    "${Shard_SOURCE_DIR}/submodules/freetype/include/"
 )
 
 target_include_directories(ShardEngine PUBLIC
     ${COMMON_INCLUDE_DIRS}
 )
 
-set(FREETYPE_LIB_DIR "${CMAKE_SOURCE_DIR}/build/submodules/freetype")
+set(FREETYPE_LIB_DIR "${Shard_SOURCE_DIR}/build/submodules/freetype")
 
 if(WIN32)
-  set(JOLT_LIB_DIR "${CMAKE_SOURCE_DIR}/build/submodules/jolt/Build")
+  set(JOLT_LIB_DIR "${Shard_SOURCE_DIR}/build/submodules/jolt/Build")
   target_link_directories(ShardEngine PUBLIC
     ${FREETYPE_LIB_DIR}
     ${JOLT_LIB_DIR}
   )
 elseif(UNIX)
-  set(JOLT_LIB_DIR "${CMAKE_SOURCE_DIR}/build/submodules/jolt/Build/Linux_Debug")
+  set(JOLT_LIB_DIR "${Shard_SOURCE_DIR}/build/submodules/jolt/Build/Linux_Debug")
   target_link_directories(ShardEngine PUBLIC
     ${FREETYPE_LIB_DIR}
     ${JOLT_LIB_DIR}

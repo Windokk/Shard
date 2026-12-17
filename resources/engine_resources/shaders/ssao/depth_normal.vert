@@ -5,6 +5,7 @@ layout(location = 2) in vec3 aNormal;
 
 #include "../common/skinning.glsl"
 #include "../common/tiled_surface.glsl"
+#include "../common/instancing.glsl"
 
 uniform mat4 model;
 uniform mat4 view;
@@ -27,8 +28,16 @@ void main()
     localNormal = tiled.normal;
 #endif
 
-    mat3 viewModel = mat3(view * model);
+    mat4 objectModel = model;
+#ifdef INSTANCED
+    objectModel = model * InstanceMatrix();
+#endif
+    mat3 viewModel = mat3(view * objectModel);
     vViewNormal = normalize(transpose(inverse(viewModel)) * localNormal);
 
-    gl_Position = projection * view * model * vec4(localPos, 1.0);
+    vec4 world = objectModel * vec4(localPos, 1.0);
+#ifdef INSTANCED
+    world = InstanceWorldPosition(model, localPos);
+#endif
+    gl_Position = projection * view * world;
 }

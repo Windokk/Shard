@@ -14,6 +14,8 @@
 
 #include "engine/renderer/rhi/lighting_terms.hpp"
 
+#include "instance_draw.hpp"
+
 namespace Shard::Engine::Rendering {
 
     class DrawCommand;
@@ -128,12 +130,18 @@ namespace Shard::Engine::Rendering {
 
             virtual void BindWorldState(RendererAPI& api, std::shared_ptr<Shader> shader, glm::mat4 modelMatrix, int objectID, bool applyPassGlobals) = 0;
 
-            virtual void BindMaterialScene(std::shared_ptr<Material> material) = 0;
+            virtual void BindMaterialScene(std::shared_ptr<Material> material, const std::shared_ptr<Shader>& shader) = 0;
 
             virtual bool GetCurrentView(RenderView& out) = 0;
 
             // false while another view than the camera's is drawn (a probe capture, an offscreen view)
             virtual bool IsMainView() const { return true; }
+
+            // The time and the camera of the frame, for the instance batches that sway or fade
+            virtual InstanceFrame GetInstanceFrame() { return InstanceFrame{}; }
+
+            // What the per-instance culling kept of this draw for the pass being drawn. False : every instance is drawn, at the first level of detail.
+            virtual bool GetCulledInstances(const DrawCommand& command, CulledInstances& out) { (void)command; (void)out; return false; }
     };
 
     struct WindowHooks

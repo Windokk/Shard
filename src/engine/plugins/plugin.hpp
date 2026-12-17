@@ -187,8 +187,8 @@ namespace Shard::Engine::Plugins {
         std::function<void(const ShardGizmoApi* gizmo, const std::shared_ptr<Objects::Actor>& actor)> draw;
     };
 
-    // A mode of the editor's viewport where the mouse belongs to a plugin (ShardViewportToolDesc's engine side). The editor shows a toggle button
-    // for it, calls `input` each frame while it is active, then `draw` to paint its cursor. At most one tool is active, the editor owns that state :
+    // A mode of the editor's viewport where the mouse belongs to a plugin (ShardViewportToolDesc's engine side). The registry of viewport modes is
+    // the "editor.viewporttool" extension point : the editor lists them in the mode dropdown of the viewport's toolbar, after its own "Select Mode", calls `input` each frame while it is active, then `draw` to paint its cursor. At most one tool is active, the editor owns that state :
     // a plugin asks for a change with `request`, the editor applies it at the start of its next frame.
     struct EditorViewportToolItem {
         std::string name;

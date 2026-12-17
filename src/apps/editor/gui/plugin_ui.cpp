@@ -14,6 +14,7 @@
 
 #include "apps/editor/commands/command_stack.hpp"
 #include "apps/editor/commands/plugin_command.hpp"
+#include "apps/editor/gui/asset_path_field.hpp"
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/main_window.hpp"
 #include "apps/editor/gui/notifications.hpp"
@@ -65,8 +66,10 @@ namespace Shard::Editor::GUI {
             if (ImGui::BeginCombo(Z(l), preview)) {
                 for (uint32_t i = 0; i < count; ++i) {
                     const bool selected = int32_t(i) == *current;
+                    ImGui::PushID(int(i));     // two items may read the same : two layers of one name
                     if (ImGui::Selectable(names[i].c_str(), selected)) { *current = int32_t(i); changed = true; }
                     if (selected) ImGui::SetItemDefaultFocus();
+                    ImGui::PopID();
                 }
                 ImGui::EndCombo();
             }
@@ -291,6 +294,31 @@ namespace Shard::Editor::GUI {
         }
         void SHARD_CALL EndDragDropTarget() { ImGui::EndDragDropTarget(); }
 
+        Core::EditorMainWindow* gWindow = nullptr;
+
+        int32_t SHARD_CALL AssetField(ShardStr label, char* buffer, uint64_t capacity, ShardStr extensions)
+        {
+            if (!buffer || !capacity) return SHARD_FALSE;
+            const std::string full = Z(label);
+            const std::string shown = full.substr(0, full.find("##"));
+            const std::string filter = Z(extensions);
+            std::string value(buffer, std::find(buffer, buffer + capacity, '\0'));
+            ImGui::PushID(full.c_str());
+            // beside its label, as wide as the other fields
+            const bool changed = DrawAssetPathField("##asset", value, filter.c_str(), gWindow ? gWindow->GetAssetBrowser() : nullptr, AssetPathMode::File, "None",
+                                                    shown.empty() ? 0.0f : ImGui::CalcItemWidth());
+            if (!shown.empty()) {
+                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+                ImGui::TextUnformatted(shown.c_str());
+            }
+            ImGui::PopID();
+            if (!changed || value.size() >= capacity) return SHARD_FALSE;
+            std::memcpy(buffer, value.c_str(), value.size() + 1);
+            return SHARD_TRUE;
+        }
+
+        void SHARD_CALL SetKeyboardFocusHere() { ImGui::SetKeyboardFocusHere(); }
+
         ShardUiApi MakeWidgets()
         {
             ShardUiApi w;
@@ -328,12 +356,12 @@ namespace Shard::Editor::GUI {
             w.is_window_hovered = &IsWindowHovered; w.is_window_focused = &IsWindowFocused; w.image = &Image; w.selectable_size = &SelectableSize;
             w.begin_drag_drop_source = &BeginDragDropSource; w.set_drag_drop_payload = &SetDragDropPayload; w.end_drag_drop_source = &EndDragDropSource;
             w.begin_drag_drop_target = &BeginDragDropTarget; w.accept_drag_drop_payload = &AcceptDragDropPayload; w.end_drag_drop_target = &EndDragDropTarget;
+            w.asset_field = &AssetField; w.set_keyboard_focus_here = &SetKeyboardFocusHere;
             return w;
         }
 
         const ShardUiApi kWidgets = MakeWidgets();
 
-        Core::EditorMainWindow* gWindow = nullptr;
         void Notify(uint32_t level, const char* text)
         {
             if (level == SHARD_EDITOR_NOTIFY_ERROR) Notifications::Error("%s", text);

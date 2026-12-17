@@ -7,7 +7,7 @@ target_compile_definitions(ShardGame PRIVATE BUILD_ENGINE BUILD_GAME)
 
 target_include_directories(ShardGame PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/third-party/include/
-  ${CMAKE_SOURCE_DIR}/src/
+  ${Shard_SOURCE_DIR}/src/
 )
 
 target_link_libraries(ShardGame PRIVATE Engine)

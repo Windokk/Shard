@@ -398,7 +398,9 @@ namespace Shard {
         explicit InstanceBatch(ShardInstanceBatch handle) : Owned(handle) {}
         ShardInstanceBatch Handle() const { return Handle_(); }
 
-        static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS)
+        /// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade)
+        static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS,
+                                    float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f)
         {
             std::vector<ShardMaterial> handles;
             for (const Material* m : materials) handles.push_back(m ? m->Handle() : 0);
@@ -406,6 +408,7 @@ namespace Shard {
             desc.structSize = sizeof(ShardInstanceBatchDesc);
             desc.flags = flags; desc.mesh = mesh.Handle(); desc.materials = handles.empty() ? nullptr : handles.data();
             desc.materialCount = uint32_t(handles.size()); desc.maxInstances = maxInstances;
+            desc.windStrength = windStrength; desc.fadeStart = fadeStart; desc.fadeEnd = fadeEnd;
             ShardInstanceBatch handle = 0;
             detail::Check(detail::RenderApi().instance_batch_create(detail::PluginHandle(), &desc, &handle), "an instance batch");
             return InstanceBatch(handle);

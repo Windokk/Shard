@@ -262,6 +262,7 @@ namespace Shard::Engine::Rendering {
         m_SetLayouts = fresh.m_SetLayouts;
         m_PipelineLayout = fresh.m_PipelineLayout;
         m_UniformSet = fresh.m_UniformSet;
+        m_UniformSetGeneration = fresh.m_UniformSetGeneration;
         m_Shadow = std::move(fresh.m_Shadow);
         m_Uniforms = std::move(fresh.m_Uniforms);
         m_UniformInfos = std::move(fresh.m_UniformInfos);
@@ -343,22 +344,31 @@ namespace Shard::Engine::Rendering {
         if (VK_CHECK(vkCreatePipelineLayout(context.GetDevice(), &layoutInfo, nullptr, &m_PipelineLayout)) != VK_SUCCESS)
             return false;
 
-        if (m_Binary.reflection.uniformBlockSize > 0)
-        {
-            m_UniformSet = context.AllocatePersistentSet(m_SetLayouts[BindingSets::Uniforms]);
-            if (m_UniformSet == VK_NULL_HANDLE)
-                return false;
+        if (m_Binary.reflection.uniformBlockSize > 0 && !CreateUniformSet())
+            return false;
 
-            VkDescriptorBufferInfo bufferInfo{context.GetUniformRing(), 0, std::max<uint32_t>(m_Binary.reflection.uniformBlockSize, 16)};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = m_UniformSet;
-            write.dstBinding = 0;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-            write.pBufferInfo = &bufferInfo;
-            vkUpdateDescriptorSets(context.GetDevice(), 1, &write, 0, nullptr);
-        }
+        return true;
+    }
 
+    bool VKProgram::CreateUniformSet()
+    {
+        Context& context = Context::Get();
+        const VkDescriptorSet set = context.AllocatePersistentSet(m_SetLayouts[BindingSets::Uniforms]);
+        if (set == VK_NULL_HANDLE)
+            return false;
+
+        VkDescriptorBufferInfo bufferInfo{context.GetUniformRing(), 0, std::max<uint32_t>(m_Binary.reflection.uniformBlockSize, 16)};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        write.pBufferInfo = &bufferInfo;
+        vkUpdateDescriptorSets(context.GetDevice(), 1, &write, 0, nullptr);
+
+        context.FreePersistentSet(m_UniformSet);
+        m_UniformSet = set;
+        m_UniformSetGeneration = context.GetUniformRingGeneration();
         return true;
     }
 
@@ -452,7 +462,7 @@ namespace Shard::Engine::Rendering {
         return (it != m_SamplerUnits.end() ? it->second : binding.binding) + element;
     }
 
-    bool VKProgram::FlushUniforms(uint32_t& dynamicOffset)
+    bool VKProgram::FlushUniforms(uint32_t& dynamicOffset, bool priority)
     {
         if (m_Shadow.empty() || m_UniformSet == VK_NULL_HANDLE)
             return false;
@@ -467,12 +477,12 @@ namespace Shard::Engine::Rendering {
 
         uint32_t offset = 0;
         void* mapped = nullptr;
-        if (!context.AllocUniform(static_cast<uint32_t>(m_Shadow.size()), offset, mapped))
-        {
-            DEBUG_ERROR("The uniform ring of the frame is full (the shader '", m_Name, "') : this draw uses the last uniforms that fit.");
-            dynamicOffset = m_UploadedOffset;
-            return true;
-        }
+        if (!context.AllocUniform(static_cast<uint32_t>(m_Shadow.size()), offset, mapped, priority))
+            return false;
+
+        // The ring grew since the set was written : the offset is in the new buffer.
+        if (m_UniformSetGeneration != context.GetUniformRingGeneration() && !CreateUniformSet())
+            return false;
 
         std::memcpy(mapped, m_Shadow.data(), m_Shadow.size());
         m_UploadedOffset = offset;

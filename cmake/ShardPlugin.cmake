@@ -34,28 +34,28 @@ function(shard_add_plugin)
     set(_imgui_sources "")
     if(P_EDITOR_UI)
         set(_imgui_sources
-            ${CMAKE_SOURCE_DIR}/submodules/imgui/imgui.cpp
-            ${CMAKE_SOURCE_DIR}/submodules/imgui/imgui_widgets.cpp
-            ${CMAKE_SOURCE_DIR}/submodules/imgui/imgui_tables.cpp
-            ${CMAKE_SOURCE_DIR}/submodules/imgui/imgui_draw.cpp)
+            ${Shard_SOURCE_DIR}/submodules/imgui/imgui.cpp
+            ${Shard_SOURCE_DIR}/submodules/imgui/imgui_widgets.cpp
+            ${Shard_SOURCE_DIR}/submodules/imgui/imgui_tables.cpp
+            ${Shard_SOURCE_DIR}/submodules/imgui/imgui_draw.cpp)
     endif()
     add_library(${P_NAME} SHARED ${P_SOURCES} ${_imgui_sources})
     if(P_ABI STREQUAL "c1")
-        target_include_directories(${P_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/sdk/include)
+        target_include_directories(${P_NAME} PRIVATE ${Shard_SOURCE_DIR}/sdk/include)
         set_target_properties(${P_NAME} PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     else()
         target_compile_definitions(${P_NAME} PRIVATE BUILD_GAME)
         target_include_directories(${P_NAME} PRIVATE
-            ${CMAKE_SOURCE_DIR}/src/
-            ${CMAKE_SOURCE_DIR}/sdk/include/
-            ${CMAKE_SOURCE_DIR}/submodules/json/single_include/
-            ${CMAKE_SOURCE_DIR}/submodules/jolt/
-            ${CMAKE_SOURCE_DIR}/submodules/
-            ${CMAKE_SOURCE_DIR}/submodules/glm
-            ${CMAKE_SOURCE_DIR}/submodules/freetype/include/
+            ${Shard_SOURCE_DIR}/src/
+            ${Shard_SOURCE_DIR}/sdk/include/
+            ${Shard_SOURCE_DIR}/submodules/json/single_include/
+            ${Shard_SOURCE_DIR}/submodules/jolt/
+            ${Shard_SOURCE_DIR}/submodules/
+            ${Shard_SOURCE_DIR}/submodules/glm
+            ${Shard_SOURCE_DIR}/submodules/freetype/include/
         )
         if(P_EDITOR_UI)
-            target_include_directories(${P_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/submodules/imgui/)
+            target_include_directories(${P_NAME} PRIVATE ${Shard_SOURCE_DIR}/submodules/imgui/)
             set_source_files_properties(${_imgui_sources} PROPERTIES COMPILE_OPTIONS "-w")
         endif()
         target_link_libraries(${P_NAME} PRIVATE Engine)

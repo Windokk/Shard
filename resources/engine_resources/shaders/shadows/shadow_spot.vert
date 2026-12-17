@@ -8,6 +8,7 @@ out vec2 texCoord;
 
 #include "../common/skinning.glsl"
 #include "../common/tiled_surface.glsl"
+#include "../common/instancing.glsl"
 
 uniform mat4 model;
 uniform mat4 lightSpaceMatrix;
@@ -28,5 +29,13 @@ void main() {
     texCoord = tiled.texCoord;
 #endif
 #endif
-    gl_Position = lightSpaceMatrix * model * vec4(localPos, 1.0);
+    mat4 objectModel = model;
+#ifdef INSTANCED
+    objectModel = model * InstanceMatrix();
+#endif
+    vec4 world = objectModel * vec4(localPos, 1.0);
+#ifdef INSTANCED
+    world = InstanceWorldPosition(model, localPos);
+#endif
+    gl_Position = lightSpaceMatrix * world;
 }

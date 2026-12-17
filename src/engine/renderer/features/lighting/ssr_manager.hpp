@@ -9,6 +9,7 @@ namespace Shard::Engine::Rendering {
 
     class IRenderContext;
     class Material;
+    class Shader;
     class Texture2D;
     class ComputeShader;
     class ComputePipeline;
@@ -28,7 +29,7 @@ namespace Shard::Engine::Rendering {
 
             void Execute(uint32_t sceneColor);
 
-            void BindSSR(const std::shared_ptr<Material>& material, bool allowed);
+            void BindSSR(const std::shared_ptr<Shader>& shader, bool allowed);
 
         private:
             bool EnsureResources(uint32_t width, uint32_t height, int divisor);
