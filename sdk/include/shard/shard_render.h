@@ -1,4 +1,4 @@
-/* Interface "shard.render" 1.3 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills,
+/* Interface "shard.render" 1.4 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills,
  * sprites, instances and a 2D overlay.
  *
  * The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer
@@ -130,6 +130,7 @@ typedef struct ShardTextureRegion {
 #define SHARD_OBJECT_CAST_SHADOWS   0x01u   /* default on in the C++ SDK */
 #define SHARD_OBJECT_HIDDEN         0x02u
 #define SHARD_OBJECT_STATIC         0x04u   /* never moves : the renderer may bake lighting for it */
+#define SHARD_OBJECT_SINGLE_DRAW    0x08u   /* instance batch : translucent materials are drawn in one call, the batch sorted as one object */
 
 /* A pose in the world. rotation is a quaternion x, y, z, w. */
 typedef struct ShardRenderTransform {
@@ -212,8 +213,35 @@ typedef struct ShardInstanceBatchDesc {
     float windStrength;         /* metres the top of an instance sways in the wind, its lowest point staying */
     float fadeStart;            /* distance to the camera, in metres, where an instance starts to shrink */
     float fadeEnd;              /* where it is gone ; 0 : no fade */
-    float reserved;
+    float windMode;             /* 0 : the top of the mesh sways ; 1 : the vertex colours say how (red : how far a branch bends, green : leaf flutter, blue : phase) */
 } ShardInstanceBatchDesc;
+
+/* 1.4. Something that pushes the foliage aside (a character, a vehicle, an explosion) : the instances of a batch that sways bend away from it, inside `radius` */
+typedef struct ShardInteractor {
+    double position[3];         /* world, in the units of the project */
+    float radius;               /* metres */
+    float reserved;
+} ShardInteractor;
+
+/* 1.19. A patch of ground that makes the instances of a batch itself, on the GPU, instead of the plugin listing them : one candidate in each cell of a
+ * square grid, jittered, kept or dropped by the density of the field there and by the slope, placed on the ground, turned and scaled. The same seed gives the same
+ * instances. The batch needs ceil(extent / cell)^2 <= maxInstances. The field is the ground seen from above : samples at the corners of a regular grid
+ * that covers [-halfSize, +halfSize] on x and z around the batch's origin, a row of x after another, five floats each : the height above the origin's y,
+ * the density in [0, 1] (0 : nothing grows there ; holes, the wrong ground and cleared places are 0), and the colour of the ground there (linear RGB ; 0, 0, 0 :
+ * unknown), which a foliage material can fade the foot of its blades into. */
+typedef struct ShardInstanceField {
+    uint32_t structSize;
+    uint32_t width, height;     /* samples in x and in z, at least 2 each */
+    const float* samples;       /* width * height * 5 floats, copied */
+    float halfSize;             /* metres */
+    float cell;                 /* metres between two candidates */
+    uint32_t seed;
+    uint32_t pickIndex, pickCount;  /* the batch keeps the candidates a seeded draw sends to `pickIndex` of `pickCount` (several meshes share one rule) ; 0, 0 : all */
+    float scaleMin, scaleMax;
+    float alignToNormal;        /* 0 : upright, 1 : along the ground's normal */
+    float slopeMin, slopeMax;   /* degrees */
+    float heightMin, heightMax; /* the lowest and highest sample, above the origin : what the culling tests */
+} ShardInstanceField;
 
 /* ---- The 2D overlay ---- */
 
@@ -379,6 +407,16 @@ typedef struct ShardRenderApi {
     ShardResult (SHARD_CALL *world_to_screen)(const double position[3], float out[3]);
     /* The ray through a pixel of the viewport : an origin in the world and a unit direction. */
     ShardResult (SHARD_CALL *screen_to_ray)(float x, float y, double origin[3], float direction[3]);
+
+    /* ---- Foliage ---- */
+    /* 1.4. The things that push the foliage aside, replacing the ones this plugin set before (copied). Of every plugin's, the 8 nearest to the camera
+     * are used. thread : any */
+    ShardResult (SHARD_CALL *set_interactors)(ShardPluginCtx ctx, const ShardInteractor* interactors, uint32_t count);
+
+    /* 1.19. The batch makes its instances from a field of ground (ShardInstanceField) on the GPU, replacing what instance_batch_set gave. Again, with another
+     * field, makes them again. Nothing is listed on the CPU : a patch costs the field's samples, not 64 bytes an instance. A renderer that cannot (no compute
+     * shader) draws nothing for the batch. SHARD_E_INVALID_ARG : a field that is too small or a grid that does not fit maxInstances. thread : any */
+    ShardResult (SHARD_CALL *instance_batch_generate)(ShardPluginCtx ctx, ShardInstanceBatch batch, const ShardInstanceField* field);
 } ShardRenderApi;
 
 #ifdef __cplusplus

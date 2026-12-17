@@ -398,9 +398,9 @@ namespace Shard {
         explicit InstanceBatch(ShardInstanceBatch handle) : Owned(handle) {}
         ShardInstanceBatch Handle() const { return Handle_(); }
 
-        /// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade)
+        /// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade). `windMode` 1 : the mesh's vertex colours (red : branch, green : leaf, blue : phase) shape the sway
         static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS,
-                                    float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f)
+                                    float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f, float windMode = 0.f)
         {
             std::vector<ShardMaterial> handles;
             for (const Material* m : materials) handles.push_back(m ? m->Handle() : 0);
@@ -408,13 +408,20 @@ namespace Shard {
             desc.structSize = sizeof(ShardInstanceBatchDesc);
             desc.flags = flags; desc.mesh = mesh.Handle(); desc.materials = handles.empty() ? nullptr : handles.data();
             desc.materialCount = uint32_t(handles.size()); desc.maxInstances = maxInstances;
-            desc.windStrength = windStrength; desc.fadeStart = fadeStart; desc.fadeEnd = fadeEnd;
+            desc.windStrength = windStrength; desc.fadeStart = fadeStart; desc.fadeEnd = fadeEnd; desc.windMode = windMode;
             ShardInstanceBatch handle = 0;
             detail::Check(detail::RenderApi().instance_batch_create(detail::PluginHandle(), &desc, &handle), "an instance batch");
             return InstanceBatch(handle);
         }
         bool Set(const Instance* instances, uint32_t count) const { return detail::RenderApi().instance_batch_set(detail::PluginHandle(), Handle(), instances, count) == SHARD_OK; }
         bool Set(const std::vector<Instance>& instances) const { return Set(instances.data(), uint32_t(instances.size())); }
+        /// The GPU makes the instances from a field of ground (1.19, see ShardInstanceField). False before 1.19 or for a field that does not fit
+        bool Generate(const ShardInstanceField& field) const
+        {
+            const ShardRenderApi& api = detail::RenderApi();
+            if (api.structSize <= offsetof(ShardRenderApi, instance_batch_generate) || !api.instance_batch_generate) return false;
+            return api.instance_batch_generate(detail::PluginHandle(), Handle(), &field) == SHARD_OK;
+        }
     };
 
     // ---- The 2D overlay ----
@@ -582,6 +589,13 @@ namespace Shard {
             if (detail::RenderApi().screen_to_ray(x, y, origin, d) != SHARD_OK) return false;
             direction = Vec3{ d[0], d[1], d[2] };
             return true;
+        }
+        /// What pushes the foliage aside this frame (positions in the world, radii in metres), in place of what this plugin set before. False before 1.4
+        static bool SetInteractors(const ShardInteractor* interactors, uint32_t count)
+        {
+            const ShardRenderApi& api = detail::RenderApi();
+            if (api.structSize <= offsetof(ShardRenderApi, set_interactors) || !api.set_interactors) return false;
+            return api.set_interactors(detail::PluginHandle(), interactors, count) == SHARD_OK;
         }
     };
 }

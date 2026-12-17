@@ -41,7 +41,7 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 | [`shard_physics.h`](#shard_physicsh) | `shard.physics` 1.3 | the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself |
 | [`shard_ragdoll.h`](#shard_ragdollh) | `shard.ragdoll` 1.0 | bodies joined by limited joints, made by a plugin : a character that falls, a hanging chain, a creature whose animation is driven by motors |
 | [`shard_reflect.h`](#shard_reflecth) | `shard.reflect` 1.0 | what exists in the engine and in the other plugins, described at run time ; and functions plugins offer to be called by name |
-| [`shard_render.h`](#shard_renderh) | `shard.render` 1.3 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
+| [`shard_render.h`](#shard_renderh) | `shard.render` 1.4 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
 | [`shard_scripts.h`](#shard_scriptsh) | `shard.scripts` 1.3 | scripts, the components that carry a plugin's gameplay code |
 | [`shard_time.h`](#shard_timeh) | `shard.time` 1.0 | the simulation's clock, and a fingerprint of its state |
 | [`shard_timers.h`](#shard_timersh) | `shard.timers` 1.0 | delays, repeating timers and coroutines, run by the simulation |
@@ -66,7 +66,7 @@ Changing a struct without bumping `SHARD_ABI_MINOR` is a bug : `tests/plugins/ab
 | | Value | |
 |---|---|---|
 | `SHARD_ABI_MAJOR` | `1` |  |
-| `SHARD_ABI_MINOR` | `17` |  |
+| `SHARD_ABI_MINOR` | `19` |  |
 
 Calling convention of every function pointer in the tables. Empty on `x86_64` and arm64.
 
@@ -3635,7 +3635,7 @@ ShardResult function_call(ShardPluginCtx ctx, ShardStr name, const ShardValue* a
 
 ### shard_render.h
 
-Interface `"shard.render"` 1.3 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
+Interface `"shard.render"` 1.4 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
 
 The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer RESOURCES (a mesh, a texture, a material), and RETAINED things that use them (a render object, a batch of sprites, an overlay), which the host copies into each frame's snapshot. Nothing here draws `"now"` : a call records, the frame draws. The GPU work happens on the render thread ; the plugin never waits for it, and a handle can be used at once even if its upload is not done (what is not uploaded yet is not drawn).
 
@@ -3772,6 +3772,7 @@ const void* pixels;    // copied before the call returns
 | `SHARD_OBJECT_CAST_SHADOWS` | `0x01u` | default on in the C++ SDK |
 | `SHARD_OBJECT_HIDDEN` | `0x02u` |  |
 | `SHARD_OBJECT_STATIC` | `0x04u` | never moves : the renderer may bake lighting for it |
+| `SHARD_OBJECT_SINGLE_DRAW` | `0x08u` | instance batch : translucent materials are drawn in one call, the batch sorted as one object |
 
 #### ShardRenderTransform
 
@@ -3870,7 +3871,35 @@ double origin[3];
 float windStrength;    // metres the top of an instance sways in the wind, its lowest point staying
 float fadeStart;    // distance to the camera, in metres, where an instance starts to shrink
 float fadeEnd;    // where it is gone ; 0 : no fade
+float windMode;    // 0 : the top of the mesh sways ; 1 : the vertex colours say how (red : how far a branch bends, green : leaf flutter, blue : phase)
+```
+
+#### ShardInteractor
+
+1.4. Something that pushes the foliage aside (a character, a vehicle, an explosion) : the instances of a batch that sways bend away from it, inside `radius`
+
+```c
+double position[3];    // world, in the units of the project
+float radius;    // metres
 float reserved;
+```
+
+#### ShardInstanceField
+
+1.19. A patch of ground that makes the instances of a batch itself, on the GPU, instead of the plugin listing them : one candidate in each cell of a square grid, jittered, kept or dropped by the density of the field there and by the slope, placed on the ground, turned and scaled. The same seed gives the same instances. The batch needs ceil(extent / cell)^2 &lt;= maxInstances. The field is the ground seen from above : samples at the corners of a regular grid that covers [-halfSize, +halfSize] on x and z around the batch's origin, a row of x after another, five floats each : the height above the origin's y, the density in [0, 1] (0 : nothing grows there ; holes, the wrong ground and cleared places are 0), and the colour of the ground there (linear RGB ; 0, 0, 0 : unknown), which a foliage material can fade the foot of its blades into.
+
+```c
+uint32_t structSize;
+uint32_t width, height;    // samples in x and in z, at least 2 each
+const float* samples;    // width * height * 5 floats, copied
+float halfSize;    // metres
+float cell;    // metres between two candidates
+uint32_t seed;
+uint32_t pickIndex, pickCount;    // the batch keeps the candidates a seeded draw sends to `pickIndex` of `pickCount` (several meshes share one rule) ; 0, 0 : all
+float scaleMin, scaleMax;
+float alignToNormal;    // 0 : upright, 1 : along the ground's normal
+float slopeMin, slopeMax;    // degrees
+float heightMin, heightMax;    // the lowest and highest sample, above the origin : what the culling tests
 ```
 
 **The 2D overlay**
@@ -4141,6 +4170,20 @@ The ray through a pixel of the viewport : an origin in the world and a unit dire
 
 ```c
 ShardResult screen_to_ray(float x, float y, double origin[3], float direction[3]);
+```
+
+**Foliage**
+
+1.4. The things that push the foliage aside, replacing the ones this plugin set before (copied). Of every plugin's, the 8 nearest to the camera are used. thread : any
+
+```c
+ShardResult set_interactors(ShardPluginCtx ctx, const ShardInteractor* interactors, uint32_t count);
+```
+
+1.19. The batch makes its instances from a field of ground (`ShardInstanceField`) on the GPU, replacing what `instance_batch_set` gave. Again, with another field, makes them again. Nothing is listed on the CPU : a patch costs the field's samples, not 64 bytes an instance. A renderer that cannot (no compute shader) draws nothing for the batch. `SHARD_E_INVALID_ARG` : a field that is too small or a grid that does not fit maxInstances. thread : any
+
+```c
+ShardResult instance_batch_generate(ShardPluginCtx ctx, ShardInstanceBatch batch, const ShardInstanceField* field);
 ```
 
 ### shard_scripts.h
@@ -7329,10 +7372,12 @@ bool SetFlags(uint32_t flags) const;
 InstanceBatch() = default;
 explicit InstanceBatch(ShardInstanceBatch handle) : Owned(handle);
 ShardInstanceBatch Handle() const;
-/// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade)
-static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS, float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f);
+/// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade). `windMode` 1 : the mesh's vertex colours (red : branch, green : leaf, blue : phase) shape the sway
+static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS, float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f, float windMode = 0.f);
 bool Set(const Instance* instances, uint32_t count) const;
 bool Set(const std::vector<Instance>& instances) const;
+/// The GPU makes the instances from a field of ground (1.19, see ShardInstanceField). False before 1.19 or for a field that does not fit
+bool Generate(const ShardInstanceField& field) const;
 ```
 
 ```cpp
@@ -7413,6 +7458,8 @@ static CameraView Camera();
 static Vec3 WorldToScreen(const double position[3]);
 /// The ray through a pixel of the viewport
 static bool ScreenToRay(float x, float y, double origin[3], Vec3& direction);
+/// What pushes the foliage aside this frame (positions in the world, radii in metres), in place of what this plugin set before. False before 1.4
+static bool SetInteractors(const ShardInteractor* interactors, uint32_t count);
 ```
 
 ### shard/cpp/script.hpp

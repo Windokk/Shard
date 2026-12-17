@@ -431,8 +431,8 @@ namespace Shard::Engine{
         m_QualityLevel = quality.presetActive ? int(quality.level) : int(Projects::QualityLevel::High);
 
         m_Context.renderer->SetOcclusionCullingEnabled(quality.rendering.occlusionCulling);
-        m_Context.renderer->SetMultisampleCount(quality.rendering.msaaSamples);
-        m_Context.renderer->SetTaaEnabled(quality.rendering.taa);
+        m_Context.renderer->SetMultisampleCount(Projects::EffectiveMsaaSamples(quality.rendering));
+        m_Context.renderer->SetTaaEnabled(Projects::EffectiveTaa(quality.rendering));
         m_Context.renderer->SetShadowSettings(quality.rendering.shadows);
 
         if(m_Context.physicsManager && m_Context.physicsManager->IsInitialized())

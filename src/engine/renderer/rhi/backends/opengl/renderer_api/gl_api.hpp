@@ -93,6 +93,7 @@ namespace Shard::Engine::Rendering{
 
             void DrawIndexed(const std::shared_ptr<Pipeline> pipeline, uint32_t indexCount, uint32_t indexOffset, uint32_t instanceCount = 1);
 
+            void DrawInstances(const DrawCommand& command, const std::shared_ptr<Pipeline>& pipeline);
             void DrawIndexedIndirect(const std::shared_ptr<Pipeline> pipeline, uint32_t slot);
 
             uint32_t m_IndirectBuffer = 0;

@@ -1,6 +1,9 @@
 #version 430 core
 
 layout(location = 0) in vec3 aPos;
+#ifdef INSTANCED
+layout(location = 3) in vec4 aColor;
+#endif
 layout(location = 2) in vec3 aNormal;
 
 #include "../common/skinning.glsl"
@@ -37,7 +40,7 @@ void main()
 
     vec4 world = objectModel * vec4(localPos, 1.0);
 #ifdef INSTANCED
-    world = InstanceWorldPosition(model, localPos);
+    world = InstanceWorldPosition(model, localPos, aColor);
 #endif
     gl_Position = projection * view * world;
 }

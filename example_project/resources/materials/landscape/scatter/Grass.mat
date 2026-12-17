@@ -1,6 +1,6 @@
 {
     "doubleSided": false,
-    "recievesShadows": false,
+    "recievesShadows": true,
     "renderMode": "masked",
     "shader": "shaders/mesh/lit",
     "uniforms": [
@@ -26,7 +26,19 @@
             "opacityMask": "textures/landscape/grass/grass_medium_01_alpha_4k.png"
         },
         {
-            "alphaCutoff": 0.5
+            "alphaCutoff": 0.8840000033378601
+        },
+        {
+            "translucency": 0.15000000596046448
+        },
+        {
+            "foliageGradient": 0.800000011920929
+        },
+        {
+            "foliageRootShade": 0.5
+        },
+        {
+            "foliageGroundBlend": 0.6000000238418579
         }
     ]
 }

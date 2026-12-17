@@ -23,6 +23,14 @@ out mat4 viewMatrix;
 out vec3 T;
 out vec3 B;
 out vec3 N_in;
+#ifdef INSTANCED
+// the up of the instance and, in w, a number in 0..1 that differs from one instance to the next (the material's instanceVariation and foliageNormal)
+flat out vec4 vInstance;
+flat out float vLodFade;
+flat out float vSway;
+flat out vec3 vGround;      // the colour of the ground under the instance, black when unknown
+out float vBlade;           // 0 at the root of a swaying blade, 1 at its tip
+#endif
 #ifdef TILED_SURFACE
 // common/tiled_surface_material.glsl
 flat out int vTiledLayer;
@@ -46,6 +54,11 @@ void main()
     mat4 objectModel = model;
 #ifdef INSTANCED
     objectModel = model * InstanceMatrix();
+    vLodFade = InstanceLodFade();
+    vSway = instanceWind.x > 0.0 ? 1.0 : 0.0;
+    vGround = InstanceGround();
+    vBlade = instanceFade.z > 0.5 ? aColor.r : instanceWind.z > 0.0 ? clamp((aPos.y - instanceWind.y) * instanceWind.z, 0.0, 1.0) : 1.0;
+    vInstance = vec4(normalize(mat3(objectModel) * vec3(0.0, 1.0, 0.0)), fract(sin(dot(InstanceMatrix()[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
 #endif
 #ifdef TILED_SURFACE
     TiledVertex tiled = TiledSurfaceVertex(aPos);
@@ -74,7 +87,7 @@ void main()
 
     vec4 world = objectModel * vec4(localPos, 1.0);
 #ifdef INSTANCED
-    world = InstanceWorldPosition(model, localPos);
+    world = InstanceWorldPosition(model, localPos, aColor);
 #endif
     worldPos = world.xyz;
 

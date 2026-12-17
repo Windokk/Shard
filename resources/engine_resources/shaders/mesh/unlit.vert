@@ -43,7 +43,7 @@ void main()
 #endif
     vec4 world = objectModel * vec4(localPos, 1.0);
 #ifdef INSTANCED
-    world = InstanceWorldPosition(model, localPos);
+    world = InstanceWorldPosition(model, localPos, aColor);
 #endif
     worldPos = world.xyz;
 

@@ -491,7 +491,10 @@ namespace Shard::Engine::Projects{
         auto onOff = [](bool v) { return v ? "on" : "off"; };
 
         std::vector<std::string> lines;
-        lines.push_back(std::string("MSAA : ") + (r.msaaSamples <= 1 ? std::string("off") : std::to_string(r.msaaSamples) + "x"));
+        if (r.antiAliasing == AntiAliasingMode::TAA)
+            lines.push_back("TAA : on (no MSAA)");
+        else
+            lines.push_back(std::string("MSAA : ") + (r.antiAliasing == AntiAliasingMode::None || r.msaaSamples <= 1 ? std::string("off") : std::to_string(r.msaaSamples) + "x"));
         lines.push_back("Occlusion culling : " + std::string(onOff(r.occlusionCulling)));
         lines.push_back("Anisotropy cap : " + std::to_string(r.maxAnisotropy) + "x");
         lines.push_back("SSAO : " + std::string(r.ssao ? "allowed" : "off"));

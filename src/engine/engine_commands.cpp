@@ -525,6 +525,8 @@ namespace Shard::Engine::Core {
                     return CommandResult{false, "no renderer"};
                 bool on = true;
                 if (args.empty() || !ParseSwitch(args[0], on)) return CommandResult{false, "usage: render.msaa on|off"};
+                if (on)
+                    m_Context.renderer->SetTaaEnabled(false);       // one anti-aliasing system at a time
                 m_Context.renderer->ToggleMultisampling(on);
                 return CommandResult{true, std::string("render.msaa = ") + (on ? "on" : "off")};
             });
@@ -535,6 +537,8 @@ namespace Shard::Engine::Core {
                     return CommandResult{false, "no renderer"};
                 bool on = true;
                 if (args.empty() || !ParseSwitch(args[0], on)) return CommandResult{false, "usage: render.taa on|off"};
+                if (on)
+                    m_Context.renderer->SetMultisampleCount(1);     // one anti-aliasing system at a time
                 m_Context.renderer->SetTaaEnabled(on);
                 return CommandResult{true, std::string("render.taa = ") + (on ? "on" : "off")};
             });

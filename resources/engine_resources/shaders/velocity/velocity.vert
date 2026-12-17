@@ -1,6 +1,9 @@
 #version 430 core
 
 layout(location = 0) in vec3 aPos;
+#ifdef INSTANCED
+layout(location = 3) in vec4 aColor;
+#endif
 
 #include "../common/skinning.glsl"
 #include "../common/tiled_surface.glsl"
@@ -51,8 +54,8 @@ void main()
     vec4 previousWorld = previousObjectModel * vec4(previousPos, 1.0);
 #ifdef INSTANCED
     // the instances do not move within their batch, but for the wind
-    world = InstanceWorldPosition(model, localPos);
-    previousWorld = InstanceWorldPosition(previousModel, previousPos, uInstanceClock.y);
+    world = InstanceWorldPosition(model, localPos, aColor);
+    previousWorld = InstanceWorldPosition(previousModel, previousPos, aColor, uInstanceClock.y);
 #endif
     vCurrentClip = uViewProjection * world;
     vPreviousClip = uPrevViewProjection * previousWorld;

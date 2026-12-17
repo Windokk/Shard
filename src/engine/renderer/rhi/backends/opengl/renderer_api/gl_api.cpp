@@ -1,4 +1,5 @@
 #include "gl_api.hpp"
+#include "engine/renderer/rhi/instance_bind.hpp"
 #include "engine/renderer/rhi/render_thread.hpp"
 
 #include "engine/renderer/rhi/render_pass.hpp"
@@ -289,6 +290,33 @@ namespace Shard::Engine::Rendering{
         );
     }
 
+    void GLRendererAPI::DrawInstances(const DrawCommand& command, const std::shared_ptr<Pipeline>& pipeline)
+    {
+        Shader& shader = *pipeline->GetSpecifications().shader;
+        if (!command.instances || !command.instances->buffer || command.instances->Count() == 0 || shader.GetActiveUniformsMap().count("uInstanceFirst") == 0)
+            return;
+        CulledInstances culled;
+        const bool useCulled = m_Scene && m_Scene->GetCulledInstances(command, culled);
+        if (!useCulled && command.instanceLod > 0)
+            return;
+        command.instances->buffer->Bind(InstanceDraw::kBinding);
+        if (useCulled)
+            culled.visible->Bind(InstanceDraw::kVisibleBinding);
+        shader.SetInt("uInstanceFirst", useCulled ? int(culled.firstVisible) : 0);
+        shader.SetBool("uInstanceCulled", useCulled);
+        if (m_Scene)
+            BindInstanceFrame(shader, m_Scene->GetInstanceFrame());
+
+        if (useCulled)
+        {
+            glBindBuffer(GL_DRAW_INDIRECT_BUFFER, culled.args->GetHandle());
+            glDrawElementsIndirect(PrimitiveTopologyToGL(pipeline->GetSpecifications().topology), GL_UNSIGNED_INT, (const void*)(uintptr_t(culled.argsSlot) * 5 * sizeof(uint32_t)));
+            glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_IndirectBuffer);
+            return;
+        }
+        DrawIndexed(pipeline, command.indexCount, command.indexOffset, command.instances->Count());
+    }
+
     void GLRendererAPI::SetIndirectDrawBuffer(uint32_t bufferHandle)
     {
         SHARD_ASSERT_GRAPHICS_THREAD();
@@ -402,6 +430,9 @@ namespace Shard::Engine::Rendering{
             if (command.surface)
                 if (std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
                     pipeline = tiled;
+            if (command.instances)
+                if (std::shared_ptr<Pipeline> instanced = pipeline->GetVariant("INSTANCED"))
+                    pipeline = instanced;
             BindPipeline(pipeline);
 
             std::shared_ptr<Shader> shader = pipeline->GetSpecifications().shader;
@@ -451,6 +482,8 @@ namespace Shard::Engine::Rendering{
             glDrawElementsIndirect(PrimitiveTopologyToGL(command.material->GetPipeline()->GetSpecifications().topology), GL_UNSIGNED_INT, (const void*)(uintptr_t)command.indirectOffset);
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_IndirectBuffer);
         }
+        else if (command.instances)
+            DrawInstances(command, pipeline);
         else if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
             DrawIndexedIndirect(command.material->GetPipeline(), (uint32_t)command.cullSlot);
         else
@@ -524,6 +557,9 @@ namespace Shard::Engine::Rendering{
             if(command.surface)
                 if(std::shared_ptr<Pipeline> tiled = pipeline->GetVariant("TILED_SURFACE"))
                     pipeline = tiled;
+            if(command.instances && !command.fullscreenTri)
+                if(std::shared_ptr<Pipeline> instanced = pipeline->GetVariant("INSTANCED"))
+                    pipeline = instanced;
             BindPipeline(pipeline);
 
             if(!command.fullscreenTri && command.material && command.material->IsDoubleSided())
@@ -637,6 +673,8 @@ namespace Shard::Engine::Rendering{
                 glDrawElementsIndirect(PrimitiveTopologyToGL(pipeline->GetSpecifications().topology), GL_UNSIGNED_INT, (const void*)(uintptr_t)command.indirectOffset);
                 glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_IndirectBuffer);
             }
+            else if (command.instances)
+                DrawInstances(command, pipeline);
             else if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
                 DrawIndexedIndirect(pipeline, (uint32_t)command.cullSlot);
             else

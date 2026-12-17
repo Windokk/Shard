@@ -262,6 +262,7 @@ namespace Shard::Engine::Rendering {
         std::vector<BillboardProxy> billboards;
         std::vector<SpriteBatchProxy> spriteBatches;
         std::vector<OverlayProxy> overlays;
+        std::vector<glm::vec4> interactors;     // what pushes the foliage aside : position relative to the render origin, radius
         std::vector<SnapshotPayload> payloads;
 
         template <typename T>
@@ -287,6 +288,7 @@ namespace Shard::Engine::Rendering {
             billboards.clear();
             spriteBatches.clear();
             overlays.clear();
+            interactors.clear();
             payloads.clear();
         }
 

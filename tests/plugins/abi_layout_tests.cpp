@@ -606,7 +606,16 @@ static_assert(offsetof(ShardCameraInfo, rotation) == 64, "ShardCameraInfo.rotati
 static_assert(offsetof(ShardCameraInfo, view) == 80, "ShardCameraInfo.view");
 static_assert(offsetof(ShardCameraInfo, projection) == 144, "ShardCameraInfo.projection");
 static_assert(offsetof(ShardCameraInfo, infiniteFarPlane) == 208, "ShardCameraInfo.infiniteFarPlane");
-static_assert(sizeof(ShardRenderApi) == 304, "ShardRenderApi");
+static_assert(sizeof(ShardRenderApi) == 320, "ShardRenderApi");
+static_assert(sizeof(ShardInstanceField) == 72, "ShardInstanceField");
+static_assert(offsetof(ShardInstanceField, samples) == 16, "ShardInstanceField.samples");
+static_assert(offsetof(ShardInstanceField, halfSize) == 24, "ShardInstanceField.halfSize");
+static_assert(offsetof(ShardInstanceField, seed) == 32, "ShardInstanceField.seed");
+static_assert(offsetof(ShardInstanceField, scaleMin) == 44, "ShardInstanceField.scaleMin");
+static_assert(offsetof(ShardInstanceField, heightMax) == 68, "ShardInstanceField.heightMax");
+static_assert(offsetof(ShardRenderApi, instance_batch_generate) == 312, "ShardRenderApi.instance_batch_generate");
+static_assert(sizeof(ShardInteractor) == 32, "ShardInteractor");
+static_assert(offsetof(ShardInstanceBatchDesc, windMode) == 68, "ShardInstanceBatchDesc.windMode");
 static_assert(offsetof(ShardRenderApi, mesh_create) == 8, "ShardRenderApi.mesh_create");
 static_assert(offsetof(ShardRenderApi, mesh_destroy) == 40, "ShardRenderApi.mesh_destroy");
 static_assert(offsetof(ShardRenderApi, texture_create) == 48, "ShardRenderApi.texture_create");
@@ -796,7 +805,7 @@ static_assert(SHARD_SYSTEM_EXCLUSIVE == 1 && SHARD_SYSTEM_MAIN_THREAD == 2, "sys
 static_assert(SHARD_PRIORITY_EARLIEST == -200 && SHARD_PRIORITY_EARLY == -100 && SHARD_PRIORITY_NORMAL == 0 && SHARD_PRIORITY_LATE == 100 && SHARD_PRIORITY_LATEST == 200, "priorities");
 static_assert(SHARD_LOG_INFO == 0 && SHARD_LOG_WARNING == 1 && SHARD_LOG_ERROR == 2, "log levels");
 static_assert(SHARD_COLLIDER_MESH == 1 && SHARD_COLLIDER_BOXES == 2 && SHARD_COLLIDER_HEIGHTFIELD == 3, "collider kinds (height fields 1.14)");
-static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 17, "the ABI revision of these headers");
+static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 19, "the ABI revision of these headers");
 
 TEST(AbiLayout, HeadersPinLayout)
 {

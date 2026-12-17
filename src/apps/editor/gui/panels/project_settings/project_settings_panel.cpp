@@ -590,11 +590,18 @@ namespace Shard::Editor::GUI{
             }
 
             const std::vector<Rendering::RenderPipelineInfo> pipelines = Rendering::RenderPipelineRegistry::Get().List();
-            const bool known = Rendering::RenderPipelineRegistry::Get().Has(rendering->renderPipeline);
+            const bool known = rendering->renderPipeline == Rendering::Renderer::kAutoPipeline || Rendering::RenderPipelineRegistry::Get().Has(rendering->renderPipeline);
             const std::string preview = known ? rendering->renderPipeline : rendering->renderPipeline + "  (missing)";
 
             if (ImGui::BeginCombo("##RenderPipeline", preview.c_str()))
             {
+                if (ImGui::Selectable("auto", rendering->renderPipeline == Rendering::Renderer::kAutoPipeline))
+                {
+                    rendering->renderPipeline = Rendering::Renderer::kAutoPipeline;
+                    renderer->SetRenderPipeline(rendering->renderPipeline);
+                }
+                Tooltip("forward+ until the scene holds many instances (grass, trees), then deferred, which shades each pixel once however many layers overlap.");
+
                 for (const Rendering::RenderPipelineInfo& info : pipelines)
                 {
                     const std::string label = info.path.empty() ? info.name : info.name + "  (" + info.type + ")";
@@ -620,37 +627,49 @@ namespace Shard::Editor::GUI{
 
         m_View.Section("Anti-aliasing");
 
-        reset = false;
-        if (m_View.BeginRow("MSAA Samples", "Samples per pixel of the viewport (multisample anti-aliasing). More samples smooth edges better but cost GPU time and memory ; the GPU's maximum caps the value.",
-                            rendering->msaaSamples != defaults.msaaSamples, &reset))
-        {
-            if (reset)
-            {
-                rendering->msaaSamples = defaults.msaaSamples;
-                renderer->SetMultisampleCount(rendering->msaaSamples);
-            }
+        auto applyAntiAliasing = [&] {
+            renderer->SetMultisampleCount(Projects::EffectiveMsaaSamples(*rendering));
+            renderer->SetTaaEnabled(Projects::EffectiveTaa(*rendering));
+        };
 
-            static const uint32_t counts[] = { 1, 2, 4, 8, 16 };
-            auto countLabel = [](uint32_t count) { return count <= 1 ? std::string("Off") : std::to_string(count) + "x"; };
-            const std::string preview = countLabel(rendering->msaaSamples);
-            if (ImGui::BeginCombo("##MSAASamples", preview.c_str()))
-            {
-                for (uint32_t count : counts)
-                {
-                    const std::string label = countLabel(count);
-                    if (ImGui::Selectable(label.c_str(), rendering->msaaSamples == count))
-                    {
-                        rendering->msaaSamples = count;
-                        renderer->SetMultisampleCount(count);
-                    }
-                }
-                ImGui::EndCombo();
-            }
+        static const char* const antiAliasingLabels[] = { "None", "MSAA", "TAA" };
+        int antiAliasingIndex = int(rendering->antiAliasing);
+        if (m_View.Combo("Method", "The one anti-aliasing system the viewport uses. MSAA smooths geometry edges at the cost of GPU time and memory. TAA accumulates the previous frames with a sub-pixel camera offset : it also smooths shading and shimmering highlights, and costs little, but can ghost on fast motion. Both together would blur the image twice, so only one runs.",
+                         antiAliasingIndex, int(defaults.antiAliasing), antiAliasingLabels, 3))
+        {
+            rendering->antiAliasing = Projects::AntiAliasingMode(antiAliasingIndex);
+            applyAntiAliasing();
         }
 
-        if (m_View.Checkbox("Temporal Anti-aliasing", "Accumulates the previous frames with a sub-pixel camera offset (TAA). Smooths edges, shading and shimmering highlights. Works with or without MSAA.",
-                            rendering->taa, defaults.taa))
-            renderer->SetTaaEnabled(rendering->taa);
+        if (rendering->antiAliasing == Projects::AntiAliasingMode::MSAA)
+        {
+            reset = false;
+            if (m_View.BeginRow("MSAA Samples", "Samples per pixel of the viewport (multisample anti-aliasing). More samples smooth edges better but cost GPU time and memory ; the GPU's maximum caps the value.",
+                                rendering->msaaSamples != defaults.msaaSamples, &reset))
+            {
+                if (reset)
+                {
+                    rendering->msaaSamples = defaults.msaaSamples;
+                    applyAntiAliasing();
+                }
+
+                static const uint32_t counts[] = { 2, 4, 8, 16 };
+                const std::string preview = std::to_string(rendering->msaaSamples) + "x";
+                if (ImGui::BeginCombo("##MSAASamples", preview.c_str()))
+                {
+                    for (uint32_t count : counts)
+                    {
+                        const std::string label = std::to_string(count) + "x";
+                        if (ImGui::Selectable(label.c_str(), rendering->msaaSamples == count))
+                        {
+                            rendering->msaaSamples = count;
+                            applyAntiAliasing();
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+        }
 
         Projects::ShadowSettings& shadows = rendering->shadows;
         const Projects::ShadowSettings& shadowDefaults = defaults.shadows;

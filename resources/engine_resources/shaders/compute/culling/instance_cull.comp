@@ -23,6 +23,17 @@ uniform int uLods;
 uniform int uSubmeshes;
 uniform int uFirstDraw;
 uniform int uFirstVisible;
+uniform int uCrossfade;
+uniform float uThin;
+
+void Emit(int lod, uint value)
+{
+    int draw = uFirstDraw + lod * uSubmeshes;
+    uint index = atomicAdd(drawArgs[draw * 5 + 1], 1u);
+    for (int s = 1; s < uSubmeshes; s++)
+        atomicAdd(drawArgs[(draw + s) * 5 + 1], 1u);
+    instanceVisible[uFirstVisible + lod * uCount + int(index)] = value;
+}
 
 bool Outside(vec4 plane, vec3 centre, float radius)
 {
@@ -35,7 +46,15 @@ void main()
     if (i >= uint(uCount))
         return;
 
-    mat4 object = uModel * instanceTransforms[i];
+    // dropped by the generation of a patch (generate_instances.comp)
+    if (dot(instanceTransforms[i][0].xyz, instanceTransforms[i][0].xyz) == 0.0)
+        return;
+
+    mat4 stored = instanceTransforms[i];
+    stored[0].w = 0.0;
+    stored[1].w = 0.0;
+    stored[2].w = 0.0;
+    mat4 object = uModel * stored;
 
     // faded out : the vertex shader would shrink it to nothing
     if (instanceFade.y > 0.0 && distance(uEye.xyz, object[3].xyz) >= instanceFade.y)
@@ -43,27 +62,49 @@ void main()
 
     vec3 centre = (object * vec4(uSphere.xyz, 1.0)).xyz;
     float radius = uSphere.w * max(max(length(object[0].xyz), length(object[1].xyz)), length(object[2].xyz));
-    float reach = radius + instanceWind.x * 2.0;    // render.wind goes to 2
+    float reach = radius + instanceWind.x * (instanceFade.z > 0.5 ? 3.0 : 2.0) + (instanceWind.z > 0.0 ? 0.5 / instanceWind.z : 0.0);    // render.wind goes to 2, then what leans on it
 
     if (Outside(uPlane0, centre, reach) || Outside(uPlane1, centre, reach) || Outside(uPlane2, centre, reach) ||
         Outside(uPlane3, centre, reach) || Outside(uPlane4, centre, reach) || Outside(uPlane5, centre, reach))
         return;
 
+    uint grow = 0u;
+    if (uThin > 0.0 && instanceFade.y > 0.0)
+    {
+        // farther away fewer instances stay, each a little larger : the same instances every frame, so nothing flickers
+        float keep = 1.0 - uThin * smoothstep(instanceFade.y * 0.3, instanceFade.y, distance(uEye.xyz, object[3].xyz));
+        if (fract(float(i) * 0.7548776662 + 0.5698402909) > keep)
+            return;
+        grow = min(7u, uint((inversesqrt(keep) - 1.0) / 0.12 + 0.5));
+    }
+
     int lod = 0;
+    int farther = -1;
+    uint blend = 0u;
     if (uEye.w > 0.0 && uLods > 1)
     {
         // spread the switch distance from an instance to the next, so that no ring shows
         float spread = 0.85 + 0.3 * fract(float(i) * 0.618034);
         float size = radius * uEye.w * spread / max(distance(uEye.xyz, centre), 1e-3);
-        if (size < uLodSizes.x) lod = 1;
-        if (size < uLodSizes.y) lod = 2;
+        float sizes[3] = float[3](uLodSizes.x, uLodSizes.y, uLodSizes.z);
+        for (int k = 0; k < uLods - 1; k++)
+        {
+            if (size < sizes[k])
+                lod = k + 1;
+            // near a switch the two levels are drawn, each through the half of the screen's dither that the other leaves
+            if (uCrossfade != 0 && size > sizes[k] * 0.85 && size < sizes[k] * 1.15)
+            {
+                lod = k;
+                farther = k + 1;
+                uint q = uint(smoothstep(sizes[k] * 0.85, sizes[k] * 1.15, size) * 127.0 + 0.5);
+                blend = (1u << 28) | (q << 20);
+            }
+        }
         lod = min(lod, uLods - 1);
     }
 
-    int draw = uFirstDraw + lod * uSubmeshes;
-    uint index = atomicAdd(drawArgs[draw * 5 + 1], 1u);
-    for (int s = 1; s < uSubmeshes; s++)
-        atomicAdd(drawArgs[(draw + s) * 5 + 1], 1u);
-
-    instanceVisible[uFirstVisible + lod * uCount + int(index)] = i;
+    blend |= grow << 29;
+    Emit(lod, uint(i) | blend);
+    if (farther >= 0)
+        Emit(farther, uint(i) | blend | (1u << 27));
 }

@@ -91,7 +91,9 @@ namespace Shard::Engine::Rendering {
                     gbufferPass->target = m_GBuffer;
                     gbufferPass->clearColor = true;
                     gbufferPass->clearDepth = true;
-                    gbufferPass->shaderVariant = "SHARD_GBUFFER";                    gbufferPass->debugViewRole = DebugViewRole::GBuffer;
+                    gbufferPass->shaderVariant = "SHARD_GBUFFER";
+                    gbufferPass->debugViewRole = DebugViewRole::GBuffer;
+                    gbufferPass->depthPrepass = true;       // the G-buffer is written once a pixel, not once a layer of grass
                     renderer.AddRenderPass(gbufferPass, kGBufferPass, {});
 
                     const Filesystem::Path directory = Core::GetEngine().GetFileManager()->GetEngineResRoot() / "shaders/mesh";

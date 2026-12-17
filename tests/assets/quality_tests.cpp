@@ -490,3 +490,56 @@ TEST(QualityProjectFile, ChangingThePresetMakesTheProjectDirty) {
     EXPECT_TRUE(project->HasUnsavedChanges());
     std::filesystem::remove_all(dir);
 }
+
+TEST(AntiAliasing, OnlyOneSystemReachesTheRenderer) {
+    RenderingSettings rendering;
+    rendering.msaaSamples = 4;
+
+    rendering.antiAliasing = AntiAliasingMode::MSAA;
+    EXPECT_EQ(EffectiveMsaaSamples(rendering), 4u);
+    EXPECT_FALSE(EffectiveTaa(rendering));
+
+    rendering.antiAliasing = AntiAliasingMode::TAA;
+    EXPECT_EQ(EffectiveMsaaSamples(rendering), 1u) << "the samples stay in the file but are not used";
+    EXPECT_TRUE(EffectiveTaa(rendering));
+
+    rendering.antiAliasing = AntiAliasingMode::None;
+    EXPECT_EQ(EffectiveMsaaSamples(rendering), 1u);
+    EXPECT_FALSE(EffectiveTaa(rendering));
+}
+
+TEST(AntiAliasing, TheModeRoundTripsAndOldFilesAreMapped) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "shard_aa_roundtrip";
+    std::filesystem::create_directories(dir);
+    auto project = MakeProject(dir);
+    const std::string file = (dir / "project.json").generic_string();
+
+    project->GetRenderingSettings()->antiAliasing = AntiAliasingMode::TAA;
+    ASSERT_TRUE(Shard::Engine::Filesystem::Path(file).WriteFile(Serialization::ProjectToJson(project.get()).dump()));
+    auto loaded = Serialization::DeserializeProject(Shard::Engine::Filesystem::Path(file));
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->GetRenderingSettings()->antiAliasing, AntiAliasingMode::TAA);
+
+    // before the choice : msaaSamples and taa were separate, and could both be on
+    nlohmann::json data = Serialization::ProjectToJson(project.get());
+    data["rendering"].erase("antiAliasing");
+    data["rendering"]["msaaSamples"] = 4;
+    data["rendering"]["taa"] = true;
+    ASSERT_TRUE(Shard::Engine::Filesystem::Path(file).WriteFile(data.dump()));
+    loaded = Serialization::DeserializeProject(Shard::Engine::Filesystem::Path(file));
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->GetRenderingSettings()->antiAliasing, AntiAliasingMode::TAA);
+
+    data["rendering"]["taa"] = false;
+    ASSERT_TRUE(Shard::Engine::Filesystem::Path(file).WriteFile(data.dump()));
+    loaded = Serialization::DeserializeProject(Shard::Engine::Filesystem::Path(file));
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->GetRenderingSettings()->antiAliasing, AntiAliasingMode::MSAA);
+
+    data["rendering"]["msaaSamples"] = 1;
+    ASSERT_TRUE(Shard::Engine::Filesystem::Path(file).WriteFile(data.dump()));
+    loaded = Serialization::DeserializeProject(Shard::Engine::Filesystem::Path(file));
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->GetRenderingSettings()->antiAliasing, AntiAliasingMode::None);
+    std::filesystem::remove_all(dir);
+}

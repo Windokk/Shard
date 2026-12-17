@@ -157,12 +157,16 @@ namespace Shard::Engine::Projects{
         float pointFilterRadius = 0.05f;
     };
 
+    // One anti-aliasing system at a time : MSAA and TAA together blur the image twice and cost both
+    enum class AntiAliasingMode : uint8_t { None, MSAA, TAA };
+
     struct RenderingSettings{
         bool occlusionCulling = true;
 
-        uint32_t msaaSamples = 4;
+        AntiAliasingMode antiAliasing = AntiAliasingMode::MSAA;
 
-        bool taa = false;
+        // Used when antiAliasing is MSAA ; 1 is no multisampling
+        uint32_t msaaSamples = 4;
 
         std::string renderPipeline = "forward+";
 
@@ -175,6 +179,10 @@ namespace Shard::Engine::Projects{
 
         ShadowSettings shadows;
     };
+
+    // What the renderer is given : the samples of the viewport and whether the temporal pass runs. Never both.
+    inline uint32_t EffectiveMsaaSamples(const RenderingSettings& rendering){ return rendering.antiAliasing == AntiAliasingMode::MSAA ? rendering.msaaSamples : 1u; }
+    inline bool EffectiveTaa(const RenderingSettings& rendering){ return rendering.antiAliasing == AntiAliasingMode::TAA; }
 
     struct TagSettings{
         std::map<std::string, std::string> tags;

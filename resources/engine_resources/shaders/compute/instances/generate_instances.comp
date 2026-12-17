@@ -1,0 +1,106 @@
+#version 430 core
+
+// Makes the instances of a batch from a field of ground (ShardInstanceField, InstanceCullingManager::Generate) : one candidate in each cell of a grid, jittered,
+// kept by the density of the field and the slope, placed on the ground. A candidate that is dropped leaves a zero matrix, which the culling skips.
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 30) writeonly buffer InstanceTransforms {   // common/instancing.glsl
+    vec4 instanceWind;
+    vec4 instanceFade;
+    mat4 instanceTransforms[];
+};
+layout(std430, binding = 32) readonly buffer Field { float field[]; };    // 5 floats a sample : height above the batch's origin, density, the ground's colour
+
+uniform int uCells;             // per side
+uniform float uHalf;            // metres : the field spans [-uHalf, +uHalf]
+uniform float uCell;
+uniform vec2 uFieldSize;     // samples in x and z
+uniform int uSeed;
+uniform vec2 uPick;            // index, count (0 : all)
+uniform vec2 uScale;
+uniform float uAlign;
+uniform vec2 uSlope;            // degrees
+
+uint Pcg(uint v)
+{
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float Next(inout uint state)
+{
+    state = Pcg(state);
+    return float(state >> 8u) * (1.0 / 16777216.0);
+}
+
+struct Ground { float height; float density; vec3 colour; };
+
+Ground Fetch(ivec2 p)
+{
+    ivec2 size = ivec2(uFieldSize);
+    p = clamp(p, ivec2(0), size - 1);
+    int at = (p.y * size.x + p.x) * 5;
+    return Ground(field[at], field[at + 1], vec3(field[at + 2], field[at + 3], field[at + 4]));
+}
+
+Ground Mix(Ground a, Ground b, float t) { return Ground(mix(a.height, b.height, t), mix(a.density, b.density, t), mix(a.colour, b.colour, t)); }
+
+Ground Sample(vec2 s)
+{
+    ivec2 i = ivec2(floor(s));
+    vec2 f = s - vec2(i);
+    return Mix(Mix(Fetch(i), Fetch(i + ivec2(1, 0)), f.x), Mix(Fetch(i + ivec2(0, 1)), Fetch(i + ivec2(1, 1)), f.x), f.y);
+}
+
+float HeightAt(vec2 s) { return Sample(s).height; }
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= uint(uCells * uCells))
+        return;
+    instanceTransforms[index] = mat4(0.0);
+
+    int cx = int(index) % uCells, cz = int(index) / uCells;
+    uint state = Pcg(uint(uSeed) ^ Pcg(uint(cx) * 0x9E3779B1u ^ Pcg(uint(cz) + 0x85EBCA6Bu)));
+    vec2 p = -vec2(uHalf) + (vec2(cx, cz) + vec2(Next(state), Next(state))) * uCell;
+    float densityDraw = Next(state), pick = Next(state), scaleDraw = Next(state), yaw = Next(state);
+    if (p.x >= uHalf || p.y >= uHalf)
+        return;
+
+    float step = 2.0 * uHalf / (uFieldSize.x - 1.0);
+    vec2 s = (p + vec2(uHalf)) / step;
+    Ground here = Sample(s);
+    if (densityDraw >= here.density)
+        return;
+    if (uPick.y > 0.5 && min(uint(pick * uPick.y), uint(uPick.y) - 1u) != uint(uPick.x))
+        return;
+
+    float hx = (HeightAt(s + vec2(1.0, 0.0)) - HeightAt(s - vec2(1.0, 0.0))) / (2.0 * step);
+    float hz = (HeightAt(s + vec2(0.0, 1.0)) - HeightAt(s - vec2(0.0, 1.0))) / (2.0 * step);
+    float slope = degrees(atan(length(vec2(hx, hz))));
+    if (slope < uSlope.x || slope > uSlope.y)
+        return;
+
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 axis = normalize(mix(up, normalize(vec3(-hx, 1.0, -hz)), uAlign));
+
+    // the rotation that takes +Y to the axis, then the turn about Y
+    mat3 tilt = mat3(1.0);
+    float c = dot(up, axis);
+    if (c < -0.9999)
+        tilt = mat3(1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0);
+    else {
+        vec3 v = cross(up, axis);
+        mat3 k = mat3(0.0, v.z, -v.y, -v.z, 0.0, v.x, v.y, -v.x, 0.0);
+        tilt = mat3(1.0) + k + k * k * (1.0 / (1.0 + c));
+    }
+    float angle = yaw * 6.283185307179586, sn = sin(angle), cs = cos(angle);
+    mat3 turn = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
+    mat3 basis = tilt * turn * mix(uScale.x, uScale.y, scaleDraw);
+
+    // the ground's colour rides in the w of the first three columns, which the vertex shaders take out again (common/instancing.glsl, InstanceGround)
+    instanceTransforms[index] = mat4(vec4(basis[0], here.colour.r), vec4(basis[1], here.colour.g), vec4(basis[2], here.colour.b), vec4(p.x, here.height, p.y, 1.0));
+}

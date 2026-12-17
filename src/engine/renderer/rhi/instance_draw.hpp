@@ -13,7 +13,7 @@ namespace Shard::Engine::Rendering {
     // How the instances of a batch move in their vertex shader, the same in every pass. As shaders/common/instancing.glsl declares it, ahead of the transforms.
     struct InstanceMotion {
         glm::vec4 wind{ 0.0f };     // sway of the top in metres, the lowest point of the mesh, 1 / its height, the batch's place in the gusts (radians)
-        glm::vec4 fade{ 0.0f };     // the distance to the camera where an instance starts to shrink, the one where it is gone (0 : no fade)
+        glm::vec4 fade{ 0.0f };     // the distance to the camera where an instance starts to shrink, the one where it is gone (0 : no fade), the wind mode
     };
 
     // What changes from a frame to the next for every instance batch
@@ -21,13 +21,29 @@ namespace Shard::Engine::Rendering {
         float time = 0.0f;          // seconds, what the wind follows
         float previousTime = 0.0f;  // at the frame before, for the motion vectors
         float windScale = 1.0f;     // render.wind
+        float windDirection = 0.38f;    // radians from +X towards +Z, the horizontal way the gusts travel (render.wind_direction)
         glm::vec3 eye{ 0.0f };      // the main camera, relative to the render origin : what the fade is measured from, shadows included
+        bool cheapFoliage = true;   // render.foliage_lighting
+        static constexpr uint32_t kMaxInteractors = 8;
+        glm::vec4 interactors[kMaxInteractors]{};   // what pushes the foliage aside : position relative to the render origin, radius
+        uint32_t interactorCount = 0;
+    };
+
+    // A patch of ground that makes its instances on the GPU (ShardInstanceField, shaders/compute/instances/generate_instances.comp) : the set holds this and no transforms.
+    struct InstanceField {
+        uint32_t width = 0, height = 0;
+        std::vector<float> samples;     // width * height of 5 floats : the height above the batch's origin, the density, the colour of the ground
+        float halfSize = 0.0f, cell = 1.0f;
+        uint32_t seed = 0, pickIndex = 0, pickCount = 0;
+        float scaleMin = 1.0f, scaleMax = 1.0f, alignToNormal = 0.0f, slopeMin = 0.0f, slopeMax = 90.0f;
+        uint32_t cells = 0;             // per side : cells * cells candidates, the slots of the batch
     };
 
     // The transforms of an instance batch : a mesh drawn many times with one draw call. They are relative to the batch's origin, which is the model matrix of
     // the draw, so a change of render origin leaves them alone. Never changes once made : new instances are a new set.
     struct InstanceSet {
         std::vector<glm::mat4> transforms;
+        std::shared_ptr<const InstanceField> field;     // instead of the transforms : the GPU makes them
         glm::vec3 boundsMin{ 0.0f };    // of every instance, in the batch's space : what culling tests
         glm::vec3 boundsMax{ 0.0f };
         float maxScale = 1.0f;
@@ -42,6 +58,8 @@ namespace Shard::Engine::Rendering {
 
         std::shared_ptr<const InstanceSet> set;
         std::shared_ptr<StorageBuffer> buffer;
+        std::shared_ptr<StorageBuffer> fieldBuffer;     // the samples of a generated set
+        mutable bool generated = false;                 // the GPU has made the transforms of `buffer`
         uint64_t serial = 0;            // says to the passes that cache their output that the instances changed
 
         // for the per-instance culling (features/culling/instance_culling_manager.hpp)
@@ -49,7 +67,7 @@ namespace Shard::Engine::Rendering {
         uint32_t lodCount = 1;          // levels of detail of the mesh that have draw commands
         uint32_t submeshCount = 1;
 
-        uint32_t Count() const { return set ? uint32_t(set->transforms.size()) : 0u; }
+        uint32_t Count() const { return !set ? 0u : set->field ? set->field->cells * set->field->cells : uint32_t(set->transforms.size()); }
     };
 
     // The instances of a batch that one view draws, for one level of detail of one submesh

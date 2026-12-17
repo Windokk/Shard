@@ -1,6 +1,7 @@
 #include "engine/renderer/rhi/instance_draw.hpp"
 #include "engine/renderer/rhi/depth_convention.hpp"
 #include "vk_api.hpp"
+#include "engine/renderer/rhi/instance_bind.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -966,12 +967,8 @@ namespace Shard::Engine::Rendering {
                     culled.visible->Bind(InstanceDraw::kVisibleBinding);
                 bound.SetInt("uInstanceFirst", useCulled ? int(culled.firstVisible) : 0);
                 bound.SetBool("uInstanceCulled", useCulled);
-                if (m_Scene && bound.GetActiveUniformsMap().count("uInstanceClock") != 0)
-                {
-                    const InstanceFrame frame = m_Scene->GetInstanceFrame();
-                    bound.SetVec4("uInstanceClock", glm::vec4(frame.time, frame.previousTime, frame.windScale, 0.0f));
-                    bound.SetVec3("uInstanceEye", frame.eye);
-                }
+                if (m_Scene)
+                    BindInstanceFrame(bound, m_Scene->GetInstanceFrame());
                 meshInstances = instances->Count();
             }
             else

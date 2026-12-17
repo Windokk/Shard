@@ -4,6 +4,7 @@
 
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/renderer_api.hpp"
+#include "engine/renderer/rhi/gpu_profiler.hpp"
 #include "engine/renderer/rhi/resources/buffer/storage_buffer.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh_lod.hpp"
@@ -20,7 +21,7 @@ namespace Shard::Engine::Rendering {
 
         constexpr size_t kMinLodTriangles = 300;        // a mesh below this is drawn as it is
         // Projected radius of an instance, in half screen heights, under which the next level takes over
-        constexpr float kLodSizes[InstanceCullingManager::kMaxLods - 1] = { 0.25f, 0.08f };
+        constexpr float kLodSizes[InstanceCullingManager::kMaxLods - 1] = { 0.25f, 0.08f, 0.025f };
         constexpr uint32_t kArgWords = 5;
 
         uint32_t NextPowerOfTwo(uint32_t value)
@@ -51,6 +52,44 @@ namespace Shard::Engine::Rendering {
         specs.debugName = "InstanceCull";
         m_Pipeline = renderer->GetOrAddComputePipeline(specs);
         m_Ready = m_Pipeline != nullptr;
+
+        m_GenerateShader = ComputeShader::Create(resRoot / "shaders/compute/instances/generate_instances.comp");
+        if (m_GenerateShader && !m_GenerateShader->GetShaderName().empty())
+        {
+            ComputePipelineSpecifications generate;
+            generate.shader = m_GenerateShader;
+            generate.debugName = "InstanceGenerate";
+            m_GeneratePipeline = renderer->GetOrAddComputePipeline(generate);
+        }
+        if (!m_GeneratePipeline)
+            DEBUG_ERROR("InstanceCullingManager : failed to load shaders/compute/instances/generate_instances.comp - the batches that a field of ground makes are not drawn");
+    }
+
+    void InstanceCullingManager::Generate(const InstanceDraw& instances)
+    {
+        if (instances.generated || !instances.set || !instances.set->field || !instances.buffer || !instances.fieldBuffer)
+            return;
+        instances.generated = true;
+        if (!m_GeneratePipeline)
+            return;
+
+        const InstanceField& field = *instances.set->field;
+        GpuScope scope(m_Renderer->GetRendererAPI()->GetGpuProfiler(), "  generate instances");
+        m_GeneratePipeline->Bind();
+        instances.buffer->Bind(InstanceDraw::kBinding);
+        instances.fieldBuffer->Bind(kFieldBinding);
+        m_GenerateShader->SetInt("uCells", int(field.cells));
+        m_GenerateShader->SetFloat("uHalf", field.halfSize);
+        m_GenerateShader->SetFloat("uCell", field.cell);
+        m_GenerateShader->SetVec2("uFieldSize", glm::vec2(float(field.width), float(field.height)));
+        m_GenerateShader->SetInt("uSeed", int(field.seed));
+        m_GenerateShader->SetVec2("uPick", glm::vec2(float(field.pickIndex), float(field.pickCount)));
+        m_GenerateShader->SetVec2("uScale", glm::vec2(field.scaleMin, field.scaleMax));
+        m_GenerateShader->SetFloat("uAlign", field.alignToNormal);
+        m_GenerateShader->SetVec2("uSlope", glm::vec2(field.slopeMin, field.slopeMax));
+        m_Renderer->DispatchCompute(m_GeneratePipeline, (field.cells * field.cells + 63) / 64, 1, 1, MemoryBarrierBit::None);
+        m_Renderer->GetRendererAPI()->MemoryBarrier(MemoryBarrierBit::ShaderStorage | MemoryBarrierBit::Command);
+        m_Renderer->GetRendererAPI()->InvalidateStateCache();
     }
 
     const std::vector<std::shared_ptr<Mesh>>& InstanceCullingManager::LodsOf(const std::shared_ptr<Mesh>& mesh)
@@ -84,7 +123,7 @@ namespace Shard::Engine::Rendering {
         entry.source = mesh;
         entry.levels.clear();
         std::string sizes = std::to_string(source.indices.size() / 3);
-        for (const MeshCPUData& data : BuildMeshLods(source, { { 0.25f, 0.5f, 1.7f }, { 0.08f, 0.2f, 2.8f } }))
+        for (const MeshCPUData& data : BuildMeshLods(source, { { 0.25f, 0.5f, 1.7f }, { 0.08f, 0.2f, 2.8f }, { 0.02f, 0.05f, 5.0f } }))
         {
             std::shared_ptr<Mesh> level = Mesh::Create();
             if (!level)
@@ -105,7 +144,14 @@ namespace Shard::Engine::Rendering {
             return false;
 
         ViewState& state = m_Views[key];
-        const bool computed = state.frame == m_Frame;
+        bool computed = state.frame == m_Frame;
+        if (computed)
+            for (const DrawCommand& command : drawList)
+                if (command.instances && command.instances->Count() > 0 && command.instances->buffer && state.batches.find(command.instances.get()) == state.batches.end())
+                {
+                    computed = false;       // a pass of the same view that draws a batch the one before did not
+                    break;
+                }
 
         std::vector<const DrawCommand*> batches;        // one command of each batch, in the list's order
         uint32_t visibleCount = 0, drawCount = 0;
@@ -117,6 +163,7 @@ namespace Shard::Engine::Rendering {
                 const InstanceDraw* instances = command.instances.get();
                 if (!instances || instances->Count() == 0 || !instances->buffer)
                     continue;
+                Generate(*instances);
                 const auto [it, added] = state.batches.try_emplace(instances);
                 if (!added)
                     continue;
@@ -171,6 +218,8 @@ namespace Shard::Engine::Rendering {
         }
         state.args->SetData(state.argData.data(), uint32_t(state.argData.size() * sizeof(uint32_t)));
 
+        const std::string scopeName = "  cull " + key;
+        GpuScope cullScope(m_Renderer->GetRendererAPI()->GetGpuProfiler(), scopeName.c_str());
         m_Pipeline->Bind();
         for (const DrawCommand* command : batches)
         {
@@ -184,9 +233,11 @@ namespace Shard::Engine::Rendering {
             m_Shader->SetMat4("uModel", command->modelMatrix);
             for (int i = 0; i < 6; ++i)
                 m_Shader->SetVec4("uPlane" + std::to_string(i), view.hasPlanes ? view.planes[i] : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
-            m_Shader->SetVec4("uEye", glm::vec4(view.eye, view.lodScale));
+            m_Shader->SetVec4("uEye", glm::vec4(view.eye, view.lodScale * (instances.set && instances.set->motion.wind.x > 0.0f ? view.foliageBias : 1.0f)));
             m_Shader->SetVec4("uSphere", instances.sphere);
-            m_Shader->SetVec4("uLodSizes", glm::vec4(kLodSizes[0], kLodSizes[1], 0.0f, 0.0f));
+            m_Shader->SetVec4("uLodSizes", glm::vec4(kLodSizes[0], kLodSizes[1], kLodSizes[2], 0.0f));
+            m_Shader->SetInt("uCrossfade", view.crossfade ? 1 : 0);
+            m_Shader->SetFloat("uThin", view.thinning);
             m_Shader->SetInt("uCount", int(batch.count));
             m_Shader->SetInt("uLods", int(batch.lods));
             m_Shader->SetInt("uSubmeshes", int(batch.submeshes));

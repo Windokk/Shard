@@ -161,8 +161,16 @@ namespace Shard::Engine::Serialization{
                 if(rendering.contains("msaaSamples") && rendering["msaaSamples"].is_number_unsigned())
                     renderingSettings.msaaSamples = std::clamp<uint32_t>(rendering["msaaSamples"], 1u, 16u);
 
-                if(rendering.contains("taa") && rendering["taa"].is_boolean())
-                    renderingSettings.taa = rendering["taa"];
+                if(rendering.contains("antiAliasing") && rendering["antiAliasing"].is_string()){
+                    const std::string mode = rendering["antiAliasing"];
+                    renderingSettings.antiAliasing = mode == "taa" ? Projects::AntiAliasingMode::TAA : mode == "none" ? Projects::AntiAliasingMode::None : Projects::AntiAliasingMode::MSAA;
+                }
+                else if(rendering.contains("taa") && rendering["taa"].is_boolean() && rendering["taa"]){
+                    renderingSettings.antiAliasing = Projects::AntiAliasingMode::TAA;     // a file from before the choice : both could be on, the temporal one wins
+                }
+                else if(rendering.contains("msaaSamples")){
+                    renderingSettings.antiAliasing = renderingSettings.msaaSamples > 1 ? Projects::AntiAliasingMode::MSAA : Projects::AntiAliasingMode::None;
+                }
 
                 if(rendering.contains("ssao") && rendering["ssao"].is_boolean())
                     renderingSettings.ssao = rendering["ssao"];
@@ -347,7 +355,10 @@ namespace Shard::Engine::Serialization{
 
         data["rendering"]["occlusionCulling"] = pro->GetRenderingSettings()->occlusionCulling;
         data["rendering"]["msaaSamples"] = pro->GetRenderingSettings()->msaaSamples;
-        data["rendering"]["taa"] = pro->GetRenderingSettings()->taa;
+        {
+            const Projects::AntiAliasingMode mode = pro->GetRenderingSettings()->antiAliasing;
+            data["rendering"]["antiAliasing"] = mode == Projects::AntiAliasingMode::TAA ? "taa" : mode == Projects::AntiAliasingMode::None ? "none" : "msaa";
+        }
         data["rendering"]["renderPipeline"] = pro->GetRenderingSettings()->renderPipeline;
         data["rendering"]["ssao"] = pro->GetRenderingSettings()->ssao;
         data["rendering"]["ssr"] = pro->GetRenderingSettings()->ssr;

@@ -116,13 +116,15 @@ namespace Shard::Engine::Plugins::CAbi {
             std::vector<ShardMaterial> materials;
             uint32_t flags = 0;
             double origin[3] = {};
-            float windStrength = 0, fadeStart = 0, fadeEnd = 0;
+            float windStrength = 0, fadeStart = 0, fadeEnd = 0, windMode = 0;
             std::vector<ShardInstance> instances;
+            std::shared_ptr<const InstanceField> field;     // instead of the instances : the GPU makes them
             uint32_t maxInstances = 0;
             int componentBase = 0;
             // the instances as the renderer takes them, made again when they or the mesh's bounds change
             std::shared_ptr<const InstanceSet> set;
             glm::vec3 setMeshMin = glm::vec3(0), setMeshMax = glm::vec3(0);
+            float heightMin = 0, heightMax = 0;     // of the field
         };
 
         struct SpriteBatchRec {
@@ -136,6 +138,10 @@ namespace Shard::Engine::Plugins::CAbi {
         OwnedTable<MaterialRec> gMaterials;
         OwnedTable<ObjectRec> gObjects;
         OwnedTable<InstanceBatchRec> gInstanceBatches;
+
+        constexpr uint32_t kMaxInteractors = 64;
+        std::mutex gInteractorMutex;
+        std::unordered_map<PluginOwner, std::vector<ShardInteractor>> gInteractors;
         OwnedTable<SpriteBatchRec> gSpriteBatches;
         OwnedTable<TextureRec> gTextures;
 
@@ -154,6 +160,7 @@ namespace Shard::Engine::Plugins::CAbi {
             ctx.OnRelease("render", [owner] {
                 gObjects.RemoveOwner(owner);
                 gInstanceBatches.RemoveOwner(owner);
+                { std::lock_guard<std::mutex> lock(gInteractorMutex); gInteractors.erase(owner); }
                 gSpriteBatches.RemoveOwner(owner);
                 ReleaseOverlays(owner);
                 gMaterials.RemoveOwner(owner);
@@ -933,6 +940,7 @@ namespace Shard::Engine::Plugins::CAbi {
                     rec->windStrength = std::isfinite(desc->windStrength) ? std::max(desc->windStrength, 0.f) : 0.f;
                     rec->fadeEnd = std::isfinite(desc->fadeEnd) ? std::max(desc->fadeEnd, 0.f) : 0.f;
                     rec->fadeStart = std::isfinite(desc->fadeStart) ? std::clamp(desc->fadeStart, 0.f, rec->fadeEnd) : 0.f;
+                    rec->windMode = desc->windMode > 0.5f ? 1.f : 0.f;
                 }
                 rec->componentBase = gNextComponentId.fetch_add(int(kMaxInstancesPerBatch));
                 *out = gInstanceBatches.Add(PluginOwner(handle), rec);
@@ -948,6 +956,44 @@ namespace Shard::Engine::Plugins::CAbi {
                 if (!r) return SHARD_E_STALE_HANDLE;
                 std::lock_guard<std::mutex> lock(r->mutex);
                 r->instances.assign(instances, instances + std::min(count, r->maxInstances));
+                r->field.reset();
+                r->set.reset();
+                return SHARD_OK;
+            } catch (...) { return SHARD_E_INTERNAL; }
+        }
+
+        ShardResult SHARD_CALL InstanceBatchGenerate(ShardPluginCtx handle, ShardInstanceBatch batch, const ShardInstanceField* in)
+        {
+            try {
+                if (!in || in->structSize < sizeof(ShardInstanceField) || !in->samples) return SHARD_E_INVALID_ARG;
+                if (in->width < 2 || in->width != in->height || in->width > 1024) return SHARD_E_INVALID_ARG;
+                if (!(in->halfSize > 0.f) || !(in->cell > 0.f) || !std::isfinite(in->halfSize) || !std::isfinite(in->cell)) return SHARD_E_INVALID_ARG;
+                if (!std::isfinite(in->scaleMin) || !std::isfinite(in->scaleMax) || !std::isfinite(in->heightMin) || !std::isfinite(in->heightMax)) return SHARD_E_INVALID_ARG;
+                if (in->pickCount && in->pickIndex >= in->pickCount) return SHARD_E_INVALID_ARG;
+                std::shared_ptr<InstanceBatchRec> r = gInstanceBatches.Get(PluginOwner(handle), batch);
+                if (!r) return SHARD_E_STALE_HANDLE;
+                const double side = std::ceil(2.0 * double(in->halfSize) / double(in->cell));
+                if (side * side > double(r->maxInstances)) return SHARD_E_INVALID_ARG;
+                auto field = std::make_shared<InstanceField>();
+                field->width = in->width;
+                field->height = in->height;
+                field->samples.assign(in->samples, in->samples + size_t(in->width) * in->height * 5);
+                field->halfSize = in->halfSize;
+                field->cell = in->cell;
+                field->seed = in->seed;
+                field->pickIndex = in->pickCount ? in->pickIndex : 0;
+                field->pickCount = in->pickCount;
+                field->scaleMin = std::min(in->scaleMin, in->scaleMax);
+                field->scaleMax = std::max(in->scaleMin, in->scaleMax);
+                field->alignToNormal = std::clamp(in->alignToNormal, 0.f, 1.f);
+                field->slopeMin = in->slopeMin;
+                field->slopeMax = in->slopeMax;
+                field->cells = uint32_t(side);
+                std::lock_guard<std::mutex> lock(r->mutex);
+                r->instances.clear();
+                r->field = std::move(field);
+                r->heightMin = in->heightMin;
+                r->heightMax = in->heightMax;
                 r->set.reset();
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
@@ -1037,6 +1083,19 @@ namespace Shard::Engine::Plugins::CAbi {
                 const glm::vec2 ndc = glm::vec2(clip) / clip.w;
                 out[0] = (ndc.x * 0.5f + 0.5f) * float(frame.width);
                 out[1] = (1.0f - (ndc.y * 0.5f + 0.5f)) * float(frame.height);
+                return SHARD_OK;
+            } catch (...) { return SHARD_E_INTERNAL; }
+        }
+
+        ShardResult SHARD_CALL SetInteractors(ShardPluginCtx handle, const ShardInteractor* interactors, uint32_t count)
+        {
+            try {
+                if (count > 0 && !interactors) return SHARD_E_INVALID_ARG;
+                std::vector<ShardInteractor> list;
+                for (uint32_t i = 0; i < std::min(count, kMaxInteractors); ++i)
+                    if (std::isfinite(interactors[i].radius) && interactors[i].radius > 0.f) list.push_back(interactors[i]);
+                std::lock_guard<std::mutex> lock(gInteractorMutex);
+                gInteractors[PluginOwner(handle)] = std::move(list);
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
         }
@@ -1141,6 +1200,17 @@ namespace Shard::Engine::Plugins::CAbi {
     void ExtractPluginRender(const RenderSnapshot& previous, RenderSnapshot& next)
     {
         gUploads = 0;
+        {
+            std::lock_guard<std::mutex> lock(gInteractorMutex);
+            for (const auto& [owner, list] : gInteractors)
+                for (const ShardInteractor& it : list) {
+                    const glm::vec3 at = Core::WorldPosition::FromDVec3(glm::dvec3(it.position[0], it.position[1], it.position[2])).RelativeTo(next.renderOrigin);
+                    next.interactors.emplace_back(at, it.radius);
+                }
+        }
+        const glm::vec3 eye = next.camera.position;
+        std::sort(next.interactors.begin(), next.interactors.end(), [&](const glm::vec4& a, const glm::vec4& b) { const glm::vec3 da = glm::vec3(a) - eye, db = glm::vec3(b) - eye; return glm::dot(da, da) < glm::dot(db, db); });
+        if (next.interactors.size() > 8) next.interactors.resize(8);
         gInstanceBatches.ForEachAll([&](uint64_t handle, InstanceBatchRec& batch, PluginOwner owner) {
             std::shared_ptr<MeshRec> meshRec = gMeshes.Get(owner, batch.mesh);
             if (!meshRec || (batch.flags & SHARD_OBJECT_HIDDEN)) return;
@@ -1148,7 +1218,7 @@ namespace Shard::Engine::Plugins::CAbi {
             if (!mesh) return;
             std::vector<std::shared_ptr<Material>> materials = MaterialsOf(owner, batch.materials, meshRec->slots);
             std::lock_guard<std::mutex> lock(batch.mutex);
-            if (batch.instances.empty()) return;
+            if (batch.instances.empty() && !batch.field) return;
 
             const auto local = [](const ShardInstance& inst, const Core::WorldPosition& from, const glm::dvec3& origin) {
                 ShardRenderTransform t{};
@@ -1158,8 +1228,8 @@ namespace Shard::Engine::Plugins::CAbi {
             };
             const glm::dvec3 origin(batch.origin[0], batch.origin[1], batch.origin[2]);
 
-            // Translucent instances are sorted against the rest of the scene one by one ; OpenGL has no instanced variant of the shaders
-            const bool separate = RendererAPI::Current()->GetAPI() == RendererAPI::API::OpenGL ||
+            // Translucent instances are sorted against the rest of the scene one by one, unless the batch asks for one draw (SHARD_OBJECT_SINGLE_DRAW)
+            const bool separate = !batch.field && (batch.flags & SHARD_OBJECT_SINGLE_DRAW) == 0 &&
                 std::any_of(materials.begin(), materials.end(), [](const std::shared_ptr<Material>& m) { return m && m->GetOpacity() == Opacity::Translucent; });
             if (separate) {
                 for (size_t i = 0; i < batch.instances.size(); ++i) {
@@ -1185,6 +1255,17 @@ namespace Shard::Engine::Plugins::CAbi {
                 set->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
                 set->maxScale = 0.f;
                 const glm::vec3 centre = (lo + hi) * 0.5f, extent = (hi - lo) * 0.5f;
+                if (batch.field) {
+                    // the GPU makes the instances : the bounds are the field's, grown by the biggest instance
+                    const InstanceField& field = *batch.field;
+                    const glm::vec3 reachOf = glm::max(glm::abs(lo), glm::abs(hi));
+                    const float reachOut = std::max({ reachOf.x, reachOf.y, reachOf.z }) * field.scaleMax;
+                    set->field = batch.field;
+                    set->boundsMin = glm::vec3(-field.halfSize - reachOut, batch.heightMin - reachOut, -field.halfSize - reachOut);
+                    set->boundsMax = glm::vec3(field.halfSize + reachOut, batch.heightMax + reachOut, field.halfSize + reachOut);
+                    set->maxScale = field.scaleMax;
+                }
+                else
                 for (const ShardInstance& inst : batch.instances) {
                     const glm::mat4 m = local(inst, Core::WorldPosition(), glm::dvec3(0.0));
                     const glm::vec3 at = glm::vec3(m * glm::vec4(centre, 1.f));
@@ -1198,13 +1279,14 @@ namespace Shard::Engine::Plugins::CAbi {
                     // where the batch stands in the gusts, kept in double : the wave goes on from one batch to the next (instancing.glsl)
                     const double place = std::fmod((origin.x * 0.928 + origin.z * 0.371) * 0.35, 6.283185307179586);
                     set->motion.wind = glm::vec4(batch.windStrength, lo.y, 1.f / std::max(hi.y - lo.y, 1e-4f), float(place));
-                    const glm::vec3 reach(batch.windStrength * 2.f);    // render.wind goes to 2
+                    const glm::vec3 reach(batch.windStrength * (batch.windMode > 0.5f ? 3.f : 2.f) + (hi.y - lo.y) * 0.5f);    // render.wind goes to 2, then what leans on it
                     set->boundsMin -= reach;
                     set->boundsMax += reach;
                 }
+                set->motion.fade = glm::vec4(0.f, 0.f, batch.windMode, 0.f);
                 if (batch.fadeEnd > 0.f)
                     // smoothstep wants two different edges
-                    set->motion.fade = glm::vec4(std::min(batch.fadeStart, batch.fadeEnd * 0.999f), batch.fadeEnd, 0.f, 0.f);
+                    set->motion.fade = glm::vec4(std::min(batch.fadeStart, batch.fadeEnd * 0.999f), batch.fadeEnd, batch.windMode, 0.f);
                 batch.set = std::move(set);
                 batch.setMeshMin = lo;
                 batch.setMeshMax = hi;
@@ -1299,7 +1381,7 @@ namespace Shard::Engine::Plugins::CAbi {
             &SpriteBatchCreate, &SpriteBatchSet, &SpriteBatchSetFlags, &SpriteBatchDestroy,
             &InstanceBatchCreate, &InstanceBatchSet, &InstanceBatchDestroy,
             &OverlayAdd, &OverlayRemove, &GeometryCreate, &GeometryDestroy,
-            &CameraInfo, &WorldToScreen, &ScreenToRay };
+            &CameraInfo, &WorldToScreen, &ScreenToRay, &SetInteractors, &InstanceBatchGenerate };
         return &api;
     }
 }

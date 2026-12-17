@@ -184,7 +184,7 @@
       "meshes": [
         "models/grass_a.fbx"
       ],
-      "spacing": 0.25,
+      "spacing": 0.3499999940395355,
       "slope": [
         0.0,
         90.0
@@ -205,6 +205,6 @@
     }
   ],
   "render": {
-    "foliageBudget": 500000
+    "foliageBudget": 42000
   }
 }

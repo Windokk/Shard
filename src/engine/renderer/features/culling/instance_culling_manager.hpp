@@ -31,9 +31,12 @@ namespace Shard::Engine::Rendering {
                 bool hasPlanes = false;
                 glm::vec3 eye{ 0.0f };      // the main camera, in render space : what fading and levels of detail measure from
                 float lodScale = 0.0f;      // projection[1][1] of the main camera, biased ; 0 : everything at the first level
+                float foliageBias = 1.0f;   // multiplies lodScale for batches that sway (grass : its blades are thin, a level a little too coarse is hardly seen)
+                float thinning = 0.0f;      // share of a fading batch's instances left out at the far end of its fade, the rest growing to cover
+                bool crossfade = false;     // two levels near a change, dithered : for what the camera sees
             };
 
-            static constexpr uint32_t kMaxLods = 3;
+            static constexpr uint32_t kMaxLods = 4;
 
             void Init(IRenderContext* renderer);
 
@@ -82,6 +85,10 @@ namespace Shard::Engine::Rendering {
             };
 
             static constexpr uint32_t kArgsBinding = 23;
+            static constexpr uint32_t kFieldBinding = 32;
+
+            // Has the GPU make the transforms of a batch that a field of ground describes, once
+            void Generate(const InstanceDraw& instances);
 
             IRenderContext* m_Renderer = nullptr;
             bool m_Ready = false;
@@ -89,6 +96,8 @@ namespace Shard::Engine::Rendering {
 
             std::shared_ptr<ComputeShader> m_Shader;
             std::shared_ptr<ComputePipeline> m_Pipeline;
+            std::shared_ptr<ComputeShader> m_GenerateShader;
+            std::shared_ptr<ComputePipeline> m_GeneratePipeline;
 
             std::unordered_map<std::string, ViewState> m_Views;
             std::unordered_map<const Mesh*, LodEntry> m_Lods;

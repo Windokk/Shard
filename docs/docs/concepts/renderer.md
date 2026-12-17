@@ -73,7 +73,7 @@ On Vulkan, `Shader::Create(file, file)` loads a Slang shader directly, and shade
 
 ## Render pipelines
 
-A render pipeline asset defines how a frame is built. They live in `resources/engine_resources/pipelines/*.renderpipeline`. Pick one with `"renderPipeline"` in the project, or switch at runtime with `render.pipeline <name>`.
+A render pipeline asset defines how a frame is built. They live in `resources/engine_resources/pipelines/*.renderpipeline`. Pick one with `"renderPipeline"` in the project, or switch at runtime with `render.pipeline <name>`. The name `auto` lets the renderer choose : forward+, then deferred once the scene holds 20000 instances or more (grass, trees), because deferred shades each pixel once however many blades overlap. It goes back to forward+ only after 3600 frames under 2000 instances, as every switch rebuilds the frame. The deferred G-buffer pass has a depth prepass like the forward one.
 
 | Pipeline   | Description                                                                                                   |
 |------------|---------------------------------------------------------------------------------------------------------------|
@@ -92,7 +92,9 @@ A directional light with a non-zero *Source Size* (angular radius in degrees, ab
 
 ## Anti-aliasing
 
-MSAA smooths geometry edges only. Temporal anti-aliasing (*Project Settings > Rendering > Temporal Anti-aliasing*, `rendering.taa`, off by default, `render.taa on|off` at run time) offsets the camera by a sub-pixel amount every frame and accumulates the previous frames, which also smooths shading and highlights. It runs on the linear HDR scene before the post-process effects, follows motion with the velocity map and clips the history against the neighbourhood of the current frame. It is off in the debug view modes. Overlays drawn on the finished image (editor gizmos, grid) are not offset.
+Only one anti-aliasing system runs at a time : *Project Settings > Rendering > Anti-aliasing > Method* is **None**, **MSAA** or **TAA** (`rendering.antiAliasing` in the project file : `none`, `msaa` or `taa`). MSAA is the default, with the samples chosen below it. `render.msaa on` turns TAA off and `render.taa on` turns MSAA off. A project file from before the choice, with both on, becomes TAA.
+
+MSAA smooths geometry edges only. Temporal anti-aliasing (`render.taa on|off` at run time) offsets the camera by a sub-pixel amount every frame and accumulates the previous frames, which also smooths shading and highlights. It runs on the linear HDR scene before the post-process effects, follows motion with the velocity map and clips the history against the neighbourhood of the current frame. It is off in the debug view modes. Overlays drawn on the finished image (editor gizmos, grid) are not offset.
 
 Independently of TAA, the lit shader widens the roughness where the normal changes quickly across a pixel, so small curved or normal-mapped highlights do not sparkle.
 
@@ -165,6 +167,17 @@ The Material Editor shows these in its Opacity section. Every edit applies to th
 Shadow maps read the mask too : a masked surface casts a shadow with the same holes.
 
 Limits : the SSAO prepass, the path tracer and the bakes do not read the mask. The `unlit` shader keeps its fixed 0.5 cutoff on its texture alpha.
+
+## Foliage
+
+Two parameters of the `lit` material (add them with *Add parameter*), both off at 0, for leaves and grass :
+
+| Parameter | Default | |
+|---|---|---|
+| `translucency` | 0 | Thin surface : the share of the light that reaches its back and comes through, lighter when looking into the light. It works with every light, in the forward and the deferred path (the G-buffer's fourth extra channel carries it). Combine with `Double-sided` casters for the shadows. |
+| `instanceVariation` | 0 | On an instance batch, each instance is a little lighter or darker and off in hue, from 0 (none) to 1. Ignored outside a batch, and by a shader that includes `lit.frag` with `SHARD_CUSTOM_SURFACE`. |
+
+The path tracer and the bakes read neither.
 
 ## Glass
 
@@ -259,6 +272,8 @@ Orthographic cameras and the studio views (material previews) have no SSR. The t
 
 An instance batch (`instance_batch_create` in `shard.render`, up to 4096 instances) is one mesh drawn many times : grass, debris, props. The renderer draws each sub-mesh of a batch with **one draw call**, in every pass. The transforms sit in a storage buffer (binding 30) that the `INSTANCED` variant of the pass's vertex shader reads ; the batch is culled as a whole, against the box of all its instances, so a batch should hold instances that stand close together. On Vulkan its instances are then culled one by one (below).
 
+A batch can also have **the GPU make its instances** (`instance_batch_generate`, ABI 1.19). The plugin gives it a *field of ground* instead of a list : the height and a density from 0 to 1 at the samples of a square grid around the batch's origin, plus the cell size, the seed, the scale range, how much to follow the ground's normal and the slope range. `shaders/compute/instances/generate_instances.comp` puts one jittered candidate in each cell, keeps it by the density and the slope, and writes its transform into the batch's buffer, once, at the first culling ; a dropped candidate is a zero matrix, which the culling skips. Nothing is listed on the CPU, so a patch costs its field (a few tens of kilobytes) and not 64 bytes an instance, and the same seed always gives the same instances. Several meshes share one rule by each keeping the candidates a seeded draw sends to it (`pickIndex` of `pickCount`). The landscape plugin does this for its foliage on flat grids ; round planets and the props still list their instances.
+
 A vertex shader of your own does what `lit.vert` does under `#ifdef INSTANCED` (`#include "engine:common/instancing.glsl"`, then `model * InstanceMatrix()` instead of `model`). One that does not, is drawn one instance at a time.
 
 **Per-instance culling and levels of detail** (Vulkan). Before each pass, a compute shader (`compute/culling/instance_cull.comp`) keeps the instances of a batch that the view's frustum holds and that have not faded out, and sorts them by level of detail ; the draws are indirect. The camera's passes share one result, each shadow view has its own. `InstanceMatrix()` follows, so a shader of your own needs nothing more.
@@ -270,17 +285,35 @@ The engine makes two lower levels of a batch's mesh the first time it is used, f
 | `render.instance_culling` | true | false : every instance of a visible batch is drawn |
 | `render.instance_lod` | true | false : the full mesh at every distance |
 | `render.instance_lod_bias` | 1 | above 1 the levels switch farther away, below 1 closer |
+| `render.wind_direction` | 21.8 | the horizontal way the wind blows, in degrees from +X towards +Z |
+| `render.instance_thinning` | 0.75 | share of a fading batch's instances left out at the far end of its fade (0 to 0.9) ; the ones that stay grow to cover for it |
+| `render.foliage_lod_bias` | 0.5 | multiplies `render.instance_lod_bias` for swaying batches (grass) : their levels switch closer |
+| `render.ssao_foliage` | false | draw swaying batches (grass) into the occlusion prepass too |
+| `render.velocity_foliage` | false | draw swaying batches (grass) into the velocity pass too (TAA reads it) ; off, the blades are drawn with the history clipping alone |
+| `render.foliage_lighting` | true | light swaying batches (grass) with a shader path of their own in the forward pipelines : the sun with its cascade shadows, the point and spot lights and the sky diffuse, without the normal map, the reflections (environment, probes, SSR), the screen-space occlusion or the contact shadow. It falls back to the full shading with a lightmap, GI probes, a clear coat, transmission, emission, a metallic material, the debug views or excluded lighting terms. About 4 ms less on 500000 blades at 1080p |
+| `render.foliage_shadow_rate` | 15 | updates per second of the shadows of swaying batches |
+| `render.foliage_shadow_step` | 4 | metres the camera moves before those shadows are drawn again |
 
 **Wind and fade** (`shard.render` 1.3). A batch may ask for both in its `ShardInstanceBatchDesc`, and every pass applies them in the vertex shader, so shadows and motion vectors follow :
 
-- `windStrength` : how far, in metres, the top of an instance sways. The lowest point of the mesh stays put and the bend grows with the square of the height. Gusts travel along a fixed horizontal direction and carry on from one batch to the next. `render.wind` scales it for the whole scene (0 to 2).
+- `windStrength` : how far, in metres, the top of an instance sways. The lowest point of the mesh stays put and the bend grows with the square of the height. Gusts travel along `render.wind_direction` and carry on from one batch to the next ; a quicker flutter across the wind, out of step from one instance to the next, rides on top. `render.wind` scales it for the whole scene (0 to 2).
 - `fadeStart`, `fadeEnd` : the distance to the main camera where an instance starts to shrink towards its origin, and where it is gone. It needs no transparency, so it works with opaque materials.
 
 A shader of your own gets them with `InstanceWorldPosition(model, localPosition)` in place of `model * InstanceMatrix() * position`. A batch drawn one instance at a time has neither.
 
 A batch without `SHARD_OBJECT_CAST_SHADOWS` is left out of the shadow maps. One that casts and sways has them drawn again every frame : for grass, shadows cost far more than the wind itself.
 
-Two cases are still drawn one instance at a time : a batch with a translucent material, whose instances are sorted against the rest of the scene, and the OpenGL backend.
+**Hierarchical wind** (`windMode` 1). The vertex colour of the mesh drives the sway : red is the branch, green the flutter of a leaf, blue its phase. `windMode` 0 keeps the sway by height.
+
+**Level changes** are dithered : around a switch both levels are drawn for a short range of distance, each with a share of the pixels. A fourth level, a flat simplification, is added far away ; it is not a baked impostor.
+
+**Grass look.** Three more parameters of the `lit` material shape a swaying batch (all 0 by default, so nothing changes until a material asks) : `foliageGradient` (0 to 1) darkens and enriches the root of a blade and lightens and yellows its tip ; `foliageRootShade` (0 to 1) darkens the foot, in place of the screen-space occlusion that grass no longer gets ; `foliageGroundBlend` (0 to 1) fades the foot into the colour of the ground, when the batch knows it (a batch made by `instance_batch_generate` carries it : the field's samples hold 5 floats, the height, the density and the ground's linear RGB, which the plugin may leave at 0). `translucency` lights the blade from behind. The root-to-tip coordinate comes from the mesh's height and the batch's wind range, or from the vertex colour's red in hierarchical mode. They cost a few instructions in the fragment shader and work in the forward and deferred pipelines.
+
+**Foliage normals and variation.** The material parameter `foliageNormal` (0 to 1) bends the normals towards the instance's up direction, `instanceVariation` tints each instance and `translucency` lights the back of a leaf.
+
+**Pushing the foliage aside.** `Render::SetInteractors` (`shard.render` 1.4) gives up to 64 spheres ; the 8 nearest to the camera lean the foliage away and flatten it. The shadows of swaying batches are redrawn at `render.foliage_shadow_rate` and when the camera has moved `render.foliage_shadow_step`, or an interactor has moved.
+
+A batch with a translucent material is drawn one instance at a time, so that its instances are sorted against the rest of the scene, unless it has `SHARD_OBJECT_SINGLE_DRAW`. The OpenGL backend draws batches in one call too, with the first level of detail only.
 
 ## Tiled surfaces
 

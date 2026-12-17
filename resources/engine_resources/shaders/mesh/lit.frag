@@ -48,6 +48,14 @@ in mat4 viewMatrix;
 in vec3 T;
 in vec3 B;
 in vec3 N_in;
+#if defined(INSTANCED) && !defined(SHARD_CUSTOM_SURFACE)
+flat in vec4 vInstance;
+flat in float vLodFade;
+flat in float vSway;
+flat in vec3 vGround;
+in float vBlade;
+uniform bool uFoliageCheap;
+#endif
 #include "../common/tiled_surface_material.glsl"
 #endif
 
@@ -150,6 +158,13 @@ uniform float alphaCutoff;
 uniform float normalStrength;
 uniform float clearcoat;
 uniform float clearcoatRoughness;
+
+uniform float translucency;
+uniform float instanceVariation;
+uniform float foliageNormal;
+uniform float foliageGradient;      // 0..1 : the root of a blade darker and richer, its tip lighter and yellower
+uniform float foliageRootShade;     // 0..1 : how dark the foot of a blade is, in place of the occlusion the screen-space pass no longer gives it
+uniform float foliageGroundBlend;   // 0..1 : how much the foot of a blade takes the colour of the ground
 uniform float transmission;
 uniform float ior;
 uniform float thickness;
@@ -242,6 +257,8 @@ uniform vec3 contactDirection;
 
 float materialAO = 1.0;
 float coatAmount = 0.0;
+bool foliageCheap = false;         // swaying instances (grass) : no specular from the environment, reflection probes or SSR
+float translucencyAmount = 0.0;     // thin leaves : the share of the light on the back that comes through
 float coatRoughness = 0.1;
 vec3 coatN;
 
@@ -249,10 +266,21 @@ float CoatFresnel(float cosTheta) {
     return 0.04 + 0.96 * pow(1.0 - clamp(cosTheta, 0.0, 1.0), 5.0);
 }
 
+// One read of the occlusion texture a fragment, however many times the lighting asks for it : a bindless read costs more than it looks
+vec2 screenOcclusion = vec2(1.0);
+bool screenOcclusionLoaded = false;
+vec2 SampleScreenOcclusion() {
+    if (!screenOcclusionLoaded) {
+        screenOcclusionLoaded = true;
+        screenOcclusion = texture(sampler2D(ssaoTextureHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssaoTextureHandle), 0))).rg;
+    }
+    return screenOcclusion;
+}
+
 float ContactVisibility(vec3 L) {
     if (!ssaoEnabled || ssaoTextureHandle == uvec2(0) || dot(contactDirection, L) < 0.999)
         return 1.0;
-    return texture(sampler2D(ssaoTextureHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssaoTextureHandle), 0))).g;
+    return SampleScreenOcclusion().g;
 }
 
 float Occlusion(bool screenSpace) {
@@ -260,7 +288,7 @@ float Occlusion(bool screenSpace) {
         return materialAO;
 
     // Build sampler2D(handle) at the read, never store it in a variable. The Vulkan build (shaderc) turns it into a bindless array read.
-    float ao = texture(sampler2D(ssaoTextureHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssaoTextureHandle), 0))).r;
+    float ao = SampleScreenOcclusion().r;
     return min(materialAO, clamp(mix(1.0, ao, ssaoIntensity), 0.0, 1.0));
 }
 
@@ -423,7 +451,8 @@ float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, ve
         return 1.0;
 
     // Receiver-plane bias: each PCF tap is compared with the surface depth at that tap. A constant bias gives acne or detached shadows on slants. Slope comes from M^-T n.
-    vec3 nLS = transpose(inverse(M)) * n;
+    // the cofactors are the inverse transposed up to a scale, which the ratios below do not see
+    vec3 nLS = mat3(cross(M[1], M[2]), cross(M[2], M[0]), cross(M[0], M[1])) * n;
     vec2 depthSlope = vec2(0.0);
     if (abs(nLS.z) > 1e-4)
         // Depth per unit of uv : uv is half the NDC xy, the depth is the NDC z
@@ -466,7 +495,7 @@ float ShadowCalculationDir(int cascade, mat4 lightSpaceMatrix, vec3 lightDir, ve
         return visibility / 24.0;
     }
 
-    int radius = clamp(dirShadowFilterRadius, 0, 4);
+    int radius = clamp(dirShadowFilterRadius, 0, foliageCheap ? 1 : 4);
     for (int x = -radius; x <= radius; ++x) {
         for (int y = -radius; y <= radius; ++y) {
             vec2 offset = vec2(x, y) * texelSize * dirShadowFilterSpread;
@@ -832,6 +861,13 @@ vec3 ComputeLightDisney(Light light, vec3 L, vec3 V, vec3 N, vec3 baseColor, flo
         reflected = reflected * (1.0 - coatAmount * Fc) + vec3(coatAmount * coat * coatNdotL);
     }
 
+    if (translucencyAmount > 0.0) {
+        // light from behind a thin surface, brighter when looking into it
+        float through = max(dot(-Nn, Ln), 0.0);
+        float lobe = 0.6 + 0.4 * pow(max(dot(Vn, -Ln), 0.0), 4.0);
+        reflected += baseColor / PI * (translucencyAmount * through * lobe);
+    }
+
     vec3 Lo = reflected * light.color.xyz * light.intensity * visibility * attenuation;
 
     return Lo;
@@ -1042,14 +1078,16 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         specularIBL = LightmapSpecular(bakedIrradiance, giNormal, V, baseColor.rgb, metallicValue, roughnessValue);
     }
 
-    if (useEnvReflections && rp_count > 0) {
+    if (foliageCheap)
+        specularIBL = vec3(0.0);
+    if (!foliageCheap && useEnvReflections && rp_count > 0) {
         float rpWeight;
         vec3 rpSpecular = RP_Specular(worldPos, giNormal, V, baseColor.rgb, metallicValue, roughnessValue, rpWeight);
         specularIBL = mix(specularIBL, rpSpecular, rpWeight);
     }
 
     // The reflections of the second pass are those of what lies behind the glass, not of the glass.
-    if (useEnvReflections && ssrEnabled && !(transmissionAmount > 0.0 && ssrResolved)) {
+    if (!foliageCheap && useEnvReflections && ssrEnabled && !(transmissionAmount > 0.0 && ssrResolved)) {
         vec4 ssr = SampleSSR(roughnessValue);
         if (ssr.a > 0.0) {
             vec3 ssrF0 = mix(vec3(0.04), baseColor.rgb, metallicValue);
@@ -1067,7 +1105,7 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
     if (viewMode == 8) {
         float ao = 1.0;
         if (ssaoEnabled && ssaoTextureHandle != uvec2(0)) {
-            ao = texture(sampler2D(ssaoTextureHandle), gl_FragCoord.xy / vec2(textureSize(sampler2D(ssaoTextureHandle), 0))).r;
+            ao = SampleScreenOcclusion().r;
             ao = clamp(mix(1.0, ao, ssaoIntensity), 0.0, 1.0);
         }
         return vec4(vec3(ao), 1.0);
@@ -1125,6 +1163,68 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         lighting = DisplayTransform(lighting, TONEMAP_ACES, 1.0);
     return vec4(lighting, outAlpha);
 }
+
+#if defined(INSTANCED) && !defined(SHARD_CUSTOM_SURFACE) && !defined(SHARD_GBUFFER) && !defined(SHARD_DEFERRED_LIGHTING)
+// The lighting of swaying batches (grass), where thousands of thin layers overlap : the sun with its cascade shadows, the point and spot lights, the sky diffuse.
+// No normal map, no reflections (probes, SSR, sky specular), no screen-space occlusion or contact shadow, no area lights.
+bool GrassPathApplies() {
+    return foliageCheap && viewMode == 0 && showLighting && excludedLightingTerms == 0 && !ddgi_enabled
+        && metallic <= 0.0 && clearcoat <= 0.0 && transmission <= 0.0 && emissive == vec3(0.0)
+        && !(lightmapEnabled && lightmapHandle != uvec2(0));
+}
+
+vec4 ShadeGrass(vec4 baseColor, vec3 n, vec3 V, float roughnessValue) {
+    vec3 result = vec3(0.0);
+    coatN = n;
+    translucencyAmount = clamp(translucency, 0.0, 1.0);
+    float shadowWeight = showShadows && shadowsEnabled ? ShadowRangeWeight() : 0.0;
+
+    for (int i = 0; i < lightNB; ++i) {
+        Light l = lights[i];
+        if (l.type != 0)
+            continue;
+        vec3 L = -normalize(l.direction.xyz);
+        float visibility = 1.0;
+        if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0) {
+            int cascadeIdx = selectCascade(l.shadowIndex);
+            float sunVisibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N), l.sourceSize);
+            // a NaN from the shadow sampling must not reach the pixel : the full shading hides it behind a min() with the contact shadow
+            visibility = mix(1.0, sunVisibility >= 0.0 ? min(sunVisibility, 1.0) : 1.0, shadowWeight);
+        }
+        result += ComputeLightDisney(l, L, V, n, baseColor.rgb, roughnessValue, 0.0, visibility * TerminatorSoften(N, L), 1.0);
+    }
+
+    uint clusterIndex = GetClusterIndex(worldPos);
+    uvec2 clusterEntry = clusters[clusterIndex];
+    uint clusterLightCount = min(clusterEntry.y, uint(MAX_LIGHTS_PER_CLUSTER));
+    for (uint k = 0; k < clusterLightCount; ++k) {
+        Light l = lights[lightIndices[clusterEntry.x + k]];
+        if (l.type != 1 && l.type != 2)
+            continue;
+        vec3 toLight = l.position.xyz - worldPos;
+        float dist = length(toLight);
+        vec3 L = toLight / max(dist, 1e-4);
+        float attenuation = LightRangeFalloff(l.radius, dist) / max(dist * dist, 1e-4);
+        float visibility = 1.0;
+        if (l.type == 2) {
+            float epsilon = l.innerCutoff - l.outerCutoff;
+            attenuation *= clamp((dot(L, normalize(-l.direction.xyz)) - l.outerCutoff) / epsilon, 0.0, 1.0);
+            if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0)
+                visibility = mix(1.0, ShadowCalculationSpot(l.shadowIndex, L, spotLightSpaceMatrices[l.shadowIndex], n), shadowWeight);
+        } else if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0)
+            visibility = mix(1.0, ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], n), shadowWeight);
+        result += ComputeLightDisney(l, L, V, n, baseColor.rgb, roughnessValue, 0.0, visibility * TerminatorSoften(N, L), attenuation);
+    }
+
+    vec3 lighting = result + (useEnvReflections ? IBL_Diffuse(n, baseColor.rgb, 0.0) : vec3(0.0)) + baseColor.rgb * ambientColor;
+    lighting = clamp(lighting, vec3(0.0), vec3(60000.0));
+    if (any(isnan(lighting)))
+        lighting = vec3(0.0);
+    if (outputDisplayColors)
+        lighting = DisplayTransform(lighting, TONEMAP_ACES, 1.0);
+    return vec4(lighting, baseColor.a);
+}
+#endif
 
 bool IsVertexDebugView() {
     return viewMode == 2 || viewMode == 3 || viewMode == 6 || viewMode == 9;
@@ -1189,6 +1289,7 @@ void main() {
     materialAO = extra.r;
     coatAmount = extra.g;
     coatRoughness = extra.b;
+    translucencyAmount = extra.a;
 
     int flags = int(albedoRaw.a * 3.0 + 0.5);
     useEnvReflections = (flags & 2) != 0;
@@ -1214,6 +1315,15 @@ void main() {
 #else
 
 void main() {
+#if defined(INSTANCED) && !defined(SHARD_CUSTOM_SURFACE)
+    foliageCheap = uFoliageCheap && vSway > 0.5;
+    if (vLodFade < 1.5) {
+        float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float a = vLodFade >= 0.0 ? vLodFade : -1.0 - vLodFade;
+        if (vLodFade >= 0.0 ? dither >= a : dither < a)
+            discard;
+    }
+#endif
     N = gl_FrontFacing ? N_in : -N_in;
 
     if (depthPrepass) {
@@ -1226,6 +1336,44 @@ void main() {
     vec4 baseColor = texture(albedo, texCoord);
 
     baseColor.a *= texture(opacityMask, texCoord).r * opacity;
+
+#if defined(INSTANCED) && !defined(SHARD_CUSTOM_SURFACE)
+    if (instanceVariation > 0.0) {
+        // each instance a little lighter or darker, and a little off in hue
+        float seed = vInstance.w;
+        vec3 tint = vec3(1.0 + (seed - 0.5) * 0.6, 1.0 + (fract(seed * 7.31) - 0.5) * 0.3, 1.0 + (fract(seed * 13.7) - 0.5) * 0.5);
+        baseColor.rgb *= mix(vec3(1.0), tint, clamp(instanceVariation, 0.0, 1.0));
+    }
+    if (vSway > 0.5) {
+        float t = clamp(vBlade, 0.0, 1.0);
+        vec3 c = baseColor.rgb;
+        if (foliageGradient > 0.0) {
+            float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            vec3 root = mix(vec3(grey), c, 1.35) * 0.7;
+            vec3 tip = c * vec3(1.15, 1.12, 0.8);
+            c = mix(c, mix(root, tip, t), clamp(foliageGradient, 0.0, 1.0));
+        }
+        if (foliageGroundBlend > 0.0 && dot(vGround, vGround) > 0.0) {
+            float grey = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+            vec3 ground = vGround * (grey / max(dot(vGround, vec3(0.2126, 0.7152, 0.0722)), 1e-3));
+            c = mix(c, mix(vGround, ground, 0.5), clamp(foliageGroundBlend, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.4, t)));
+        }
+        if (foliageRootShade > 0.0)
+            c *= mix(1.0 - clamp(foliageRootShade, 0.0, 1.0), 1.0, pow(t, 0.6));
+        baseColor.rgb = c;
+    }
+#endif
+
+#if defined(INSTANCED) && !defined(SHARD_CUSTOM_SURFACE) && !defined(SHARD_GBUFFER)
+    if (GrassPathApplies()) {
+        if (masked && baseColor.a < alphaCutoff)
+            discard;
+        if (foliageNormal > 0.0)
+            N = normalize(mix(N, normalize(vInstance.xyz), clamp(foliageNormal, 0.0, 1.0)));
+        fragColor = ShadeGrass(baseColor, N, normalize(camPos - worldPos), clamp(roughness, 0.4, 1.0));
+        return;
+    }
+#endif
 
     float metallicValue = texture(metallicMap, texCoord).r * metallic;
     float roughnessValue = texture(roughnessMap, texCoord).r * roughness;
@@ -1251,6 +1399,14 @@ void main() {
     float handedness = TangentHandedness(B, dFdx(worldPos), dFdy(worldPos), dFdx(texCoord), dFdy(texCoord));
     mat3 TBN = mat3(T, B * handedness, N);
     vec3 worldNormal = normalize(TBN * normalFromMap);
+#if defined(INSTANCED) && !defined(SHARD_CUSTOM_SURFACE)
+    if (foliageNormal > 0.0) {
+        // grass and leaf cards lit like the ground around them, not like their flat faces
+        vec3 up = normalize(vInstance.xyz);
+        N = normalize(mix(N, up, clamp(foliageNormal, 0.0, 1.0)));
+        worldNormal = normalize(mix(worldNormal, up, clamp(foliageNormal, 0.0, 1.0)));
+    }
+#endif
 
     vec3 normalDx = dFdx(worldNormal);
     vec3 normalDy = dFdy(worldNormal);
@@ -1270,11 +1426,12 @@ void main() {
 
     coatAmount = clamp(clearcoat, 0.0, 1.0);
     coatRoughness = clamp(clearcoatRoughness, 0.045, 1.0);
+    translucencyAmount = clamp(translucency, 0.0, 1.0);
     transmissionAmount = clamp(transmission, 0.0, 1.0);
     diffuseShare = 1.0 - transmissionAmount;
 
 #ifdef SHARD_GBUFFER
-    gExtra = vec4(materialAO, coatAmount, coatRoughness, 0.0);
+    gExtra = vec4(materialAO, coatAmount, coatRoughness, translucencyAmount);
     gAlbedo = vec4(baseColor.rgb, ((hasLightmap ? 1.0 : 0.0) + (useEnvReflections ? 2.0 : 0.0)) / 3.0);
     gNormals = vec4(OctEncode(worldNormal), OctEncode(N));
     gMaterial = vec4(emission, metallicValue);

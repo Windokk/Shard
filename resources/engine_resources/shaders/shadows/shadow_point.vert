@@ -1,6 +1,9 @@
 #version 430 core
 
 layout(location = 0) in vec3 aPos;
+#ifdef INSTANCED
+layout(location = 3) in vec4 aColor;
+#endif
 #ifdef ALPHA_TEST
 layout(location = 1) in vec2 aTexCoord;
 out vec2 geomTexCoord;
@@ -34,6 +37,6 @@ void main() {
 #endif
     gl_Position = objectModel * vec4(localPos, 1.0);
 #ifdef INSTANCED
-    gl_Position = InstanceWorldPosition(model, localPos);
+    gl_Position = InstanceWorldPosition(model, localPos, aColor);
 #endif
 }

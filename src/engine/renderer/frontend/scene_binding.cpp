@@ -36,6 +36,12 @@ namespace Shard::Engine::Rendering{
         shader->SetBool("useEnvReflections", true);
         shader->SetFloat("clearcoat", 0.0f);
         shader->SetFloat("clearcoatRoughness", 0.1f);
+        shader->SetFloat("translucency", 0.0f);
+        shader->SetFloat("instanceVariation", 0.0f);
+        shader->SetFloat("foliageNormal", 0.0f);
+        shader->SetFloat("foliageGradient", 0.0f);
+        shader->SetFloat("foliageRootShade", 0.0f);
+        shader->SetFloat("foliageGroundBlend", 0.0f);
         shader->SetFloat("transmission", 0.0f);
         shader->SetFloat("ior", 1.5f);
         shader->SetFloat("thickness", 0.0f);

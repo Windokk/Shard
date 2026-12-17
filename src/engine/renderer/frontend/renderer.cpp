@@ -51,6 +51,14 @@ namespace Shard::Engine::Rendering{
         Core::CVar<bool> cvInstanceLod("render.instance_lod", true, "Draw the distant instances of a batch with lower levels of detail of its mesh (needs render.instance_culling)");
         Core::CVar<float> cvInstanceLodBias("render.instance_lod_bias", 1.0f, "Above 1 the levels of detail of instances switch farther away, below 1 closer");
         Core::CVar<float> cvWind("render.wind", 1.0f, "Strength of the wind on the instance batches that sway (grass), 0 to 2 ; 0 stills them");
+        Core::CVar<float> cvFoliageShadowRate("render.foliage_shadow_rate", 15.0f, "How many times a second the shadow maps are drawn again for foliage that sways");
+        Core::CVar<float> cvFoliageShadowStep("render.foliage_shadow_step", 4.0f, "Metres the camera must move before foliage that fades or changes level of detail is drawn again in the shadow maps");
+        Core::CVar<float> cvInstanceThinning("render.instance_thinning", 0.75f, "How much of the grass is left out at the far end of its fade distance, 0 to 0.9 ; what stays grows to cover for it");
+        Core::CVar<float> cvFoliageLodBias("render.foliage_lod_bias", 0.5f, "Multiplies render.instance_lod_bias for swaying instance batches (grass) : below 1 their levels of detail switch closer");
+        Core::CVar<bool> cvFoliageVelocity("render.velocity_foliage", false, "Draw swaying instance batches (grass) into the velocity pass too, which TAA and motion blur read");
+        Core::CVar<bool> cvFoliageAO("render.ssao_foliage", false, "Draw swaying instance batches (grass) into the screen-space occlusion prepass too");
+        Core::CVar<bool> cvFoliageLighting("render.foliage_lighting", true, "Light swaying instance batches (grass) without the specular of the environment, reflection probes and SSR");
+        Core::CVar<float> cvWindDirection("render.wind_direction", 21.8f, "Horizontal way the wind blows, in degrees from +X towards +Z");
         Core::CVar<bool> cvVelocity("render.velocity", false, "Produce the velocity map even when no render feature asks for it");
         Core::CVar<bool> cvGpuTimers("render.gpu_timers", false, "Measure the GPU time of each render pass (see render.gpu)");
 
@@ -96,9 +104,18 @@ namespace Shard::Engine::Rendering{
                 {
                     const InstanceMotion& motion = cmd.instances->set->motion;
                     if (motion.wind.x > 0.0f && frame.windScale > 0.0f)
-                        h = HashValue(h, frame.time);
+                    {
+                        const float rate = std::max(cvFoliageShadowRate.Get(), 1.0f);
+                        h = HashValue(h, std::floor(frame.time * rate));
+                    }
+                    if (motion.wind.x > 0.0f)
+                        for (uint32_t i = 0; i < frame.interactorCount; ++i)
+                            h = HashValue(h, glm::vec4(glm::floor(glm::vec3(frame.interactors[i]) * 4.0f), frame.interactors[i].w));
                     if (motion.fade.y > 0.0f || cmd.instances->lodCount > 1)
-                        h = HashValue(h, frame.eye);
+                    {
+                        const float step = std::max(cvFoliageShadowStep.Get(), 0.01f);
+                        h = HashValue(h, glm::floor(frame.eye / step));
+                    }
                 }
                 h = HashValue(h, cmd.lightmapHandle);
                 h = HashValue(h, cmd.lightmapScaleOffset);
@@ -1283,12 +1300,18 @@ namespace Shard::Engine::Rendering{
     {
         const RenderSnapshot& snapshot = GetSnapshot();
         m_SyncCount++;
+        uint64_t instanceTotal = 0;
 
         const float now = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_InstanceClockStart).count();
         m_InstanceFrame.previousTime = m_InstanceFrame.time;
         m_InstanceFrame.time = now;
         m_InstanceFrame.windScale = std::clamp(cvWind.Get(), 0.0f, 2.0f);
+        m_InstanceFrame.windDirection = glm::radians(cvWindDirection.Get());
+        m_InstanceFrame.cheapFoliage = cvFoliageLighting.Get();
         m_InstanceFrame.eye = snapshot.camera.position;
+        m_InstanceFrame.interactorCount = uint32_t(std::min<size_t>(snapshot.interactors.size(), InstanceFrame::kMaxInteractors));
+        for (uint32_t i = 0; i < m_InstanceFrame.interactorCount; ++i)
+            m_InstanceFrame.interactors[i] = snapshot.interactors[i];
 
         const glm::mat4 rebase = glm::translate(glm::mat4(1.0f), glm::vec3(Core::WorldPosition::Offset(m_SyncOrigin, snapshot.renderOrigin)));
         m_SyncOrigin = snapshot.renderOrigin;
@@ -1307,6 +1330,8 @@ namespace Shard::Engine::Rendering{
             auto [it, inserted] = m_SyncedMeshes.try_emplace(proxy.key);
             SyncedMesh& synced = it->second;
             synced.seenInSync = m_SyncCount;
+            if(proxy.instances)
+                instanceTotal += proxy.instances->field ? uint64_t(proxy.instances->field->cells) * proxy.instances->field->cells : uint64_t(proxy.instances->transforms.size());
 
             // A posed skinned mesh : its draws share a palette whose bones change in place, the commands stay as they are
             const bool posed = proxy.bones && !proxy.bones->empty() && proxy.mesh && proxy.mesh->IsSkinnable();
@@ -1361,7 +1386,7 @@ namespace Shard::Engine::Rendering{
 
             // the levels of detail of the batch's mesh, one draw command each
             static const std::vector<std::shared_ptr<Mesh>> noLevels;
-            const bool batched = proxy.instances && !proxy.instances->transforms.empty();
+            const bool batched = proxy.instances && (!proxy.instances->transforms.empty() || proxy.instances->field);
             const std::vector<std::shared_ptr<Mesh>>& levels = batched && m_InstanceCulling ? m_InstanceCulling->LodsOf(proxy.mesh) : noLevels;
             const uint32_t levelCount = 1u + uint32_t(levels.size());
 
@@ -1371,7 +1396,7 @@ namespace Shard::Engine::Rendering{
             if(!sameInstances)
             {
                 synced.instances.reset();
-                if(proxy.instances && !proxy.instances->transforms.empty())
+                if(proxy.instances && (!proxy.instances->transforms.empty() || proxy.instances->field))
                 {
                     static uint64_t serial = 0;
                     auto draw = std::make_shared<InstanceDraw>();
@@ -1383,12 +1408,25 @@ namespace Shard::Engine::Rendering{
                     draw->lodCount = levelCount;
                     // the motion of the batch, then its transforms : instancing.glsl
                     static_assert(sizeof(InstanceMotion) == 2 * sizeof(glm::vec4) && sizeof(glm::mat4) == 4 * sizeof(glm::vec4));
+                    if(const std::shared_ptr<const InstanceField>& field = proxy.instances->field)
+                    {
+                        // the GPU makes the transforms, at the first culling (InstanceCullingManager::Prepare) : here only the room for them and the samples
+                        const uint32_t bytes = uint32_t((2 + size_t(field->cells) * field->cells * 4) * sizeof(glm::vec4));
+                        draw->buffer = StorageBuffer::Create(bytes);
+                        draw->buffer->Fill(0u);
+                        draw->buffer->SetSubData(&proxy.instances->motion, uint32_t(sizeof(InstanceMotion)), 0);
+                        draw->fieldBuffer = StorageBuffer::Create(uint32_t(field->samples.size() * sizeof(float)));
+                        draw->fieldBuffer->SetData(field->samples.data(), uint32_t(field->samples.size() * sizeof(float)));
+                    }
+                    else
+                    {
                     std::vector<glm::vec4> data(2 + proxy.instances->transforms.size() * 4);
                     std::memcpy(data.data(), &proxy.instances->motion, sizeof(InstanceMotion));
                     std::memcpy(data.data() + 2, proxy.instances->transforms.data(), proxy.instances->transforms.size() * sizeof(glm::mat4));
                     const uint32_t bytes = uint32_t(data.size() * sizeof(glm::vec4));
                     draw->buffer = StorageBuffer::Create(bytes);
                     draw->buffer->SetData(data.data(), bytes);
+                    }
                     synced.instances = std::move(draw);
                 }
             }
@@ -1432,8 +1470,19 @@ namespace Shard::Engine::Rendering{
                 }
             }
 
-            // SSAO prepass always runs and needs every mesh's real geometry. ssaoEnabled only gates the shading.
-            AddOrUpdateCommands(commands, kScenePasses, proxy.castShadows);
+            // SSAO prepass always runs and needs every mesh's real geometry. ssaoEnabled only gates the shading. Grass is left out of it : the ground it grows on says enough.
+            // Nor does it need a velocity of its own : the blades barely move from a frame to the next, and the history clipping of TAA absorbs it.
+            static const std::vector<std::string> kGrassPasses = {"ForwardPass"};
+            static const std::vector<std::string> kGrassPassesAO = {"ForwardPass", "SSAODepthNormalPass"};
+            static const std::vector<std::string> kGrassPassesVelocity = {"ForwardPass", VelocityManager::kPassName};
+            const bool swaying = synced.instances && synced.instances->set->motion.wind.x > 0.0f;
+            const std::vector<std::string>* passes = &kScenePasses;
+            if(swaying)
+            {
+                const bool inAO = cvFoliageAO.Get(), inVelocity = cvFoliageVelocity.Get();
+                passes = inAO && inVelocity ? &kScenePasses : inAO ? &kGrassPassesAO : inVelocity ? &kGrassPassesVelocity : &kGrassPasses;
+            }
+            AddOrUpdateCommands(commands, *passes, proxy.castShadows);
             if(!proxy.extraPasses.empty())
                 AddOrUpdateCommands(commands, proxy.extraPasses, false);
 
@@ -1461,6 +1510,8 @@ namespace Shard::Engine::Rendering{
             else
                 ++it;
         }
+
+        m_InstanceTotal = instanceTotal;
 
         SyncSkyboxDrawCommand();
         UploadSkinPalettes();
@@ -1554,7 +1605,7 @@ namespace Shard::Engine::Rendering{
     {
         {
             std::lock_guard<std::mutex> lock(m_PipelineSelectMutex);
-            if(!RenderPipelineRegistry::Get().Has(name))
+            if(name != kAutoPipeline && !RenderPipelineRegistry::Get().Has(name))
             {
                 DEBUG_ERROR("There is no render pipeline called '", name, "'.");
                 return;
@@ -1701,6 +1752,32 @@ namespace Shard::Engine::Rendering{
         {
             std::lock_guard<std::mutex> lock(m_PipelineSelectMutex);
             wanted = m_RequestedPipeline;
+        }
+
+        if(wanted == kAutoPipeline)
+        {
+            // A scene of many instances (grass, trees) is where forward shading pays for every layer of overdraw : the deferred pipeline shades each pixel once.
+            // Changing pipeline rebuilds the frame, so the choice has a margin and waits before it comes back.
+            constexpr uint64_t kDeferredFrom = 20000, kForwardBelow = 2000;
+            constexpr uint32_t kFramesBeforeBack = 3600;
+            if(m_InstanceTotal >= kDeferredFrom)
+            {
+                if(!m_AutoDeferred)
+                    DEBUG_INFO("Auto pipeline : deferred, ", m_InstanceTotal, " instances");
+                m_AutoDeferred = true;
+                m_AutoQuietFrames = 0;
+            }
+            else if(m_AutoDeferred && m_InstanceTotal < kForwardBelow)
+            {
+                if(++m_AutoQuietFrames >= kFramesBeforeBack)
+                {
+                    DEBUG_INFO("Auto pipeline : forward+, ", m_InstanceTotal, " instances");
+                    m_AutoDeferred = false;
+                }
+            }
+            else
+                m_AutoQuietFrames = 0;
+            wanted = m_AutoDeferred ? "deferred" : "forward+";
         }
 
         std::string effective = wanted;
@@ -2567,6 +2644,9 @@ namespace Shard::Engine::Rendering{
             view.hasPlanes = true;
         }
 
+        view.crossfade = key == "camera";
+        view.thinning = std::clamp(cvInstanceThinning.Get(), 0.0f, 0.9f);
+        view.foliageBias = std::max(cvFoliageLodBias.Get(), 0.0f);
         std::vector<DrawCommand>& drawList = pass->externalDrawList ? *pass->externalDrawList : pass->drawList;
         if (m_InstanceCulling->Prepare(key, drawList, view))
             m_InstanceViewKey = std::move(key);

@@ -149,6 +149,7 @@ bool GetCurrentView(RenderView& out) override;
             glm::ivec2 GetViewportSize() const { return glm::ivec2(m_ViewportBuffer ? m_ViewportBuffer->GetWidth() : 0, m_ViewportBuffer ? m_ViewportBuffer->GetHeight() : 0); }
 
             void SetRenderPipeline(const std::string& name);
+            static constexpr const char* kAutoPipeline = "auto";     // the renderer picks forward+ or deferred from what the scene holds
             std::string GetRenderPipelineName() const { std::lock_guard<std::mutex> lock(m_PipelineSelectMutex); return m_RequestedPipeline; }
             std::string GetActiveRenderPipelineName() const { std::lock_guard<std::mutex> lock(m_PipelineSelectMutex); return m_ActivePipelineName; }
 
@@ -262,6 +263,9 @@ bool GetCurrentView(RenderView& out) override;
             void DisconnectPluginExtensions();
             mutable std::mutex m_PipelineSelectMutex;
             std::string m_RequestedPipeline = "forward+";
+            uint64_t m_InstanceTotal = 0;           // instances of every batch of the scene, at the last sync
+            bool m_AutoDeferred = false;
+            uint32_t m_AutoQuietFrames = 0;
             std::string m_ActivePipelineName;
             void ActivatePipeline(const std::string& name);
             void ApplyPipelineForFrame();
