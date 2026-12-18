@@ -835,7 +835,7 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
     std::filesystem::path ResolveEngineInclude(std::string_view include)
     {
         const std::filesystem::path relative = std::filesystem::path(include.substr(kEngineIncludePrefix.size())).lexically_normal();
-        if (EngineShaderRoot().empty() || relative.empty() || relative.is_absolute() || *relative.begin() == "..")
+        if (EngineShaderRoot().empty() || relative.empty() || relative.is_absolute() || relative.has_root_name() || relative.has_root_directory() || *relative.begin() == "..")
             return {};
         return EngineShaderRoot() / relative;
     }

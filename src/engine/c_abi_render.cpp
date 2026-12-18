@@ -117,6 +117,9 @@ namespace Shard::Engine::Plugins::CAbi {
             uint32_t flags = 0;
             double origin[3] = {};
             float windStrength = 0, fadeStart = 0, fadeEnd = 0, windMode = 0;
+            float shadowDistance = 0;
+            uint32_t impostor = 0;
+            std::vector<glm::vec4> custom;          // four floats an instance, from instance_batch_set_custom
             std::vector<ShardInstance> instances;
             std::shared_ptr<const InstanceField> field;     // instead of the instances : the GPU makes them
             uint32_t maxInstances = 0;
@@ -142,6 +145,9 @@ namespace Shard::Engine::Plugins::CAbi {
         constexpr uint32_t kMaxInteractors = 64;
         std::mutex gInteractorMutex;
         std::unordered_map<PluginOwner, std::vector<ShardInteractor>> gInteractors;
+        constexpr uint32_t kMaxWindZones = 64;
+        std::mutex gWindZoneMutex;
+        std::unordered_map<PluginOwner, std::vector<ShardWindZone>> gWindZones;
         OwnedTable<SpriteBatchRec> gSpriteBatches;
         OwnedTable<TextureRec> gTextures;
 
@@ -161,6 +167,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 gObjects.RemoveOwner(owner);
                 gInstanceBatches.RemoveOwner(owner);
                 { std::lock_guard<std::mutex> lock(gInteractorMutex); gInteractors.erase(owner); }
+                { std::lock_guard<std::mutex> lock(gWindZoneMutex); gWindZones.erase(owner); }
                 gSpriteBatches.RemoveOwner(owner);
                 ReleaseOverlays(owner);
                 gMaterials.RemoveOwner(owner);
@@ -936,11 +943,16 @@ namespace Shard::Engine::Plugins::CAbi {
                 rec->flags = desc->flags;
                 rec->maxInstances = std::min<uint32_t>(desc->maxInstances, uint32_t(kMaxInstancesPerBatch));
                 if (desc->structSize >= offsetof(ShardInstanceBatchDesc, windStrength)) std::memcpy(rec->origin, desc->origin, sizeof(rec->origin));
-                if (desc->structSize >= sizeof(ShardInstanceBatchDesc)) {
+                // each group of fields at the end of the description is read when the caller's structure has it
+                if (desc->structSize >= offsetof(ShardInstanceBatchDesc, windMode) + sizeof(float)) {
                     rec->windStrength = std::isfinite(desc->windStrength) ? std::max(desc->windStrength, 0.f) : 0.f;
                     rec->fadeEnd = std::isfinite(desc->fadeEnd) ? std::max(desc->fadeEnd, 0.f) : 0.f;
                     rec->fadeStart = std::isfinite(desc->fadeStart) ? std::clamp(desc->fadeStart, 0.f, rec->fadeEnd) : 0.f;
                     rec->windMode = desc->windMode > 0.5f ? 1.f : 0.f;
+                }
+                if (desc->structSize >= offsetof(ShardInstanceBatchDesc, impostor) + sizeof(uint32_t)) {
+                    rec->shadowDistance = std::isfinite(desc->shadowDistance) ? std::max(desc->shadowDistance, 0.f) : 0.f;
+                    rec->impostor = desc->impostor == 0 ? 0u : std::clamp(desc->impostor, 4u, 16u);
                 }
                 rec->componentBase = gNextComponentId.fetch_add(int(kMaxInstancesPerBatch));
                 *out = gInstanceBatches.Add(PluginOwner(handle), rec);
@@ -957,6 +969,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 std::lock_guard<std::mutex> lock(r->mutex);
                 r->instances.assign(instances, instances + std::min(count, r->maxInstances));
                 r->field.reset();
+                if (r->custom.size() > r->instances.size()) r->custom.resize(r->instances.size());
                 r->set.reset();
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
@@ -995,6 +1008,40 @@ namespace Shard::Engine::Plugins::CAbi {
                 r->heightMin = in->heightMin;
                 r->heightMax = in->heightMax;
                 r->set.reset();
+                return SHARD_OK;
+            } catch (...) { return SHARD_E_INTERNAL; }
+        }
+
+        ShardResult SHARD_CALL InstanceBatchSetCustom(ShardPluginCtx handle, ShardInstanceBatch batch, const float* values, uint32_t count)
+        {
+            try {
+                if (count && !values) return SHARD_E_INVALID_ARG;
+                std::shared_ptr<InstanceBatchRec> r = gInstanceBatches.Get(PluginOwner(handle), batch);
+                if (!r) return SHARD_E_STALE_HANDLE;
+                std::lock_guard<std::mutex> lock(r->mutex);
+                const uint32_t kept = std::min(count, r->maxInstances);
+                r->custom.resize(kept);
+                if (kept) std::memcpy(r->custom.data(), values, size_t(kept) * sizeof(glm::vec4));
+                r->set.reset();
+                return SHARD_OK;
+            } catch (...) { return SHARD_E_INTERNAL; }
+        }
+
+        ShardResult SHARD_CALL SetWindZones(ShardPluginCtx handle, const ShardWindZone* zones, uint32_t count)
+        {
+            try {
+                if (count && !zones) return SHARD_E_INVALID_ARG;
+                std::vector<ShardWindZone> list;
+                for (uint32_t i = 0; i < std::min(count, kMaxWindZones); ++i) {
+                    ShardWindZone zone = zones[i];
+                    if (!std::isfinite(zone.radius) || !(zone.radius > 0.f)) continue;
+                    zone.strength = std::isfinite(zone.strength) ? std::clamp(zone.strength, 0.f, 2.f) : 1.f;
+                    zone.directionWeight = std::isfinite(zone.directionWeight) ? std::clamp(zone.directionWeight, 0.f, 1.f) : 0.f;
+                    if (!std::isfinite(zone.direction)) zone.direction = 0.f;
+                    list.push_back(zone);
+                }
+                std::lock_guard<std::mutex> lock(gWindZoneMutex);
+                gWindZones[PluginOwner(handle)] = std::move(list);
                 return SHARD_OK;
             } catch (...) { return SHARD_E_INTERNAL; }
         }
@@ -1211,6 +1258,22 @@ namespace Shard::Engine::Plugins::CAbi {
         const glm::vec3 eye = next.camera.position;
         std::sort(next.interactors.begin(), next.interactors.end(), [&](const glm::vec4& a, const glm::vec4& b) { const glm::vec3 da = glm::vec3(a) - eye, db = glm::vec3(b) - eye; return glm::dot(da, da) < glm::dot(db, db); });
         if (next.interactors.size() > 8) next.interactors.resize(8);
+        {
+            // the wind zones the camera is nearest to (the edge of a zone counts, not its centre), two vec4 each
+            struct Zone { float distance; glm::vec4 a, b; };
+            std::vector<Zone> zones;
+            std::lock_guard<std::mutex> lock(gWindZoneMutex);
+            for (const auto& [owner, list] : gWindZones)
+                for (const ShardWindZone& z : list) {
+                    const glm::vec3 at = Core::WorldPosition::FromDVec3(glm::dvec3(z.position[0], z.position[1], z.position[2])).RelativeTo(next.renderOrigin);
+                    zones.push_back({ std::max(glm::length(at - eye) - z.radius, 0.f), glm::vec4(at, z.radius), glm::vec4(z.strength, glm::radians(z.direction), z.directionWeight, 0.f) });
+                }
+            std::sort(zones.begin(), zones.end(), [](const Zone& a, const Zone& b) { return a.distance < b.distance; });
+            for (size_t i = 0; i < zones.size() && i < 8; ++i) {
+                next.windZones.push_back(zones[i].a);
+                next.windZones.push_back(zones[i].b);
+            }
+        }
         gInstanceBatches.ForEachAll([&](uint64_t handle, InstanceBatchRec& batch, PluginOwner owner) {
             std::shared_ptr<MeshRec> meshRec = gMeshes.Get(owner, batch.mesh);
             if (!meshRec || (batch.flags & SHARD_OBJECT_HIDDEN)) return;
@@ -1275,11 +1338,14 @@ namespace Shard::Engine::Plugins::CAbi {
                     set->maxScale = std::max({ set->maxScale, std::abs(inst.scale[0]), std::abs(inst.scale[1]), std::abs(inst.scale[2]) });
                     set->transforms.push_back(m);
                 }
+                set->custom = batch.custom;
+                set->shadowDistance = batch.shadowDistance;
+                set->impostor = batch.impostor;
                 if (batch.windStrength > 0.f) {
                     // where the batch stands in the gusts, kept in double : the wave goes on from one batch to the next (instancing.glsl)
                     const double place = std::fmod((origin.x * 0.928 + origin.z * 0.371) * 0.35, 6.283185307179586);
                     set->motion.wind = glm::vec4(batch.windStrength, lo.y, 1.f / std::max(hi.y - lo.y, 1e-4f), float(place));
-                    const glm::vec3 reach(batch.windStrength * (batch.windMode > 0.5f ? 3.f : 2.f) + (hi.y - lo.y) * 0.5f);    // render.wind goes to 2, then what leans on it
+                    const glm::vec3 reach(batch.windStrength * (batch.windMode > 0.5f ? 4.5f : 3.f) + (hi.y - lo.y) * 0.5f);    // the wind scales at most 3 times (render.wind, zones, gusts), then what leans on it
                     set->boundsMin -= reach;
                     set->boundsMax += reach;
                 }
@@ -1381,7 +1447,7 @@ namespace Shard::Engine::Plugins::CAbi {
             &SpriteBatchCreate, &SpriteBatchSet, &SpriteBatchSetFlags, &SpriteBatchDestroy,
             &InstanceBatchCreate, &InstanceBatchSet, &InstanceBatchDestroy,
             &OverlayAdd, &OverlayRemove, &GeometryCreate, &GeometryDestroy,
-            &CameraInfo, &WorldToScreen, &ScreenToRay, &SetInteractors, &InstanceBatchGenerate };
+            &CameraInfo, &WorldToScreen, &ScreenToRay, &SetInteractors, &InstanceBatchGenerate, &InstanceBatchSetCustom, &SetWindZones };
         return &api;
     }
 }

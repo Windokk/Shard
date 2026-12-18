@@ -398,9 +398,10 @@ namespace Shard {
         explicit InstanceBatch(ShardInstanceBatch handle) : Owned(handle) {}
         ShardInstanceBatch Handle() const { return Handle_(); }
 
-        /// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade). `windMode` 1 : the mesh's vertex colours (red : branch, green : leaf, blue : phase) shape the sway
+        /// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade). `windMode` 1 : the mesh's vertex colours (red : branch, green : leaf, blue : phase) shape the sway.
+        /// `shadowDistance` (1.5) : metres of the camera beyond which it casts no shadow, 0 : no limit. `impostor` (1.5) : views on a side of the baked billboard that takes the farthest level of detail, 0 : none
         static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS,
-                                    float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f, float windMode = 0.f)
+                                    float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f, float windMode = 0.f, float shadowDistance = 0.f, uint32_t impostor = 0)
         {
             std::vector<ShardMaterial> handles;
             for (const Material* m : materials) handles.push_back(m ? m->Handle() : 0);
@@ -409,6 +410,7 @@ namespace Shard {
             desc.flags = flags; desc.mesh = mesh.Handle(); desc.materials = handles.empty() ? nullptr : handles.data();
             desc.materialCount = uint32_t(handles.size()); desc.maxInstances = maxInstances;
             desc.windStrength = windStrength; desc.fadeStart = fadeStart; desc.fadeEnd = fadeEnd; desc.windMode = windMode;
+            desc.shadowDistance = shadowDistance; desc.impostor = impostor;
             ShardInstanceBatch handle = 0;
             detail::Check(detail::RenderApi().instance_batch_create(detail::PluginHandle(), &desc, &handle), "an instance batch");
             return InstanceBatch(handle);
@@ -421,6 +423,13 @@ namespace Shard {
             const ShardRenderApi& api = detail::RenderApi();
             if (api.structSize <= offsetof(ShardRenderApi, instance_batch_generate) || !api.instance_batch_generate) return false;
             return api.instance_batch_generate(detail::PluginHandle(), Handle(), &field) == SHARD_OK;
+        }
+        /// Four floats of your own for each instance (`count` of them, 4 * count floats), read by InstanceCustom() in the shaders. False before 1.5
+        bool SetCustom(const float* values, uint32_t count) const
+        {
+            const ShardRenderApi& api = detail::RenderApi();
+            if (api.structSize <= offsetof(ShardRenderApi, instance_batch_set_custom) || !api.instance_batch_set_custom) return false;
+            return api.instance_batch_set_custom(detail::PluginHandle(), Handle(), values, count) == SHARD_OK;
         }
     };
 
@@ -596,6 +605,13 @@ namespace Shard {
             const ShardRenderApi& api = detail::RenderApi();
             if (api.structSize <= offsetof(ShardRenderApi, set_interactors) || !api.set_interactors) return false;
             return api.set_interactors(detail::PluginHandle(), interactors, count) == SHARD_OK;
+        }
+        /// The regions where the wind differs from the scene's, in place of what this plugin set before (1.5). False before it
+        static bool SetWindZones(const ShardWindZone* zones, uint32_t count)
+        {
+            const ShardRenderApi& api = detail::RenderApi();
+            if (api.structSize <= offsetof(ShardRenderApi, set_wind_zones) || !api.set_wind_zones) return false;
+            return api.set_wind_zones(detail::PluginHandle(), zones, count) == SHARD_OK;
         }
     };
 }

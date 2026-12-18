@@ -95,6 +95,7 @@ namespace Shard::Engine::Rendering {
         uint16_t instanceSubmesh = 0;
         uint8_t instanceLod = 0;        // above 0 : `mesh` is a lower level of detail, drawn only with the instances culled for it
         int32_t instanceArgs = -1;      // the draw's slot in the indirect arguments of the view being prepared (InstanceCullingManager)
+        bool instanceBillboard = false; // the level is a baked billboard : instancing.glsl turns each instance to face the camera
 
         glm::vec3 boundsMin = glm::vec3(0);
         glm::vec3 boundsMax = glm::vec3(0);

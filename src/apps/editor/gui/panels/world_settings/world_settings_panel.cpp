@@ -6,6 +6,8 @@
 #include "engine/world/world_manager.hpp"
 #include "engine/renderer/components/render_world_data.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
+#include "engine/renderer/features/gi/gi_registry.hpp"
+#include "engine/renderer/features/gi/gi_baker.hpp"
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
 
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
@@ -375,13 +377,14 @@ namespace Shard::Editor::GUI{
 
         Rendering::RenderWorldData& data = world->Ext<Rendering::RenderWorldData>();
         Rendering::LightmapSettings& settings = data.lightmapSettings;
-        auto lightmaps = GetEngine().GetRenderer() ? GetEngine().GetRenderer()->GetLightmapManager() : nullptr;
+        Rendering::IGIBaker* lightmaps = GetEngine().GetRenderer() ? GetEngine().GetRenderer()->GetGIBaker(Rendering::GIBakeKind::Lightmaps) : nullptr;
+        const Rendering::GIBakeStatus bakeStatus = lightmaps ? lightmaps->GetStatus() : Rendering::GIBakeStatus{};
 
-        const bool baking = lightmaps && lightmaps->IsBaking();
+        const bool baking = lightmaps && bakeStatus.baking;
         const bool baked = !data.lightmapData.empty();
 
         if (baking)
-            ImGui::TextDisabled("Baking - %s (%d%%)", lightmaps->GetBakePhase(), int(lightmaps->GetBakeProgress() * 100.0f + 0.5f));
+            ImGui::TextDisabled("Baking - %s (%d%%)", bakeStatus.phase, int(bakeStatus.progress * 100.0f + 0.5f));
         else if (baked)
             ImGui::TextDisabled("Baked : %s", data.lightmapData.c_str());
         else
@@ -495,9 +498,9 @@ namespace Shard::Editor::GUI{
 
         if (baking)
         {
-            ImGui::ProgressBar(lightmaps->GetBakeProgress(), ImVec2(-1.0f, 0.0f));
+            ImGui::ProgressBar(bakeStatus.progress, ImVec2(-1.0f, 0.0f));
             if (ImGui::Button(ICON_LC_X " Cancel##LightmapBake"))
-                lightmaps->CancelBake();
+                lightmaps->Cancel();
         }
         else
         {
@@ -521,6 +524,132 @@ namespace Shard::Editor::GUI{
 
         ImGui::TextDisabled("Static light : set a Light's Bake Mode to Static (baked) or Stationary (indirect light baked).");
         ImGui::TextDisabled("Moving models : untick Static Lighting in their Model component.");
+
+        ImGui::TreePop();
+    }
+
+    void WorldSettingsPanel::DrawGISection(Worlds::World* world)
+    {
+        if (!ImGui::TreeNodeEx("Global Illumination", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_Framed))
+            return;
+
+        Rendering::GISettings& gi = world->Ext<Rendering::RenderWorldData>().gi;
+        Rendering::Renderer* renderer = GetEngine().GetRenderer();
+        const Rendering::GIProvider* active = renderer ? renderer->GetGIProvider() : nullptr;
+
+        Rendering::GIRendererCaps caps;
+        caps.headless = renderer == nullptr;
+
+        const std::vector<Rendering::GIModelInfo> models = Rendering::GIRegistry::Get().List();
+
+        auto labelOf = [&](const std::string& id) -> std::string {
+            if (id == Rendering::kGIModelAuto)
+                return "Auto";
+            if (std::unique_ptr<Rendering::GIProvider> provider = Rendering::GIRegistry::Get().Create(id))
+                return provider->GetDisplayName();
+            return id + " (not registered)";
+        };
+
+        if (ImGui::BeginCombo("Model", labelOf(gi.model).c_str()))
+        {
+            const bool autoSelected = gi.model == Rendering::kGIModelAuto;
+            if (ImGui::Selectable("Auto", autoSelected) && !autoSelected)
+            {
+                gi.model = Rendering::kGIModelAuto;
+                world->SetDirty(true);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The lightmaps on the static models, the probe volumes where one exists, else the sky.\nWhat a world did before the model could be picked.");
+
+            for (const Rendering::GIModelInfo& info : models)
+            {
+                std::unique_ptr<Rendering::GIProvider> provider = Rendering::GIRegistry::Get().Create(info.id);
+                const bool supported = provider && provider->Supports(caps);
+                const bool selected = gi.model == info.id;
+
+                if (!supported)
+                    ImGui::BeginDisabled();
+                if (ImGui::Selectable(provider ? provider->GetDisplayName() : info.id.c_str(), selected) && !selected)
+                {
+                    gi.model = info.id;
+                    world->SetDirty(true);
+                }
+                if (!supported)
+                    ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", info.description.c_str());
+            }
+            ImGui::EndCombo();
+        }
+
+        if (active)
+        {
+            ImGui::TextDisabled("In use : %s", active->GetDisplayName());
+
+            const Rendering::GIStats stats = active->GetStats();
+            if (stats.gpuMs > 0.0f || stats.vramBytes > 0)
+                ImGui::TextDisabled("%.2f ms GPU, %.1f MB", stats.gpuMs, double(stats.vramBytes) / (1024.0 * 1024.0));
+        }
+
+        {
+            const Rendering::RenderWorldData& data = world->Ext<Rendering::RenderWorldData>();
+            const Rendering::GIUsage usage = active ? active->GetUsage() : Rendering::GIUsage{};
+            ImGui::TextDisabled("Lightmaps : %s%s", data.lightmapData.empty() ? "not baked" : "baked", usage.lightmaps ? "" : " (not used by this model)");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Bake or delete them in the Lightmaps section below : the lightmap baker works whatever the model.");
+        }
+
+        // The settings of the model, generated from what it describes.
+        if (std::unique_ptr<Rendering::GIProvider> editing = Rendering::GIRegistry::Get().Create(Rendering::ResolveGIModel(gi.model)))
+        {
+            const std::vector<Rendering::GISettingDesc> descs = editing->DescribeSettings();
+            if (!descs.empty())
+            {
+                nlohmann::json values = gi.settings.is_object() ? gi.settings : nlohmann::json::object();
+                bool changed = false;
+                for (const Rendering::GISettingDesc& desc : descs)
+                {
+                    using Type = Rendering::GISettingDesc::Type;
+                    nlohmann::json& slot = values[desc.key];
+                    if (slot.is_null())
+                        slot = desc.defaultValue;
+
+                    if (desc.type == Type::Bool)
+                    {
+                        bool value = slot.get<bool>();
+                        if (ImGui::Checkbox(desc.label.c_str(), &value)) { slot = value; changed = true; }
+                    }
+                    else if (desc.type == Type::Int)
+                    {
+                        int value = slot.get<int>();
+                        if (ImGui::SliderInt(desc.label.c_str(), &value, int(desc.min), int(desc.max))) { slot = value; changed = true; }
+                    }
+                    else if (desc.type == Type::Float)
+                    {
+                        float value = slot.get<float>();
+                        if (ImGui::SliderFloat(desc.label.c_str(), &value, float(desc.min), float(desc.max))) { slot = value; changed = true; }
+                    }
+                    else if (desc.type == Type::Enum && !desc.options.empty())
+                    {
+                        int index = 0;
+                        for (size_t i = 0; i < desc.options.size(); i++)
+                            if (desc.options[i] == slot.get<std::string>())
+                                index = int(i);
+                        if (ImGui::BeginCombo(desc.label.c_str(), desc.options[size_t(index)].c_str()))
+                        {
+                            for (size_t i = 0; i < desc.options.size(); i++)
+                                if (ImGui::Selectable(desc.options[i].c_str(), int(i) == index)) { slot = desc.options[i]; changed = true; }
+                            ImGui::EndCombo();
+                        }
+                    }
+                }
+                if (changed)
+                {
+                    gi.settings = values;
+                    world->SetDirty(true);
+                }
+            }
+        }
 
         ImGui::TreePop();
     }
@@ -595,6 +724,8 @@ namespace Shard::Editor::GUI{
         }
 
         DrawDisplaySection(world);
+
+        DrawGISection(world);
 
         DrawLightmapsSection(world);
 

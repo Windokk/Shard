@@ -34,6 +34,8 @@ namespace Shard::Engine::Rendering {
         std::string shaderVariant;
         // With overridePipeline : masked materials use its ALPHA_TEST variant and bind their own parameters, so their holes stay holes.
         bool alphaTestMasked = false;
+        // With overridePipeline : every material of the pass is bound (its textures and parameters), not only the masked ones' : a shader that reads them, a bake.
+        bool bindMaterials = false;
         bool allowResize = true;
         bool depthPrepass = false;
         bool allowCulling = true;
@@ -45,6 +47,8 @@ namespace Shard::Engine::Rendering {
         bool enabled = true;
         // Skips the whole pass when the hash of its inputs is unchanged. Only valid if the output is a pure function of them, camera frustum culling is not hashed.
         bool cacheOutput = false;
+        // With cacheOutput : above 1 what moves on its own (swaying foliage, levels of detail that follow the camera) is drawn again that many times less often. The far cascades.
+        float cacheRelaxation = 1.0f;
         uint64_t cachedStateHash = 0;
         bool hasCachedState = false;
         MemoryBarrierBit barrierAfter = MemoryBarrierBit::None;

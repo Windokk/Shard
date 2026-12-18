@@ -239,6 +239,19 @@ namespace Shard::Engine::Rendering {
         EnsureStudioRig();
         if (desc.lighting == ImmediateLighting::Studio)
             EnsureNeutralEnvironment();
+        if (desc.lighting == ImmediateLighting::Custom)
+        {
+            if (!desc.pipeline)
+            {
+                ReleaseTarget(framebuffer);
+                m_Rendering = false;
+                return result;
+            }
+            pass->overridePipeline = true;
+            pass->customPipeline = desc.pipeline;
+            pass->customUniforms = desc.uniforms;
+            pass->bindMaterials = true;
+        }
 
         RenderView view = desc.view;
         view.lighting = ViewLighting::Studio;

@@ -8,6 +8,8 @@
 
 #include <glm/glm.hpp>
 
+#include "engine/renderer/features/screenspace/screen_space_service.hpp"
+
 namespace Shard::Engine::Rendering {
 
     class IRenderContext;
@@ -30,7 +32,8 @@ namespace Shard::Engine::Rendering {
                 uint32_t height = 0;
             };
 
-            void Init(IRenderContext* renderer);
+            // `screenSpace` builds the Hi-Z chains (shared with SSR and the screen-space GI).
+            void Init(IRenderContext* renderer, ScreenSpaceService* screenSpace);
 
             bool IsReady() const { return m_Ready; }
 
@@ -84,14 +87,12 @@ namespace Shard::Engine::Rendering {
                 std::shared_ptr<StorageBuffer> state;
                 std::shared_ptr<StorageBuffer> commands;
 
-                std::shared_ptr<Texture2D> hiz;
-                uint32_t hizWidth = 0;
-                uint32_t hizHeight = 0;
-                uint32_t hizLevels = 0;
+                // From the depth of the previous pass, the farthest depth of each cell.
+                HiZPyramid hiz;
             };
 
             void EnsureCapacity(PassState& pass, uint32_t slots, bool& instancesDirty);
-            void EnsureHiZ(PassState& pass, uint32_t width, uint32_t height);
+            bool EnsureHiZ(PassState& pass, uint32_t width, uint32_t height);
             void BuildHiZ(PassState& pass, const Target& target);
             void DispatchCull(const std::string& passKey, PassState& pass, const glm::mat4& viewProj, int phase, StorageBuffer* instanceArgs);
 
@@ -106,12 +107,7 @@ namespace Shard::Engine::Rendering {
             IRenderContext* m_Renderer = nullptr;
             bool m_Ready = false;
 
-            std::shared_ptr<ComputeShader> m_HiZInitShader;
-            std::shared_ptr<ComputePipeline> m_HiZInitPipeline;
-            std::shared_ptr<ComputeShader> m_HiZInitMSShader;
-            std::shared_ptr<ComputePipeline> m_HiZInitMSPipeline;
-            std::shared_ptr<ComputeShader> m_HiZReduceShader;
-            std::shared_ptr<ComputePipeline> m_HiZReducePipeline;
+            ScreenSpaceService* m_ScreenSpace = nullptr;
             std::shared_ptr<ComputeShader> m_CullShader;
             std::shared_ptr<ComputePipeline> m_CullPipeline;
 

@@ -288,6 +288,7 @@ namespace Shard::Engine::Rendering{
                 pass->allowCulling = false;
                 pass->cullMatrixUniform = "lightSpaceMatrix";
                 pass->cacheOutput = true;
+                pass->cacheRelaxation = float(1u << std::min(c, 2u));       // a far cascade shows little of what moves
 
                 std::string passName = "ShadowPass_" + std::to_string(lightIndex) + "_" + std::to_string(passes.size());
                 sm->passes.push_back(passName); 

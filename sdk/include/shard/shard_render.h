@@ -1,4 +1,4 @@
-/* Interface "shard.render" 1.4 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills,
+/* Interface "shard.render" 1.5 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills,
  * sprites, instances and a 2D overlay.
  *
  * The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer
@@ -214,7 +214,20 @@ typedef struct ShardInstanceBatchDesc {
     float fadeStart;            /* distance to the camera, in metres, where an instance starts to shrink */
     float fadeEnd;              /* where it is gone ; 0 : no fade */
     float windMode;             /* 0 : the top of the mesh sways ; 1 : the vertex colours say how (red : how far a branch bends, green : leaf flutter, blue : phase) */
+    /* 1.5 (ABI 1.20). A host before it ignores them */
+    float shadowDistance;       /* metres from the main camera beyond which an instance casts no shadow ; 0 : no limit of its own (render.instance_shadow_distance still applies) */
+    uint32_t impostor;          /* 0 : none ; else the views on a side of the impostor atlas (4 to 16) : the farthest level of detail becomes a billboard baked from the mesh, seen from that many
+                                 * directions of the upper hemisphere. Baked once per mesh and materials, after the first frames ; until then the batch keeps its meshes. Not for skinned meshes. */
 } ShardInstanceBatchDesc;
+
+/* 1.5. A region where the wind is not the scene's : a sphere inside which it blows harder, softer or the other way. The zones overlap by adding up their weights. */
+typedef struct ShardWindZone {
+    double position[3];         /* world, in the units of the project */
+    float radius;               /* metres : the wind is the zone's at the centre and the scene's at this distance */
+    float strength;             /* multiplies render.wind at the centre, 0 to 2 (0 : still air) */
+    float direction;            /* degrees from +X towards +Z, as render.wind_direction */
+    float directionWeight;      /* 0 : the scene's direction stays, 1 : the zone's at the centre */
+} ShardWindZone;
 
 /* 1.4. Something that pushes the foliage aside (a character, a vehicle, an explosion) : the instances of a batch that sways bend away from it, inside `radius` */
 typedef struct ShardInteractor {
@@ -417,6 +430,13 @@ typedef struct ShardRenderApi {
      * field, makes them again. Nothing is listed on the CPU : a patch costs the field's samples, not 64 bytes an instance. A renderer that cannot (no compute
      * shader) draws nothing for the batch. SHARD_E_INVALID_ARG : a field that is too small or a grid that does not fit maxInstances. thread : any */
     ShardResult (SHARD_CALL *instance_batch_generate)(ShardPluginCtx ctx, ShardInstanceBatch batch, const ShardInstanceField* field);
+
+    /* 1.5 (ABI 1.20). Four floats of the plugin's own for each instance of the batch, `count` of them (copied, one vec4 each, in the order of instance_batch_set ; the rest of the instances
+     * get zeros). The shaders read them with InstanceCustom() (common/instancing.glsl) : the `lit` material takes x as the number in 0..1 that varies its instances (instanceVariation) and
+     * keeps the four in vInstanceData for a CustomSurface. A batch made from a field has none. thread : any */
+    ShardResult (SHARD_CALL *instance_batch_set_custom)(ShardPluginCtx ctx, ShardInstanceBatch batch, const float* values, uint32_t count);
+    /* The regions where the wind differs from the scene's, replacing the ones this plugin set before (copied). Of every plugin's, the 8 nearest to the camera are used. thread : any */
+    ShardResult (SHARD_CALL *set_wind_zones)(ShardPluginCtx ctx, const ShardWindZone* zones, uint32_t count);
 } ShardRenderApi;
 
 #ifdef __cplusplus

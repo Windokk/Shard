@@ -14,11 +14,13 @@
 #include "engine/renderer/rhi/render_pass.hpp"
 #include "engine/renderer/rhi/graph/render_graph.hpp"
 #include "engine/renderer/frontend/pipelines/render_pipeline.hpp"
+#include "engine/renderer/features/gi/gi_registry.hpp"
 #include "engine/renderer/frontend/render_feature.hpp"
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/render_thread.hpp"
 #include "engine/renderer/features/immediate/immediate_renderer.hpp"
 #include "engine/renderer/features/immediate/thumbnail_service.hpp"
+#include "engine/renderer/features/impostor/impostor_manager.hpp"
 #include "engine/renderer/features/culling/occlusion_culling_manager.hpp"
 #include "engine/renderer/features/culling/instance_culling_manager.hpp"
 #include "engine/renderer/features/billboards/billboard_renderer.hpp"
@@ -39,6 +41,8 @@ namespace Shard::Engine::Rendering {
     class TaaManager;
     class FogManager;
     class TransmissionManager;
+    class ScreenSpaceService;
+    class SSGIManager;
 
     /// @todo move this in a "setting manager" system
     struct RendererSettings{
@@ -216,9 +220,17 @@ bool GetCurrentView(RenderView& out) override;
             const std::shared_ptr<LightManager> GetLightManager() override { return m_LightManager; }
             const std::shared_ptr<ProbeManager> GetProbeManager() override { return m_ProbeManager; }
             const std::shared_ptr<LightmapManager> GetLightmapManager() override { return m_LightmapManager; }
+            // The GI model in use : what the world asks for (settings.gi.model), resolved against the registered models.
+            const GIProvider* GetGIProvider() const { return m_GIProvider.get(); }
+            GIUsage GetGIUsage() const { return m_GIProvider ? m_GIProvider->GetUsage() : GIUsage{}; }
+            const std::string& GetGIModelRequested() const { return m_GIModelRequested; }
+            IGIBaker* GetGIBaker(GIBakeKind kind) override { return kind == GIBakeKind::Lightmaps ? m_LightmapBaker.get() : m_ProbeBaker.get(); }
             const std::shared_ptr<SSAOManager> GetSSAOManager() override { return m_SSAOManager; }
             const std::shared_ptr<LightCullingManager> GetLightCullingManager() override { return m_LightCullingManager; }
             const std::shared_ptr<SSRManager>& GetSSRManager() const { return m_SSRManager; }
+            const std::shared_ptr<SSGIManager>& GetSSGIManager() const { return m_SSGIManager; }
+            // The Hi-Z / colour pyramids the screen-space features share (SSR, occlusion culling, later SSGI).
+            ScreenSpaceService* GetScreenSpaceService() const { return m_ScreenSpace.get(); }
             const std::shared_ptr<VelocityManager>& GetVelocityManager() const { return m_VelocityManager; }
 
         private:
@@ -302,7 +314,9 @@ bool GetCurrentView(RenderView& out) override;
                 std::shared_ptr<const std::vector<glm::mat4>> bonesSource;
                 bool skinnedCommands = false;
                 std::shared_ptr<const InstanceDraw> instances;   // shared with its draw commands
+                uint64_t impostorSerial = 0;            // of the billboard its last level draws, 0 : none
             };
+            ImpostorManager m_Impostors;
             std::unordered_map<uint64_t, SyncedMesh> m_SyncedMeshes;
             uint64_t m_SyncCount = 0;
             InstanceFrame m_InstanceFrame;   // advanced once a frame, in SyncSceneDrawLists
@@ -357,8 +371,18 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<LightManager> m_LightManager;
             std::shared_ptr<ProbeManager> m_ProbeManager;
             std::shared_ptr<LightmapManager> m_LightmapManager;
+
+            void UpdateGIModel();
+            void ApplyGISettings();
+            std::unique_ptr<IGIBaker> m_LightmapBaker;
+            std::unique_ptr<IGIBaker> m_ProbeBaker;
+            std::unique_ptr<GIProvider> m_GIProvider;
+            std::string m_GIModelRequested;
+            std::string m_GISettingsText;
             std::shared_ptr<SSAOManager> m_SSAOManager;
+            std::shared_ptr<ScreenSpaceService> m_ScreenSpace;
             std::shared_ptr<SSRManager> m_SSRManager;
+            std::shared_ptr<SSGIManager> m_SSGIManager;
             std::shared_ptr<VelocityManager> m_VelocityManager;
             std::shared_ptr<TaaManager> m_TaaManager;
             std::shared_ptr<FogManager> m_FogManager;

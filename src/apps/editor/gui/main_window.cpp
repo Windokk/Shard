@@ -30,6 +30,7 @@
 #include "apps/editor/gui/loading_widgets.hpp"
 #include "apps/editor/gui/themes.hpp"
 
+#include "engine/renderer/features/gi/gi_baker.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
 
@@ -1193,17 +1194,19 @@ namespace Shard::Editor::Core{
         if(!renderer)
             return;
 
-        auto lightmaps = renderer->GetLightmapManager();
+        Rendering::IGIBaker* lightmaps = renderer->GetGIBaker(Rendering::GIBakeKind::Lightmaps);
         if(!lightmaps)
             return;
 
         static GUI::Notifications::ProgressId lightmapNotif = 0;
         static bool tracking = false;
 
-        if(lightmaps->IsBaking())
+        const Rendering::GIBakeStatus status = lightmaps->GetStatus();
+
+        if(status.baking)
         {
-            const float progress = std::clamp(lightmaps->GetBakeProgress(), 0.0f, 1.0f);
-            const std::string message = std::string(lightmaps->GetBakePhase()) + " - " + std::to_string((int)std::lround(progress * 100.0f)) + "%";
+            const float progress = std::clamp(status.progress, 0.0f, 1.0f);
+            const std::string message = std::string(status.phase) + " - " + std::to_string((int)std::lround(progress * 100.0f)) + "%";
 
             if(!tracking)
             {
@@ -1217,7 +1220,7 @@ namespace Shard::Editor::Core{
         }
         else if(tracking)
         {
-            const bool ok = lightmaps->DidLastBakeSucceed();
+            const bool ok = status.lastSucceeded;
             GUI::Notifications::EndProgress(lightmapNotif, ok, ok ? "Lightmaps baked - save the world to keep them" : "Lightmap bake failed or cancelled - see the log");
             tracking = false;
             lightmapNotif = 0;
@@ -1230,21 +1233,22 @@ namespace Shard::Editor::Core{
         if(!renderer)
             return;
 
-        auto probeManager = renderer->GetProbeManager();
-        if(!probeManager)
+        Rendering::IGIBaker* probeBaker = renderer->GetGIBaker(Rendering::GIBakeKind::Probes);
+        if(!probeBaker)
             return;
 
         static GUI::Notifications::ProgressId probeBuildNotif = 0;
         static bool tracking = false;
         static bool trackingBake = false;
 
-        const bool baking = probeManager->IsBaking();
+        const Rendering::GIBakeStatus status = probeBaker->GetStatus();
+        const bool baking = status.baking;
 
-        if(baking || probeManager->IsSceneBuilding())
+        if(baking || status.preparing)
         {
-            const float progress = std::clamp(baking ? probeManager->GetBakeProgress() : probeManager->GetSceneBuildProgress(), 0.0f, 1.0f);
+            const float progress = std::clamp(baking ? status.progress : status.preparationProgress, 0.0f, 1.0f);
             const int percent = (int)std::lround(progress * 100.0f);
-            const std::string message = std::string(baking ? probeManager->GetBakePhase() : probeManager->GetSceneBuildPhase())
+            const std::string message = std::string(baking ? status.phase : status.preparationPhase)
                 + " - " + std::to_string(percent) + "%";
 
             if(!tracking)
@@ -1263,7 +1267,7 @@ namespace Shard::Editor::Core{
         {
             if(trackingBake)
             {
-                const bool ok = probeManager->DidLastBakeSucceed();
+                const bool ok = status.lastSucceeded;
                 GUI::Notifications::EndProgress(probeBuildNotif, ok, ok ? "GI probes baked - save the world to keep them" : "GI probe bake failed - see the log");
             }
             else

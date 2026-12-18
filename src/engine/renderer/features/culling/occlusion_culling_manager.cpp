@@ -42,34 +42,29 @@ namespace Shard::Engine::Rendering {
         }
     }
 
-    void OcclusionCullingManager::Init(IRenderContext* renderer)
+    void OcclusionCullingManager::Init(IRenderContext* renderer, ScreenSpaceService* screenSpace)
     {
         m_Renderer = renderer;
+        m_ScreenSpace = screenSpace;
         m_Ready = false;
 
         Filesystem::Path resRoot = Core::GetEngine().GetFileManager()->GetEngineResRoot();
 
-        m_HiZInitShader = ComputeShader::Create(resRoot / "shaders/compute/culling/hiz_init.comp");
-        m_HiZInitMSShader = ComputeShader::Create(resRoot / "shaders/compute/culling/hiz_init_ms.comp");
-        m_HiZReduceShader = ComputeShader::Create(resRoot / "shaders/compute/culling/hiz_reduce.comp");
         m_CullShader = ComputeShader::Create(resRoot / "shaders/compute/culling/occlusion_cull.comp");
 
         // ComputeShader::Create returns an object even if the file is missing, and dispatching it is a silent no-op.
         const auto loaded = [](const std::shared_ptr<ComputeShader>& shader) { return shader && !shader->GetShaderName().empty(); };
 
-        if (!loaded(m_HiZInitShader) || !loaded(m_HiZInitMSShader) || !loaded(m_HiZReduceShader) || !loaded(m_CullShader))
+        if (!m_ScreenSpace || !m_ScreenSpace->IsReady() || !loaded(m_CullShader))
         {
-            DEBUG_ERROR("OcclusionCullingManager : failed to load the shaders in shaders/compute/culling - GPU occlusion culling is disabled "
+            DEBUG_ERROR("OcclusionCullingManager : failed to load shaders/compute/culling/occlusion_cull.comp or the Hi-Z service - GPU occlusion culling is disabled "
                 "(is engine_resources up to date next to the executable?)");
             return;
         }
 
-        m_HiZInitPipeline = MakePipeline(renderer, m_HiZInitShader, "HiZInit");
-        m_HiZInitMSPipeline = MakePipeline(renderer, m_HiZInitMSShader, "HiZInitMS");
-        m_HiZReducePipeline = MakePipeline(renderer, m_HiZReduceShader, "HiZReduce");
         m_CullPipeline = MakePipeline(renderer, m_CullShader, "OcclusionCull");
 
-        m_Ready = m_HiZInitPipeline && m_HiZInitMSPipeline && m_HiZReducePipeline && m_CullPipeline;
+        m_Ready = m_CullPipeline != nullptr;
     }
 
     bool OcclusionCullingManager::IsCullable(const DrawCommand& command)
@@ -107,28 +102,9 @@ namespace Shard::Engine::Rendering {
         instancesDirty = true;
     }
 
-    void OcclusionCullingManager::EnsureHiZ(PassState& pass, uint32_t width, uint32_t height)
+    bool OcclusionCullingManager::EnsureHiZ(PassState& pass, uint32_t width, uint32_t height)
     {
-        if (pass.hiz && pass.hizWidth == width && pass.hizHeight == height)
-            return;
-
-        TextureSpecifications specs;
-        specs.width = width;
-        specs.height = height;
-        specs.format = TextureFormat::RED;
-        specs.internalFormat = TextureInternalFormat::R32F;
-        // texelFetch only, but a mip min filter keeps every level of the immutable chain complete.
-        specs.minFilter = TextureFilter::NearestMipmapNearest;
-        specs.magFilter = TextureFilter::Nearest;
-        specs.wrapS = TextureWrap::ClampEdge;
-        specs.wrapT = TextureWrap::ClampEdge;
-        specs.generateMips = true;
-        specs.immutableStorage = true;
-
-        pass.hiz = Texture2D::Create(specs, static_cast<const void*>(nullptr));
-        pass.hizWidth = width;
-        pass.hizHeight = height;
-        pass.hizLevels = (uint32_t)std::floor(std::log2((double)std::max(width, height))) + 1;
+        return m_ScreenSpace->EnsureHiZ(pass.hiz, width, height, HiZMode::Farthest);
     }
 
     void OcclusionCullingManager::DispatchCull(const std::string& passKey, PassState& pass, const glm::mat4& viewProj, int phase, StorageBuffer* instanceArgs)
@@ -141,14 +117,14 @@ namespace Shard::Engine::Rendering {
         pass.instances->Bind(kInstanceBinding);
         pass.state->Bind(kStateBinding);
         pass.commands->Bind(kCommandBinding);
-        pass.hiz->Bind(kHiZUnit);
+        pass.hiz.texture->Bind(kHiZUnit);
 
         m_CullShader->SetMat4("viewProj", viewProj);
         m_CullShader->SetInt("instanceCount", (int)pass.slotCount);
         m_CullShader->SetInt("phase", phase);
-        m_CullShader->SetInt("hizLevels", (int)pass.hizLevels);
-        m_CullShader->SetInt("hizSizeX", (int)pass.hizWidth);
-        m_CullShader->SetInt("hizSizeY", (int)pass.hizHeight);
+        m_CullShader->SetInt("hizLevels", (int)pass.hiz.levels);
+        m_CullShader->SetInt("hizSizeX", (int)pass.hiz.width);
+        m_CullShader->SetInt("hizSizeY", (int)pass.hiz.height);
 
         MemoryBarrierBit barriers = MemoryBarrierBit::ShaderStorage | MemoryBarrierBit::Command;
         if (m_CollectStats)
@@ -193,46 +169,11 @@ namespace Shard::Engine::Rendering {
 
     void OcclusionCullingManager::BuildHiZ(PassState& pass, const Target& target)
     {
-        RendererAPI* api = m_Renderer->GetRendererAPI();
-
-        auto& initPipeline = target.multisampled ? m_HiZInitMSPipeline : m_HiZInitPipeline;
-        auto& initShader = target.multisampled ? m_HiZInitMSShader : m_HiZInitShader;
-
-        initPipeline->Bind();
-        api->BindTextureUnit(kDepthUnit, target.depthTexture);
-        pass.hiz->BindImage(0, TextureAccess::WriteOnly, 0);
-
-        initShader->SetInt("sizeX", (int)pass.hizWidth);
-        initShader->SetInt("sizeY", (int)pass.hizHeight);
-        if (target.multisampled)
-            initShader->SetInt("sampleCount", (int)target.samples);
-
-        m_Renderer->DispatchCompute(initPipeline, (pass.hizWidth + 7) / 8, (pass.hizHeight + 7) / 8, 1,
-            MemoryBarrierBit::ImageAccess | MemoryBarrierBit::TextureFetch);
-
-        uint32_t srcWidth = pass.hizWidth;
-        uint32_t srcHeight = pass.hizHeight;
-
-        for (uint32_t level = 1; level < pass.hizLevels; level++)
-        {
-            const uint32_t dstWidth = std::max(srcWidth / 2, 1u);
-            const uint32_t dstHeight = std::max(srcHeight / 2, 1u);
-
-            m_HiZReducePipeline->Bind();
-            pass.hiz->BindImage(0, TextureAccess::ReadOnly, level - 1);
-            pass.hiz->BindImage(1, TextureAccess::WriteOnly, level);
-
-            m_HiZReduceShader->SetInt("srcSizeX", (int)srcWidth);
-            m_HiZReduceShader->SetInt("srcSizeY", (int)srcHeight);
-            m_HiZReduceShader->SetInt("dstSizeX", (int)dstWidth);
-            m_HiZReduceShader->SetInt("dstSizeY", (int)dstHeight);
-
-            m_Renderer->DispatchCompute(m_HiZReducePipeline, (dstWidth + 7) / 8, (dstHeight + 7) / 8, 1,
-                MemoryBarrierBit::ImageAccess | MemoryBarrierBit::TextureFetch);
-
-            srcWidth = dstWidth;
-            srcHeight = dstHeight;
-        }
+        HiZSource source;
+        source.depthTexture = target.depthTexture;
+        source.multisampled = target.multisampled;
+        source.samples = target.samples;
+        m_ScreenSpace->BuildHiZ(pass.hiz, source);
     }
 
     bool OcclusionCullingManager::PrepareFirstPhase(const std::string& passKey, std::vector<DrawCommand>& drawList, const glm::mat4& viewProj, const Target& target,
@@ -326,7 +267,8 @@ namespace Shard::Engine::Rendering {
             return false;
 
         EnsureCapacity(pass, pass.slotCount, instancesDirty);
-        EnsureHiZ(pass, target.width, target.height);
+        if (!EnsureHiZ(pass, target.width, target.height))
+            return false;
 
         if (instancesDirty)
             pass.instances->SetData(pass.cpuInstances.data(), pass.capacity * (uint32_t)sizeof(InstanceGPU));

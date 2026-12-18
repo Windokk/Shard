@@ -32,7 +32,7 @@ namespace Shard::Engine::Rendering {
 
         auto load = [&](const char* name, const char* debugName, std::shared_ptr<ComputeShader>& shader) -> std::shared_ptr<ComputePipeline>
         {
-            shader = ComputeShader::Create(root / "shaders/compute/ssr" / name);
+            shader = ComputeShader::Create(root / "shaders/compute/screenspace" / name);
             if (!shader)
             {
                 DEBUG_ERROR(std::string("TransmissionManager : failed to load ") + name);
@@ -44,8 +44,8 @@ namespace Shard::Engine::Rendering {
             return renderer->GetOrAddComputePipeline(specs);
         };
 
-        m_InitPipeline = load("ssr_color_init.comp", "TransmissionColorInit", m_InitShader);
-        m_ReducePipeline = load("ssr_color_reduce.comp", "TransmissionColorReduce", m_ReduceShader);
+        m_InitPipeline = load("color_init.comp", "TransmissionColorInit", m_InitShader);
+        m_ReducePipeline = load("color_reduce.comp", "TransmissionColorReduce", m_ReduceShader);
     }
 
     bool TransmissionManager::Capture(uint32_t sceneColor, uint32_t width, uint32_t height)

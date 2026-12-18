@@ -147,61 +147,16 @@ namespace Shard::Engine::Rendering{
         const uint64_t lutHandle = lutSource && lutSource->GetBRDFLUT() ? lutSource->GetBRDFLUT()->GetBindlessHandle() : 0;
         shader->SetUVec2("brdfLutHandle", static_cast<uint32_t>(lutHandle & 0xFFFFFFFFu), static_cast<uint32_t>(lutHandle >> 32));
 
-        auto probeManager = GetProbeManager();
-        bool ddgiReady = !studio && probeManager && probeManager->IsReady();
-        shader->SetBool("ddgi_enabled", ddgiReady);
-
-        if (ddgiReady)
         {
-            int volumeCount = 0;
-            int lastReady = -1;
-
-            // Atlases are bindless handles (low and high 32 bits), lit.frag has no sampler unit for them.
-            auto setHandle = [&](const std::string& name, const std::shared_ptr<Texture2D>& atlas)
+            // The world's GI model says what the surface shader reads (lightmaps, probe volumes) and where.
+            GIParams giParams;
+            if (m_GIProvider)
             {
-                const uint64_t handle = atlas ? atlas->GetBindlessHandle() : 0;
-                shader->SetUVec2(name, static_cast<uint32_t>(handle & 0xFFFFFFFFu), static_cast<uint32_t>(handle >> 32));
-            };
-
-            for (int i = 0; i < probeManager->GetActiveVolumeCount(); i++)
-            {
-                if (!probeManager->IsVolumeReady(i))
-                    continue;
-
-                std::string idx = "[" + std::to_string(volumeCount) + "]";
-
-                setHandle("ddgi_irradianceAtlasHandle" + idx, probeManager->GetIrradianceAtlas(i));
-                setHandle("ddgi_distanceAtlasHandle" + idx, probeManager->GetDistanceAtlas(i));
-
-                auto probeStateBuffer = probeManager->GetProbeStateBuffer(i);
-                if (probeStateBuffer)
-                    probeStateBuffer->Bind(14 + volumeCount);
-
-                shader->SetVec3("ddgi_gridOrigin" + idx, probeManager->GetGridOrigin(i));
-                shader->SetVec3("ddgi_gridSpacing" + idx, probeManager->GetGridSpacing(i));
-                glm::ivec3 counts = probeManager->GetProbeCounts(i);
-                shader->SetVec3("ddgi_probeCounts" + idx, glm::vec3(counts));
-                shader->SetInt("ddgi_tileSize" + idx, (int)probeManager->GetTileSize(i));
-                shader->SetInt("ddgi_atlasProbesPerRow" + idx, (int)probeManager->GetAtlasProbesPerRow(i));
-                shader->SetInt("ddgi_atlasSize" + idx, (int)probeManager->GetAtlasSize(i));
-
-                lastReady = i;
-                volumeCount++;
+                GIViewContext giView;
+                giView.studio = studio;
+                m_GIProvider->Bind(giView, giParams);
             }
-
-            for (int s = volumeCount; lastReady >= 0 && s < kMaxProbeVolumes; s++)
-            {
-                std::string idx = "[" + std::to_string(s) + "]";
-
-                setHandle("ddgi_irradianceAtlasHandle" + idx, probeManager->GetIrradianceAtlas(lastReady));
-                setHandle("ddgi_distanceAtlasHandle" + idx, probeManager->GetDistanceAtlas(lastReady));
-
-                auto padStateBuffer = probeManager->GetProbeStateBuffer(lastReady);
-                if (padStateBuffer)
-                    padStateBuffer->Bind(14 + s);
-            }
-
-            shader->SetInt("ddgi_volumeCount", volumeCount);
+            ApplyGIParams(*shader, giParams);
         }
 
         {

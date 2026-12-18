@@ -922,7 +922,7 @@ namespace Shard::Engine::Rendering {
             EndBake(false);
         }
 
-        const bool anyLive = std::any_of(m_Volumes.begin(), m_Volumes.end(),
+        const bool anyLive = (m_LiveTracing || m_Bake.active) && std::any_of(m_Volumes.begin(), m_Volumes.end(),
             [](const VolumeSlot& slot) { return !slot.baked; });
 
         if (!m_SceneBuilt || !anyLive)

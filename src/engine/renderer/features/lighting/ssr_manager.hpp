@@ -13,6 +13,7 @@ namespace Shard::Engine::Rendering {
     class Texture2D;
     class ComputeShader;
     class ComputePipeline;
+    class ScreenSpaceService;
     struct RenderPass;
 
     // Screen-space reflections: Hi-Z, colour pyramid of last frame, hierarchical march. Deferred with temporal filtering traces GGX rays from the G-buffer normals and roughness, then reuses and accumulates them; otherwise mirror rays, and lit.frag picks the pyramid level by roughness.
@@ -21,7 +22,8 @@ namespace Shard::Engine::Rendering {
         public:
             static constexpr const char* kPassName = "SSRPass";
 
-            void Init(IRenderContext* renderer);
+            // `screenSpace` builds the Hi-Z and the colour pyramid (shared with the other screen-space features).
+            void Init(IRenderContext* renderer, ScreenSpaceService* screenSpace);
 
             bool IsReady() const { return m_Ready; }
 
@@ -41,8 +43,10 @@ namespace Shard::Engine::Rendering {
             IRenderContext* m_Renderer = nullptr;
             bool m_Ready = false;
 
-            std::shared_ptr<ComputeShader> m_HiZInitShader, m_HiZReduceShader, m_ColorInitShader, m_ColorReduceShader, m_TraceShader, m_ResolveShader;
-            std::shared_ptr<ComputePipeline> m_HiZInitPipeline, m_HiZReducePipeline, m_ColorInitPipeline, m_ColorReducePipeline, m_TracePipeline, m_ResolvePipeline;
+            ScreenSpaceService* m_ScreenSpace = nullptr;
+
+            std::shared_ptr<ComputeShader> m_TraceShader, m_ResolveShader;
+            std::shared_ptr<ComputePipeline> m_TracePipeline, m_ResolvePipeline;
 
             std::shared_ptr<ComputeShader> m_SurfaceShader, m_SurfaceMsShader, m_ReflectShader, m_TemporalShader;
             std::shared_ptr<ComputePipeline> m_SurfacePipeline, m_SurfaceMsPipeline, m_ReflectPipeline, m_TemporalPipeline;
@@ -55,17 +59,12 @@ namespace Shard::Engine::Rendering {
             uint32_t m_Frame = 0;
             bool m_Stochastic = false;
 
-            std::shared_ptr<Texture2D> m_HiZ;
-            std::shared_ptr<Texture2D> m_Pyramid;
             std::shared_ptr<Texture2D> m_Result;
             std::shared_ptr<Texture2D> m_History[2];
             uint32_t m_Width = 0, m_Height = 0;
             uint32_t m_TraceWidth = 0, m_TraceHeight = 0;
             int m_Divisor = 0;
-            uint32_t m_HiZLevels = 0;
-            uint32_t m_PyramidLevels = 0;
             uint64_t m_ResultHandle = 0;
-            uint64_t m_PyramidHandle = 0;
 
             int m_HistoryIndex = 0;
             bool m_HistoryValid = false;

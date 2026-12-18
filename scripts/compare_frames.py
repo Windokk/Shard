@@ -328,6 +328,29 @@ def find_player(build):
     return None
 
 
+def player_env(build):
+    """The environment of ShardGame. On Windows its DLLs come from the MSYS2 toolchain the build tree was configured with (ucrt64 or
+    mingw64 : the wrong one exits 0xC0000139), read from CMakeCache.txt ; mingw64 when it cannot be told."""
+    env = dict(os.environ)
+    if os.name != "nt":
+        return env
+    toolchain = "mingw64"
+    try:
+        with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("CMAKE_CXX_COMPILER:"):
+                    for name in ("ucrt64", "clang64", "mingw64", "mingw32"):
+                        if f"/{name}/" in line.replace("\\", "/").lower():
+                            toolchain = name
+                    break
+    except OSError:
+        pass
+    folder = rf"C:\msys64\{toolchain}\bin"
+    if os.path.isdir(folder):
+        env["PATH"] = folder + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def write_commands(path, out, args, views, render_reference):
     """The console script the player runs : "<frame> <command>" lines (see EngineCreationSettings::scriptFile)"""
     settle = 8          # render thread lags the simulation
@@ -374,10 +397,7 @@ def run_player(args, out, views, render_reference):
     commands = os.path.join(out, "commands.txt")
     frames = write_commands(commands, out, args, views, render_reference)
 
-    env = dict(os.environ)
-    mingw = r"C:\msys64\mingw64\bin"
-    if os.name == "nt" and os.path.isdir(mingw):
-        env["PATH"] = mingw + os.pathsep + env.get("PATH", "")
+    env = player_env(build)
 
     cmd = [player, "--project", os.path.abspath(args.project), "--api", args.api, "--world", args.world,
            "--frames", str(frames), "--width", str(args.width), "--height", str(args.height), "--vsync", "0",
@@ -906,10 +926,7 @@ def run_api(args, out, side, views):
 
     commands = os.path.join(folder, "commands.txt")
     frames = write_api_commands(commands, folder, args, views, pipeline)
-    env = dict(os.environ)
-    mingw = r"C:\msys64\mingw64\bin"
-    if os.name == "nt" and os.path.isdir(mingw):
-        env["PATH"] = mingw + os.pathsep + env.get("PATH", "")
+    env = player_env(build)
     if api == "vulkan":
         env.setdefault("SHARD_VULKAN_VALIDATION", "0")
 

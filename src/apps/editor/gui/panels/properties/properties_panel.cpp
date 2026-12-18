@@ -37,6 +37,7 @@
 #include "engine/renderer/components/model_component.hpp"
 #include "engine/renderer/components/light_component.hpp"
 #include "engine/renderer/components/probe_volume.hpp"
+#include "engine/renderer/features/gi/gi_baker.hpp"
 #include "engine/renderer/components/reflection_probe.hpp"
 #include "engine/physics/constraints/physics_constraint.hpp"
 #include "engine/physics/physics_body.hpp"
@@ -789,21 +790,23 @@ namespace Shard::Editor::GUI{
         if (!volume)
             return;
 
-        auto probeManager = Engine::Core::GetEngine().GetRenderer()->GetProbeManager();
-        if (!probeManager)
+        Engine::Rendering::IGIBaker* probeBaker = Engine::Core::GetEngine().GetRenderer()->GetGIBaker(Engine::Rendering::GIBakeKind::Probes);
+        if (!probeBaker)
             return;
+
+        const Engine::Rendering::GIBakeStatus bakeStatus = probeBaker->GetStatus();
 
         ImGui::Separator();
         ImGui::Text("Baked GI");
 
-        const bool baking = probeManager->IsBaking();
-        const bool bakingThis = probeManager->GetBakingKey() == volume->GetRenderKey();
-        const bool baked = probeManager->IsVolumeBaked(volume->GetRenderKey());
+        const bool baking = bakeStatus.baking;
+        const bool bakingThis = bakeStatus.baking && bakeStatus.bakingKey == volume->GetRenderKey();
+        const bool baked = probeBaker->IsBaked(volume->GetRenderKey());
         const bool hasFile = !volume->bakedData.empty();
 
         if (bakingThis)
         {
-            ImGui::TextDisabled("Baking - %s (%d%%)", probeManager->GetBakePhase(), (int)std::lround(probeManager->GetBakeProgress() * 100.0f));
+            ImGui::TextDisabled("Baking - %s (%d%%)", bakeStatus.phase, (int)std::lround(bakeStatus.progress * 100.0f));
         }
         else if (baked)
         {

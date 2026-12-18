@@ -846,7 +846,8 @@ namespace Shard::Engine::Rendering {
         const uint32_t program = vkShader->Program().GetId();
         const std::shared_ptr<Shader>& shader = pipeline->GetSpecifications().shader;
 
-        const Material* drawMaterial = pass->overridePipeline && !alphaTest ? nullptr : command.material.get();
+        const bool bindsMaterial = alphaTest || (pass->bindMaterials && !command.fullscreenTri && command.material);
+        const Material* drawMaterial = pass->overridePipeline && !bindsMaterial ? nullptr : command.material.get();
         const bool sameAsLastDraw = !command.fullscreenTri
             && m_LastDraw.pass == pass.get()
             && m_LastDraw.pipeline == pipeline.get()
@@ -910,7 +911,7 @@ namespace Shard::Engine::Rendering {
         else if (pass->overridePipeline)
         {
             BindPassData(pass, pipeline);
-            if (alphaTest)
+            if (bindsMaterial)
                 static_cast<VKMaterial*>(command.material.get())->Bind(pipeline->GetSpecifications().shader);
         }
         else
@@ -968,7 +969,11 @@ namespace Shard::Engine::Rendering {
                 bound.SetInt("uInstanceFirst", useCulled ? int(culled.firstVisible) : 0);
                 bound.SetBool("uInstanceCulled", useCulled);
                 if (m_Scene)
-                    BindInstanceFrame(bound, m_Scene->GetInstanceFrame());
+                {
+                    const InstanceFrame& frame = m_Scene->GetInstanceFrame();
+                    BindInstanceFrame(bound, frame);
+                    BindInstanceExtras(bound, *instances, command.instanceBillboard, frame.eye, glm::vec3(command.modelMatrix[3]));
+                }
                 meshInstances = instances->Count();
             }
             else

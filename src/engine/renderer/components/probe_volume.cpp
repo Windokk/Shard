@@ -1,6 +1,7 @@
 #include "probe_volume.hpp"
 
 #include "engine/renderer/rhi/render_context.hpp"
+#include "engine/renderer/features/gi/gi_baker.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/components/render_extractor.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
@@ -114,7 +115,14 @@ namespace Shard::Engine::Objects::Components{
                 relative = stem + "_" + std::to_string(n) + Rendering::kProbeBakeExtension;
         }
 
-        return engine->GetRenderContext()->GetProbeManager()->BeginBake(GetRenderKey(), engine->GetRenderContext()->GetSnapshot(), resRoot / relative);
+        Rendering::IGIBaker* baker = engine->GetRenderContext()->GetGIBaker(Rendering::GIBakeKind::Probes);
+        if (!baker)
+            return false;
+
+        Rendering::GIBakeRequest request;
+        request.key = GetRenderKey();
+        request.file = resRoot / relative;
+        return baker->Begin(engine->GetRenderContext()->GetSnapshot(), request);
     }
 
     void ProbeVolume::OnBakeFinished(const Filesystem::Path& file)

@@ -568,7 +568,7 @@ static_assert(offsetof(ShardSpriteBatchDesc, texture) == 24, "ShardSpriteBatchDe
 static_assert(offsetof(ShardSpriteBatchDesc, material) == 32, "ShardSpriteBatchDesc.material");
 static_assert(offsetof(ShardSpriteBatchDesc, origin) == 40, "ShardSpriteBatchDesc.origin");
 static_assert(sizeof(ShardInstance) == 40, "ShardInstance");
-static_assert(sizeof(ShardInstanceBatchDesc) == 72, "ShardInstanceBatchDesc");
+static_assert(sizeof(ShardInstanceBatchDesc) == 80, "ShardInstanceBatchDesc");
 static_assert(offsetof(ShardInstanceBatchDesc, mesh) == 8, "ShardInstanceBatchDesc.mesh");
 static_assert(offsetof(ShardInstanceBatchDesc, materials) == 16, "ShardInstanceBatchDesc.materials");
 static_assert(offsetof(ShardInstanceBatchDesc, maxInstances) == 28, "ShardInstanceBatchDesc.maxInstances");
@@ -606,7 +606,7 @@ static_assert(offsetof(ShardCameraInfo, rotation) == 64, "ShardCameraInfo.rotati
 static_assert(offsetof(ShardCameraInfo, view) == 80, "ShardCameraInfo.view");
 static_assert(offsetof(ShardCameraInfo, projection) == 144, "ShardCameraInfo.projection");
 static_assert(offsetof(ShardCameraInfo, infiniteFarPlane) == 208, "ShardCameraInfo.infiniteFarPlane");
-static_assert(sizeof(ShardRenderApi) == 320, "ShardRenderApi");
+static_assert(sizeof(ShardRenderApi) == 336, "ShardRenderApi");
 static_assert(sizeof(ShardInstanceField) == 72, "ShardInstanceField");
 static_assert(offsetof(ShardInstanceField, samples) == 16, "ShardInstanceField.samples");
 static_assert(offsetof(ShardInstanceField, halfSize) == 24, "ShardInstanceField.halfSize");
@@ -616,6 +616,13 @@ static_assert(offsetof(ShardInstanceField, heightMax) == 68, "ShardInstanceField
 static_assert(offsetof(ShardRenderApi, instance_batch_generate) == 312, "ShardRenderApi.instance_batch_generate");
 static_assert(sizeof(ShardInteractor) == 32, "ShardInteractor");
 static_assert(offsetof(ShardInstanceBatchDesc, windMode) == 68, "ShardInstanceBatchDesc.windMode");
+static_assert(offsetof(ShardInstanceBatchDesc, shadowDistance) == 72, "ShardInstanceBatchDesc.shadowDistance");
+static_assert(offsetof(ShardInstanceBatchDesc, impostor) == 76, "ShardInstanceBatchDesc.impostor");
+static_assert(sizeof(ShardWindZone) == 40, "ShardWindZone");
+static_assert(offsetof(ShardWindZone, radius) == 24, "ShardWindZone.radius");
+static_assert(offsetof(ShardWindZone, directionWeight) == 36, "ShardWindZone.directionWeight");
+static_assert(offsetof(ShardRenderApi, instance_batch_set_custom) == 320, "ShardRenderApi.instance_batch_set_custom");
+static_assert(offsetof(ShardRenderApi, set_wind_zones) == 328, "ShardRenderApi.set_wind_zones");
 static_assert(offsetof(ShardRenderApi, mesh_create) == 8, "ShardRenderApi.mesh_create");
 static_assert(offsetof(ShardRenderApi, mesh_destroy) == 40, "ShardRenderApi.mesh_destroy");
 static_assert(offsetof(ShardRenderApi, texture_create) == 48, "ShardRenderApi.texture_create");
@@ -805,7 +812,7 @@ static_assert(SHARD_SYSTEM_EXCLUSIVE == 1 && SHARD_SYSTEM_MAIN_THREAD == 2, "sys
 static_assert(SHARD_PRIORITY_EARLIEST == -200 && SHARD_PRIORITY_EARLY == -100 && SHARD_PRIORITY_NORMAL == 0 && SHARD_PRIORITY_LATE == 100 && SHARD_PRIORITY_LATEST == 200, "priorities");
 static_assert(SHARD_LOG_INFO == 0 && SHARD_LOG_WARNING == 1 && SHARD_LOG_ERROR == 2, "log levels");
 static_assert(SHARD_COLLIDER_MESH == 1 && SHARD_COLLIDER_BOXES == 2 && SHARD_COLLIDER_HEIGHTFIELD == 3, "collider kinds (height fields 1.14)");
-static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 19, "the ABI revision of these headers");
+static_assert(SHARD_ABI_MAJOR == 1 && SHARD_ABI_MINOR == 20, "the ABI revision of these headers");
 
 TEST(AbiLayout, HeadersPinLayout)
 {

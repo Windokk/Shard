@@ -230,6 +230,8 @@ namespace Shard::Engine::Rendering {
         DisplaySettings display;
         SSRSettings ssr;
         std::string lightmapData;
+        std::string giModel = "auto";     // RenderWorldData::gi.model
+        std::string giSettings;           // RenderWorldData::gi.settings as JSON text ("" : none) ; the active provider reads it
         FogSettings fog;
         std::shared_ptr<EnvironmentMap> skybox;
         std::shared_ptr<Material> skyboxMaterial;
@@ -263,6 +265,7 @@ namespace Shard::Engine::Rendering {
         std::vector<SpriteBatchProxy> spriteBatches;
         std::vector<OverlayProxy> overlays;
         std::vector<glm::vec4> interactors;     // what pushes the foliage aside : position relative to the render origin, radius
+        std::vector<glm::vec4> windZones;       // regions of another wind, two vec4 each : [position relative to the render origin, radius], [strength, direction in radians, its weight, 0]
         std::vector<SnapshotPayload> payloads;
 
         template <typename T>
@@ -289,6 +292,7 @@ namespace Shard::Engine::Rendering {
             spriteBatches.clear();
             overlays.clear();
             interactors.clear();
+            windZones.clear();
             payloads.clear();
         }
 

@@ -221,6 +221,33 @@ Limits : the path tracer and the bakes have no fog, a translucent surface takes 
 
 *World Settings > Ambient* sets `ambient_color` in the world file : an HDR `[r, g, b]` (a component can exceed 1) added to every surface, scaled by its albedo, on top of the lighting. Worlds saved with the older single number `ambient_intensity` load it as a grey. A material can override it with an `ambientColor` uniform (`[r, g, b]`).
 
+## Global illumination
+
+*World Settings > Global Illumination* picks how a world gets its indirect light (`settings.gi` in the world file, `gi.model` in the console) :
+
+| Model | What it does |
+|---|---|
+| Auto (default) | The lightmaps on static models, the probe volumes where one exists, else the sky. What a world did before the model could be picked. |
+| Off | The sky and the ambient colour only. |
+| Baked lightmaps | The lightmaps on static models, frozen. |
+| Probe volumes (DDGI) | Probe volumes, with the lightmaps as the base layer. |
+| Screen-space GI | The light of what the camera sees (below). Replaces the lightmaps and the probes. |
+
+Each model has settings the editor generates (`gi.settings`, saved with the world). `gi.status` says which model is in use, `gi.timings` the GPU time of its passes (with `render.gpu_timers true`). Bakes (lightmaps, probes) work whatever the model.
+
+### Screen-space GI
+
+Before the forward pass, one cosine-weighted ray per texel (of a fraction of the screen) is marched in the Hi-Z of the prepass depth. What a ray hits is read from the previous frame's colour (reprojected), so it carries the direct light and the earlier bounces. The result is accumulated over about ten frames, filtered by an edge-avoiding a-trous filter, upsampled with the depth and the normals, and read by the surface shader. A ray that leaves the screen, goes beyond *Max distance*, ends in the sky or hits a back face found nothing : the sky lights that share of the surface instead. Glass gets the sky alone.
+
+| Setting | Default | |
+|---|---|---|
+| Quality | high | low / medium / high / ultra : the trace runs at 1/4, 1/2, 1/2 and 1/1 of the screen, with 24 to 96 march steps and 1 to 3 filter passes. About 0.3, 0.45, 0.6 and 2.1 ms at 1280x720 on an RTX 5060. |
+| Intensity | 1 | Scales the light taken from the screen. |
+| Max distance | 12 m | Rays that find nothing before are misses. |
+| Thickness | 0.5 m | How deep a surface is, for the march to go behind it or not. |
+
+Limits : the light comes from the screen only (what is off screen or hidden is the sky), moving objects leave a short trail (the history follows the camera, not the objects), and the colour the rays read includes the ambient colour and the specular, so a coloured room can build up a haze of its own colour. Orthographic cameras and the studio views have no screen-space GI. The Hi-Z and colour pyramids it reads are the ones the reflections use, built once per frame.
+
 ## Reflection probes
 
 A **Reflection Probe** (*Add Component > Reflection Probe*) is a box of the world whose surfaces reflect a picture of what surrounds its actor, instead of the sky : indoors, a glossy surface reflects the walls of the room, not a sky it cannot see. Without a probe the reflection is the world's skybox, filtered by roughness. *Intensity*, under the skybox in the World Settings (`skyIntensity` in the world file, default 1), scales the sky everywhere it lights or shows : the background, the image-based lighting, the GI probes, the path tracer and the bakes. Rebake probes, lightmaps and reflection probes after changing it.
@@ -245,7 +272,7 @@ It is a chain of compute passes, the `SSRPass` of the render graph (after the SS
 
 There are two paths. The **filtered** one runs with the deferred pipeline and *Temporal* on, the **mirror** one otherwise.
 
-1. **Hi-Z** : a pyramid of the closest depth of the prepass.
+1. **Hi-Z** : a pyramid of the closest depth of the prepass. Built by the shared `ScreenSpaceService`, like the colour pyramid (the occlusion culling builds its own chains through it, in the opposite "farthest depth" mode).
 2. **Colour** : the previous frame's HDR picture and its mips (the blur of a rough reflection). The scene is lit after the chain, so the colour a reflection shows is the last frame's, looked up where the camera had it.
 3. **Surface** (filtered path) : the normal-mapped normal and the roughness, copied from the G-buffer (first sample with MSAA).
 4. **Trace** : the hierarchical march of one ray per pixel through the Hi-Z, at 1, 1/2 or 1/4 of the screen. Filtered path : a GGX-sampled ray, different every frame. Mirror path : the mirror ray of the prepass normal, blended with the frame before's hit when *Temporal* is on.
@@ -293,6 +320,11 @@ The engine makes two lower levels of a batch's mesh the first time it is used, f
 | `render.foliage_lighting` | true | light swaying batches (grass) with a shader path of their own in the forward pipelines : the sun with its cascade shadows, the point and spot lights and the sky diffuse, without the normal map, the reflections (environment, probes, SSR), the screen-space occlusion or the contact shadow. It falls back to the full shading with a lightmap, GI probes, a clear coat, transmission, emission, a metallic material, the debug views or excluded lighting terms. About 4 ms less on 500000 blades at 1080p |
 | `render.foliage_shadow_rate` | 15 | updates per second of the shadows of swaying batches |
 | `render.foliage_shadow_step` | 4 | metres the camera moves before those shadows are drawn again |
+| `render.wind_gust` | 0.5 | how much the wind rises and falls from place to place (0 to 1) |
+| `render.wind_gust_scale` | 90 | metres between two gusts |
+| `render.instance_shadow_lod_bias` | 0.5 | multiplies the level-of-detail distances in shadow views : a coarser mesh in the shadow maps |
+| `render.instance_shadow_distance` | 0 | metres past which instances leave the shadow maps (0 : each batch's `shadowDistance`, or all) |
+| `render.impostors` | true | draw a batch's last level as its baked billboard when it asks for one |
 
 **Wind and fade** (`shard.render` 1.3). A batch may ask for both in its `ShardInstanceBatchDesc`, and every pass applies them in the vertex shader, so shadows and motion vectors follow :
 
@@ -305,7 +337,13 @@ A batch without `SHARD_OBJECT_CAST_SHADOWS` is left out of the shadow maps. One 
 
 **Hierarchical wind** (`windMode` 1). The vertex colour of the mesh drives the sway : red is the branch, green the flutter of a leaf, blue its phase. `windMode` 0 keeps the sway by height.
 
-**Level changes** are dithered : around a switch both levels are drawn for a short range of distance, each with a share of the pixels. A fourth level, a flat simplification, is added far away ; it is not a baked impostor.
+**Wind zones** (`shard.render` 1.5, `set_wind_zones`). A zone is a sphere (`ShardWindZone` : position, radius, strength, direction, directionWeight) inside which the wind is the zone's at the centre and the scene's at its edge. A plugin's zones replace the ones it set before ; of every plugin's, the 8 nearest the camera apply. Gusts (`render.wind_gust`) make the wind stronger or weaker from place to place on top of it.
+
+**Per-instance custom data** (`instance_batch_set_custom`). Four floats an instance, read by the `lit` shader (the first drives the colour variation, and a material shader reads all four with `InstanceCustom()`). A batch without them falls back to a hash of the instance.
+
+**Impostors** (`impostor` in the batch description, 4 to 16 views). The engine bakes the batch's mesh once, in the background (one mesh a frame), into an albedo atlas and a normal atlas of `views x views` views from the hemisphere above, and draws it as the batch's last level of detail : a quad turned to the camera whose fragment shader blends the nearest views. The baked billboard is drawn in the main pass only, never in shadows or depth passes. Until it is ready the mesh's own last level stays. `shadowDistance` in the same description leaves the batch out of the shadow maps past that many metres.
+
+**Level changes** are dithered : around a switch both levels are drawn for a short range of distance, each with a share of the pixels. A fourth level, a flat simplification, is added far away ; a batch may replace it by a baked impostor (below).
 
 **Grass look.** Three more parameters of the `lit` material shape a swaying batch (all 0 by default, so nothing changes until a material asks) : `foliageGradient` (0 to 1) darkens and enriches the root of a blade and lightens and yellows its tip ; `foliageRootShade` (0 to 1) darkens the foot, in place of the screen-space occlusion that grass no longer gets ; `foliageGroundBlend` (0 to 1) fades the foot into the colour of the ground, when the batch knows it (a batch made by `instance_batch_generate` carries it : the field's samples hold 5 floats, the height, the density and the ground's linear RGB, which the plugin may leave at 0). `translucency` lights the blade from behind. The root-to-tip coordinate comes from the mesh's height and the batch's wind range, or from the vertex colour's red in hierarchical mode. They cost a few instructions in the fragment shader and work in the forward and deferred pipelines.
 

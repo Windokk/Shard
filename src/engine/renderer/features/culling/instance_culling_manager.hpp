@@ -34,6 +34,8 @@ namespace Shard::Engine::Rendering {
                 float foliageBias = 1.0f;   // multiplies lodScale for batches that sway (grass : its blades are thin, a level a little too coarse is hardly seen)
                 float thinning = 0.0f;      // share of a fading batch's instances left out at the far end of its fade, the rest growing to cover
                 bool crossfade = false;     // two levels near a change, dithered : for what the camera sees
+                bool shadow = false;        // a shadow map : the batches' own shadow distance applies, and so does shadowDistance
+                float shadowDistance = 0.0f;    // metres from the camera past which a shadow map holds no instance, 0 : no limit
             };
 
             static constexpr uint32_t kMaxLods = 4;

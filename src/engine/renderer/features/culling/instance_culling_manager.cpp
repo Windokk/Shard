@@ -22,6 +22,7 @@ namespace Shard::Engine::Rendering {
         constexpr size_t kMinLodTriangles = 300;        // a mesh below this is drawn as it is
         // Projected radius of an instance, in half screen heights, under which the next level takes over
         constexpr float kLodSizes[InstanceCullingManager::kMaxLods - 1] = { 0.25f, 0.08f, 0.025f };
+        constexpr float kImpostorSize = 0.06f;      // under it a baked billboard replaces the last mesh level
         constexpr uint32_t kArgWords = 5;
 
         uint32_t NextPowerOfTwo(uint32_t value)
@@ -238,6 +239,15 @@ namespace Shard::Engine::Rendering {
             m_Shader->SetVec4("uLodSizes", glm::vec4(kLodSizes[0], kLodSizes[1], kLodSizes[2], 0.0f));
             m_Shader->SetInt("uCrossfade", view.crossfade ? 1 : 0);
             m_Shader->SetFloat("uThin", view.thinning);
+            float shadowDistance = 0.0f;
+            if (view.shadow)
+            {
+                const float own = instances.set ? instances.set->shadowDistance : 0.0f;
+                shadowDistance = view.shadowDistance > 0.0f && own > 0.0f ? std::min(view.shadowDistance, own) : std::max(view.shadowDistance, own);
+            }
+            m_Shader->SetFloat("uShadowDistance", shadowDistance);
+            m_Shader->SetInt("uImpostor", instances.impostorLevel == 0 ? 0 : view.shadow ? 2 : 1);
+            m_Shader->SetFloat("uImpostorSize", kImpostorSize);
             m_Shader->SetInt("uCount", int(batch.count));
             m_Shader->SetInt("uLods", int(batch.lods));
             m_Shader->SetInt("uSubmeshes", int(batch.submeshes));

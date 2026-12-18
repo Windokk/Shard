@@ -26,6 +26,8 @@ namespace Shard::Engine::Rendering {
     class ShadowManager;
     class ProbeManager;
     class LightmapManager;
+    class IGIBaker;
+    enum class GIBakeKind;
     class SSAOManager;
     class SSRManager;
     class LightCullingManager;
@@ -115,6 +117,9 @@ namespace Shard::Engine::Rendering {
             virtual const std::shared_ptr<LightManager> GetLightManager() = 0;
             virtual const std::shared_ptr<ProbeManager> GetProbeManager() = 0;
             virtual const std::shared_ptr<LightmapManager> GetLightmapManager() = 0;
+
+            // Bake control (lightmaps, probes) : what the editor, the console and the components call in place of the managers. null without a renderer.
+            virtual IGIBaker* GetGIBaker(GIBakeKind kind) = 0;
             virtual const std::shared_ptr<SSAOManager> GetSSAOManager() = 0;
             virtual const std::shared_ptr<LightCullingManager> GetLightCullingManager() = 0;
             virtual ImmediateRenderer* GetImmediateRenderer() = 0;

@@ -18,6 +18,7 @@ namespace Shard::Editor::GUI{
             void DrawRenderingCategory();
             void DrawSkyboxSection(Engine::Worlds::World* world);
             void DrawLightmapsSection(Engine::Worlds::World* world);
+            void DrawGISection(Engine::Worlds::World* world);
             void DrawDisplaySection(Engine::Worlds::World* world);
             void DrawReflectionsSection(Engine::Worlds::World* world);
 

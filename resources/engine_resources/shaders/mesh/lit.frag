@@ -54,6 +54,7 @@ flat in float vLodFade;
 flat in float vSway;
 flat in vec3 vGround;
 in float vBlade;
+flat in vec4 vInstanceData;
 uniform bool uFoliageCheap;
 #endif
 #include "../common/tiled_surface_material.glsl"
@@ -365,6 +366,12 @@ uniform bool useEnvReflections;
 uniform bool outputDisplayColors;
 
 uniform bool lightmapEnabled;
+// The world's GI model ignores the lightmaps (off, or a model that does not use them) : false when the uniform is never set
+uniform bool gi_disableLightmap;
+uniform bool ssgi_enabled;
+uniform uvec2 ssgiHandle;
+uniform uvec2 ssgiSkyHandle;
+uniform float ssgiIntensity;
 uniform uvec2 lightmapHandle;
 uniform vec4 lightmapScaleOffset;
 uniform bool lightmapTiled;
@@ -918,6 +925,8 @@ vec3 TransmittedLight(vec3 albedoColor, float metallicValue, float roughnessValu
 }
 #endif
 
+#include "../common/gi.glsl"
+
 vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec3 worldNormal, bool hasLightmap, vec3 bakedIrradiance, vec3 emission, vec3 V)
 {
     vec3 result = vec3(0.0);
@@ -1042,41 +1051,22 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
     // GI lookups use a mostly geometric normal (30% normal map). Probes hold no detail at weave scale, the full normal map only makes GI flicker per texel.
     vec3 giNormal = normalize(mix(normalize(N), worldNormal, 0.3));
 
-    vec3 ambientDiffuse = vec3(0.0);
-    vec3 specularIBL = vec3(0.0);
+    GISurface giSurface;
+    giSurface.P = worldPos;
+    giSurface.N = giNormal;
+    giSurface.V = V;
+    giSurface.albedo = baseColor.rgb;
+    giSurface.roughness = roughnessValue;
+    giSurface.metallic = metallicValue;
+    giSurface.screenUV = gl_FragCoord.xy;
+    giSurface.bakedIrradiance = bakedIrradiance;
+    giSurface.hasBaked = hasLightmap;
+    giSurface.isTransparent = baseColor.a < 1.0;
 
-    float skySpecularOcclusion = 1.0;
-    if (hasLightmap && useEnvReflections)
-        skySpecularOcclusion = SkyVisibility(bakedIrradiance, giNormal);
-
-    int ddgiVolume = ddgi_enabled ? DDGI_PickVolume(worldPos) : -1;
-
-    if (ddgiVolume >= 0) {
-        vec3 probeIrradiance;
-        vec3 probeRadiance;
-        DDGI_SampleVolume(ddgiVolume, worldPos, giNormal,
-                          DDGI_SpecularDirection(giNormal, V, roughnessValue),
-                          probeIrradiance, probeRadiance);
-
-        ambientDiffuse = DDGI_Diffuse(hasLightmap ? bakedIrradiance : probeIrradiance, baseColor.rgb, metallicValue);
-        if (!hasLightmap && useEnvReflections)
-            skySpecularOcclusion = SkyVisibility(probeIrradiance, giNormal);
-
-        vec3 probeSpecular = DDGI_Specular(probeRadiance, giNormal, V, baseColor.rgb, metallicValue, roughnessValue);
-        if (useEnvReflections)
-            specularIBL = mix(IBL_Specular(giNormal, V, baseColor.rgb, metallicValue, roughnessValue) * skySpecularOcclusion, probeSpecular, roughnessValue);
-        else
-            specularIBL = probeSpecular;
-    }
-    else if (useEnvReflections) {
-        ambientDiffuse = hasLightmap ? DDGI_Diffuse(bakedIrradiance, baseColor.rgb, metallicValue)
-                                     : IBL_Diffuse(giNormal, baseColor.rgb, metallicValue);
-        specularIBL = IBL_Specular(giNormal, V, baseColor.rgb, metallicValue, roughnessValue) * skySpecularOcclusion;
-    }
-    else if (hasLightmap) {
-        ambientDiffuse = DDGI_Diffuse(bakedIrradiance, baseColor.rgb, metallicValue);
-        specularIBL = LightmapSpecular(bakedIrradiance, giNormal, V, baseColor.rgb, metallicValue, roughnessValue);
-    }
+    GIResult gi = GI_Evaluate(giSurface);
+    vec3 ambientDiffuse = gi.diffuse;
+    vec3 specularIBL = gi.specular;
+    float skySpecularOcclusion = gi.skyVisibility;
 
     if (foliageCheap)
         specularIBL = vec3(0.0);
@@ -1170,7 +1160,7 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 bool GrassPathApplies() {
     return foliageCheap && viewMode == 0 && showLighting && excludedLightingTerms == 0 && !ddgi_enabled
         && metallic <= 0.0 && clearcoat <= 0.0 && transmission <= 0.0 && emissive == vec3(0.0)
-        && !(lightmapEnabled && lightmapHandle != uvec2(0));
+        && !(lightmapEnabled && !gi_disableLightmap && lightmapHandle != uvec2(0));
 }
 
 vec4 ShadeGrass(vec4 baseColor, vec3 n, vec3 V, float roughnessValue) {
@@ -1417,7 +1407,7 @@ void main() {
 
     vec3 V = normalize(camPos - worldPos);
 
-    bool hasLightmap = lightmapEnabled && lightmapHandle != uvec2(0);
+    bool hasLightmap = lightmapEnabled && !gi_disableLightmap && lightmapHandle != uvec2(0);
     vec3 bakedIrradiance = vec3(0.0);
     if (hasLightmap)
     {

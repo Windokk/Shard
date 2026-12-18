@@ -20,6 +20,7 @@
 #include "engine/renderer/components/camera_manager.hpp"
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/components/render_extractor.hpp"
+#include "engine/renderer/features/gi/gi_baker.hpp"
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
 #include "engine/assets/asset_database_serializer.hpp"
 #include "engine/assets/project/project.hpp"
@@ -96,6 +97,7 @@ namespace Shard::Engine::Rendering{
         lightmapSettings = LightmapSettings{};
         display = DisplaySettings{};
         ssr = SSRSettings{};
+        gi = ParseGISettings(settings);
         fog = FogSettings{};
         skyIntensity = 1.0f;
 
@@ -230,6 +232,8 @@ namespace Shard::Engine::Rendering{
             ssrJson["temporalBlend"] = ssr.temporalBlend;
         }
 
+        WriteGISettings(gi, settings);
+
         if(fog.enabled){
             auto& fogJson = settings["fog"];
             fogJson["enabled"] = fog.enabled;
@@ -288,7 +292,14 @@ namespace Shard::Engine::Rendering{
             relative = "lightmaps/" + SanitizeForFileName(world.GetName()) + kLightmapExtension;
 
         IRenderContext* renderer = engine->GetRenderContext();
-        return renderer->GetLightmapManager()->BeginBake(renderer->GetSnapshot(), lightmapSettings, resRoot / relative);
+        IGIBaker* baker = renderer->GetGIBaker(GIBakeKind::Lightmaps);
+        if(!baker)
+            return false;
+
+        GIBakeRequest request;
+        request.lightmapSettings = lightmapSettings;
+        request.file = resRoot / relative;
+        return baker->Begin(renderer->GetSnapshot(), request);
     }
 
     void RenderWorldData::OnLightmapsBaked(Worlds::World& world, const LightmapBakeResult& result)
@@ -332,7 +343,8 @@ namespace Shard::Engine::Rendering{
         lightmapData = nameInProject;
         lightmapSettings = result.settings;
 
-        engine->GetRenderContext()->GetLightmapManager()->ProvideData(nameInProject, result.data);
+        if(IGIBaker* baker = engine->GetRenderContext()->GetGIBaker(GIBakeKind::Lightmaps))
+            baker->ProvideBakedData(nameInProject, result.data);
 
         if(auto project = engine->GetCurrentProject())
             Serialization::SerializeAssetDataBase(project->GetAssetDatabasePath(), *engine->GetAssetIDManager());

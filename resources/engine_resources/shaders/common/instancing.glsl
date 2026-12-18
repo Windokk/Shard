@@ -6,6 +6,9 @@
 // batch one instance at a time.
 // A batch may sway in the wind and shrink away with the distance : InstanceWorldPosition gives the world position of a vertex with both. A shader that
 // only reads InstanceMatrix() gets neither.
+// A batch may carry four floats of its plugin's for each instance : InstanceCustom().
+// The level of detail that is a baked billboard (an impostor) is drawn with uInstanceBillboard : InstanceMatrix() then turns each instance to the camera, around
+// the centre of the mesh it stands for, so that every pass draws it the same.
 #ifdef INSTANCED
 layout(std430, binding = 30) readonly buffer InstanceTransforms {
     vec4 instanceWind;      // sway of the top in metres, the lowest point of the mesh, 1 / its height, the batch's place in the gusts
@@ -14,6 +17,16 @@ layout(std430, binding = 30) readonly buffer InstanceTransforms {
 };
 // the instances a view draws, when they are culled one by one (compute/culling/instance_cull.comp)
 layout(std430, binding = 31) readonly buffer InstanceVisible { uint instanceVisible[]; };
+// four floats of the plugin's for each instance, in the order of the transforms (the transforms' buffer itself, unread, when there are none)
+layout(std430, binding = 33) readonly buffer InstanceCustomData { vec4 instanceCustom[]; };
+uniform bool uInstanceHasCustom;
+uniform bool uInstanceBillboard;
+uniform vec3 uImpostorCenter;   // of the mesh the billboard stands for, in its own space
+uniform vec3 uInstanceEyeLocal; // the main camera, relative to the batch
+uniform int uWindZoneCount;
+uniform vec4 uWindZoneA0, uWindZoneA1, uWindZoneA2, uWindZoneA3, uWindZoneA4, uWindZoneA5, uWindZoneA6, uWindZoneA7;     // position, radius
+uniform vec4 uWindZoneB0, uWindZoneB1, uWindZoneB2, uWindZoneB3, uWindZoneB4, uWindZoneB5, uWindZoneB6, uWindZoneB7;     // strength, direction, its weight
+uniform vec2 uWindGust;         // how much the wind varies from place to place, 1 / metres between two gusts
 uniform bool uInstanceCulled;
 uniform int uInstanceFirst;
 uniform vec4 uInstanceClock;    // time, time of the frame before, strength of the wind (render.wind), its direction in radians (render.wind_direction)
@@ -42,6 +55,18 @@ vec3 InstancePush(vec3 world, vec3 up, float bend)
 }
 
 // The transform as stored : a batch made by the GPU keeps the colour of the ground under each instance in the w of the first three columns
+uint InstanceIndex()
+{
+    int index = uInstanceFirst + gl_InstanceID;
+    return uInstanceCulled ? (instanceVisible[index] & 0xFFFFFu) : uint(index);
+}
+
+// the plugin's four floats for this instance (instance_batch_set_custom) ; zeros when it gave none
+vec4 InstanceCustom()
+{
+    return uInstanceHasCustom ? instanceCustom[InstanceIndex()] : vec4(0.0);
+}
+
 mat4 InstanceStored()
 {
     int index = uInstanceFirst + gl_InstanceID;
@@ -68,6 +93,22 @@ mat4 InstanceMatrix()
     instance[0].w = 0.0;
     instance[1].w = 0.0;
     instance[2].w = 0.0;
+    if (uInstanceBillboard)
+    {
+        // a quad lying in XY around the origin, turned to face the camera with its up as near the instance's as it gets
+        vec3 centre = (instance * vec4(uImpostorCenter, 1.0)).xyz;
+        float sx = length(instance[0].xyz), sy = length(instance[1].xyz), sz = length(instance[2].xyz);
+        vec3 up = normalize(instance[1].xyz);
+        vec3 toEye = uInstanceEyeLocal - centre;
+        toEye = dot(toEye, toEye) > 1e-8 ? normalize(toEye) : vec3(0.0, 0.0, 1.0);
+        vec3 right = cross(up, toEye);
+        right = dot(right, right) > 1e-6 ? normalize(right) : normalize(instance[0].xyz);
+        vec3 trueUp = cross(toEye, right);
+        instance[0].xyz = right * sx;
+        instance[1].xyz = trueUp * sy;
+        instance[2].xyz = toEye * sz;
+        instance[3].xyz = centre;
+    }
     return instance;
 }
 
@@ -91,6 +132,35 @@ float InstanceLodFade()
     return (entry & (1u << 27)) != 0u ? -1.0 - a : a;
 }
 
+float WindWrap(float angle)
+{
+    return angle - 6.2831853 * floor((angle + 3.1415927) / 6.2831853);
+}
+
+// The wind at a place (render space) : x how much of render.wind blows there, y the way, in radians. The zones of ShardWindZone push it about, and large gusts
+// sweep downwind over the whole scene ; the batch's own phase and flutter ride on top. Never more than 3 times render.wind's own strength.
+vec2 InstanceWindAt(vec3 position, float time)
+{
+    vec4 zoneA[8] = vec4[8](uWindZoneA0, uWindZoneA1, uWindZoneA2, uWindZoneA3, uWindZoneA4, uWindZoneA5, uWindZoneA6, uWindZoneA7);
+    vec4 zoneB[8] = vec4[8](uWindZoneB0, uWindZoneB1, uWindZoneB2, uWindZoneB3, uWindZoneB4, uWindZoneB5, uWindZoneB6, uWindZoneB7);
+    float strength = uInstanceClock.z;
+    float direction = uInstanceClock.w;
+    for (int k = 0; k < uWindZoneCount; k++) {
+        float edge = clamp(1.0 - distance(position, zoneA[k].xyz) / zoneA[k].w, 0.0, 1.0);
+        float share = edge * edge * (3.0 - 2.0 * edge);
+        strength *= mix(1.0, zoneB[k].x, share);
+        direction += WindWrap(zoneB[k].y - direction) * zoneB[k].z * share;
+    }
+    if (uWindGust.x > 0.0) {
+        vec2 along = vec2(cos(direction), sin(direction));
+        float front = dot(position.xz, along) * uWindGust.y * 6.2831853;
+        float side = dot(position.xz, vec2(-along.y, along.x)) * uWindGust.y * 6.2831853;
+        float field = 0.5 + 0.5 * sin(front - time * 0.8 + 1.4 * sin(side * 0.7 + time * 0.13)) * 0.65 + 0.5 * sin(front * 2.3 - time * 1.7 + side * 1.9) * 0.35;
+        strength *= mix(1.0, 0.45 + 1.1 * clamp(field, 0.0, 1.0), uWindGust.x);
+    }
+    return vec2(min(strength, 3.0), direction);
+}
+
 // `batchModel` is `model` (or `previousModel`, with the time of the frame before). `vertexColor` shapes the sway of a batch of wind mode 1
 vec4 InstanceWorldPosition(mat4 batchModel, vec3 localPos, vec4 vertexColor, float time)
 {
@@ -102,7 +172,8 @@ vec4 InstanceWorldPosition(mat4 batchModel, vec3 localPos, vec4 vertexColor, flo
         size = 1.0 - smoothstep(instanceFade.x, instanceFade.y, distance(uInstanceEye, object[3].xyz));
     vec4 world = object * vec4(localPos * size, 1.0);
 
-    float sway = instanceWind.x * uInstanceClock.z * size;
+    vec2 windHere = instanceWind.x > 0.0 && !uInstanceBillboard ? InstanceWindAt(object[3].xyz, time) : vec2(0.0);
+    float sway = instanceWind.x * windHere.x * size;
     if (sway > 0.0) {
         bool hierarchical = instanceFade.z > 0.5;
         float bend = clamp((localPos.y - instanceWind.y) * instanceWind.z, 0.0, 1.0);
@@ -115,7 +186,7 @@ vec4 InstanceWorldPosition(mat4 batchModel, vec3 localPos, vec4 vertexColor, flo
         }
         // the root stays, the top bends : across the instance's up, so that it holds on a planet too
         vec3 up = normalize(mat3(object) * vec3(0.0, 1.0, 0.0));
-        vec3 wind = vec3(cos(uInstanceClock.w), 0.0, sin(uInstanceClock.w));
+        vec3 wind = vec3(cos(windHere.y), 0.0, sin(windHere.y));
         vec3 along = wind - up * dot(wind, up);
         vec3 acrossWind = vec3(-wind.z, 0.0, wind.x);
         vec3 side = acrossWind - up * dot(acrossWind, up);
@@ -134,7 +205,7 @@ vec4 InstanceWorldPosition(mat4 batchModel, vec3 localPos, vec4 vertexColor, flo
         }
         world.xyz += move;
     }
-    if (uInteractorCount > 0 && instanceWind.x > 0.0) {
+    if (uInteractorCount > 0 && instanceWind.x > 0.0 && !uInstanceBillboard) {
         vec3 upDirection = normalize(mat3(object) * vec3(0.0, 1.0, 0.0));
         float lean = instanceFade.z > 0.5 ? vertexColor.r : clamp((localPos.y - instanceWind.y) * instanceWind.z, 0.0, 1.0);
         world.xyz += InstancePush(world.xyz, upDirection, lean * lean);

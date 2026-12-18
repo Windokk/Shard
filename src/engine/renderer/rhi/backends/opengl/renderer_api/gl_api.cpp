@@ -305,7 +305,11 @@ namespace Shard::Engine::Rendering{
         shader.SetInt("uInstanceFirst", useCulled ? int(culled.firstVisible) : 0);
         shader.SetBool("uInstanceCulled", useCulled);
         if (m_Scene)
-            BindInstanceFrame(shader, m_Scene->GetInstanceFrame());
+        {
+            const InstanceFrame& frame = m_Scene->GetInstanceFrame();
+            BindInstanceFrame(shader, frame);
+            BindInstanceExtras(shader, *command.instances, command.instanceBillboard, frame.eye, glm::vec3(command.modelMatrix[3]));
+        }
 
         if (useCulled)
         {
@@ -568,7 +572,8 @@ namespace Shard::Engine::Rendering{
             std::shared_ptr<GLShader> glShader = std::static_pointer_cast<GLShader>(pipeline->GetSpecifications().shader);
             GLuint program = glShader->GetProgram();
 
-            const Material* drawMaterial = pass->overridePipeline && !alphaTest ? nullptr : command.material.get();
+            const bool bindsMaterial = alphaTest || (pass->bindMaterials && !command.fullscreenTri && command.material);
+            const Material* drawMaterial = pass->overridePipeline && !bindsMaterial ? nullptr : command.material.get();
             const bool sameAsLastDraw = !command.fullscreenTri
                 && m_LastDraw.pass == pass.get()
                 && m_LastDraw.pipeline == pipeline.get()
@@ -629,7 +634,7 @@ namespace Shard::Engine::Rendering{
             }
             else if(pass->overridePipeline){
                 BindPassData(pass, pipeline);
-                if(alphaTest)
+                if(bindsMaterial)
                     BindMaterial(command.material, pipeline->GetSpecifications().shader);
             }
             else{

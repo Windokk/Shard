@@ -5,7 +5,6 @@
 #include <cstdio>
 
 namespace {
-    Shard::Vec3 g_P1, g_P2; Shard::Quat g_Q1{0,0,0,1}; float g_Dq1 = 0.f; int g_N = 0; Shard::Vec3 g_Cmd;   // DIAG-TEMP
     constexpr float kTriggerPress = 0.5f;
 
     float PadAxis(Shard::PadAxis axis, float deadZone)
@@ -148,9 +147,8 @@ void Spaceship::OnFixedTick(float dt)
     Owner().SetVelocity(m_Velocity);
 }
 
-void Spaceship::OnLateTick(float frameDt)
+void Spaceship::OnLateTick(float)
 {
-    if (g_Diag) { fprintf(g_Diag, "L dt=%.5f alpha=%.4f\n", frameDt, Shard::Time::Now().fixedAlpha); }   // DIAG-TEMP
     if (!cameraPivot)
         return;
 

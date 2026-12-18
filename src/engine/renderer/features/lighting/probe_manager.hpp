@@ -87,6 +87,9 @@ namespace Shard::Engine::Rendering {
 
             void Update();
 
+            // Off : the live volumes are not traced (the GI model does not read probes), the scene build, the baked data and the bakes go on. A running bake traces anyway.
+            void SetLiveTracing(bool enabled) { m_LiveTracing = enabled; }
+
             void PublishStatus();
 
             void WaitForSceneBuilds();
@@ -184,6 +187,7 @@ namespace Shard::Engine::Rendering {
             void EndBake(bool succeeded);
 
             std::vector<VolumeSlot> m_Volumes;
+            bool m_LiveTracing = true;
 
             BakeJob m_Bake;
             bool m_LastBakeSucceeded = false;

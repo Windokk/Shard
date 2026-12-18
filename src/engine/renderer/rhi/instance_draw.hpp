@@ -27,6 +27,12 @@ namespace Shard::Engine::Rendering {
         static constexpr uint32_t kMaxInteractors = 8;
         glm::vec4 interactors[kMaxInteractors]{};   // what pushes the foliage aside : position relative to the render origin, radius
         uint32_t interactorCount = 0;
+        // regions where the wind is not the scene's (ShardWindZone) : [0] position relative to the render origin and radius, [1] strength, direction (radians), its weight
+        static constexpr uint32_t kMaxWindZones = 8;
+        glm::vec4 windZones[kMaxWindZones][2]{};
+        uint32_t windZoneCount = 0;
+        float gust = 0.5f;          // render.wind_gust : how much the wind rises and falls from place to place, 0 to 1
+        float gustScale = 90.0f;    // render.wind_gust_scale : metres between two gusts
     };
 
     // A patch of ground that makes its instances on the GPU (ShardInstanceField, shaders/compute/instances/generate_instances.comp) : the set holds this and no transforms.
@@ -48,6 +54,9 @@ namespace Shard::Engine::Rendering {
         glm::vec3 boundsMax{ 0.0f };
         float maxScale = 1.0f;
         InstanceMotion motion;          // the bounds hold the sway
+        std::vector<glm::vec4> custom;  // four floats of the plugin's for each instance, in the order of the transforms (instance_batch_set_custom) ; empty : none
+        float shadowDistance = 0.0f;    // metres from the main camera beyond which an instance casts no shadow ; 0 : no limit of its own
+        uint32_t impostor = 0;          // views on a side of the baked billboard that takes the farthest level of detail ; 0 : none
     };
 
     // What a draw command needs to draw a set : the "INSTANCED" variant of the pass's vertex shader reads the transforms from `buffer`
@@ -55,10 +64,12 @@ namespace Shard::Engine::Rendering {
     struct InstanceDraw {
         static constexpr uint32_t kBinding = 30;           // instancing.glsl
         static constexpr uint32_t kVisibleBinding = 31;    // instancing.glsl : the indices of the instances a view draws
+        static constexpr uint32_t kCustomBinding = 33;     // instancing.glsl : four floats of the plugin's an instance (the transforms' buffer when there are none)
 
         std::shared_ptr<const InstanceSet> set;
         std::shared_ptr<StorageBuffer> buffer;
         std::shared_ptr<StorageBuffer> fieldBuffer;     // the samples of a generated set
+        std::shared_ptr<StorageBuffer> customBuffer;    // the set's custom data, null when it has none
         mutable bool generated = false;                 // the GPU has made the transforms of `buffer`
         uint64_t serial = 0;            // says to the passes that cache their output that the instances changed
 
@@ -66,6 +77,8 @@ namespace Shard::Engine::Rendering {
         glm::vec4 sphere{ 0.0f };       // bounding sphere of the mesh : centre, radius
         uint32_t lodCount = 1;          // levels of detail of the mesh that have draw commands
         uint32_t submeshCount = 1;
+        mutable uint32_t impostorLevel = 0;     // above 0 : the level that is a billboard baked from the mesh (the last one) ; 0 : none
+        mutable glm::vec3 impostorCenter{ 0.0f };   // the mesh's bounds centre : the billboard turns around it
 
         uint32_t Count() const { return !set ? 0u : set->field ? set->field->cells * set->field->cells : uint32_t(set->transforms.size()); }
     };

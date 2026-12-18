@@ -239,6 +239,11 @@ namespace Shard::Engine::Rendering {
             env.lightmapData = world.Ext<RenderWorldData>().lightmapData;
             env.display = world.Ext<RenderWorldData>().display;
             env.ssr = world.Ext<RenderWorldData>().ssr;
+            env.giModel = world.Ext<RenderWorldData>().gi.model;
+            {
+                const nlohmann::json& giSettings = world.Ext<RenderWorldData>().gi.settings;
+                env.giSettings = giSettings.is_object() && !giSettings.empty() ? giSettings.dump() : std::string();
+            }
             env.fog = world.Ext<RenderWorldData>().fog;
             env.skyIntensity = world.Ext<RenderWorldData>().skyIntensity;
             env.ssr.enabled = env.ssr.enabled && Projects::QualityAllowsSSR();

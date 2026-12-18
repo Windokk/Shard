@@ -9,6 +9,7 @@
 
 #include "engine/world/world.hpp"
 #include "engine/renderer/components/skybox.hpp"
+#include "engine/renderer/features/gi/gi_settings.hpp"
 #include "engine/renderer/features/lighting/lightmap_data.hpp"
 #include "engine/renderer/rhi/display_transform.hpp"
 #include "engine/renderer/rhi/ssr_settings.hpp"
@@ -55,6 +56,9 @@ namespace Shard::Engine::Rendering{
             DisplaySettings display;
 
             SSRSettings ssr;
+
+            // Global illumination model of the world (default : auto, the behaviour before the switchable GI)
+            GISettings gi;
 
             FogSettings fog;
 

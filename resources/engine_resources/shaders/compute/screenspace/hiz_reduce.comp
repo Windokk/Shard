@@ -1,5 +1,10 @@
 #version 430 core
 
+// One level of a Hi-Z pyramid from the one below it. The depth is reversed (1 near, 0 far).
+//   uClosest = 0 : each cell keeps its farthest depth (the smallest) : an occlusion test against it never culls what could be visible.
+//   uClosest = 1 : each cell keeps its closest depth (the greatest) : a ray still in front of it cannot hit inside the cell, the march skips it.
+// Odd-sized levels : the last texel also takes the leftover source row / column, or that sliver would drop out of the pyramid.
+
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(r32f, binding = 0) readonly uniform image2D uSrc;
@@ -11,6 +16,7 @@ uniform int uSrcSizeY;
 uniform int uDstSizeX;
 uniform int uDstSizeY;
 #define uDstSize ivec2(uDstSizeX, uDstSizeY)
+uniform int uClosest;
 
 void main()
 {
@@ -22,15 +28,16 @@ void main()
     int spanX = (p.x == uDstSize.x - 1 && (uSrcSize.x & 1) == 1) ? 3 : 2;
     int spanY = (p.y == uDstSize.y - 1 && (uSrcSize.y & 1) == 1) ? 3 : 2;
 
-    float closest = 0.0;
+    float value = uClosest != 0 ? 0.0 : 1.0;
     for (int y = 0; y < spanY; y++)
     {
         for (int x = 0; x < spanX; x++)
         {
             ivec2 q = min(base + ivec2(x, y), uSrcSize - 1);
-            closest = max(closest, imageLoad(uSrc, q).r);
+            float depth = imageLoad(uSrc, q).r;
+            value = uClosest != 0 ? max(value, depth) : min(value, depth);
         }
     }
 
-    imageStore(uDst, p, vec4(closest));
+    imageStore(uDst, p, vec4(value));
 }

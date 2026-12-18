@@ -41,7 +41,7 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 | [`shard_physics.h`](#shard_physicsh) | `shard.physics` 1.3 | the rigid bodies of actors, ray casts and volume queries, and colliders a plugin builds itself |
 | [`shard_ragdoll.h`](#shard_ragdollh) | `shard.ragdoll` 1.0 | bodies joined by limited joints, made by a plugin : a character that falls, a hanging chain, a creature whose animation is driven by motors |
 | [`shard_reflect.h`](#shard_reflecth) | `shard.reflect` 1.0 | what exists in the engine and in the other plugins, described at run time ; and functions plugins offer to be called by name |
-| [`shard_render.h`](#shard_renderh) | `shard.render` 1.4 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
+| [`shard_render.h`](#shard_renderh) | `shard.render` 1.5 | what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay |
 | [`shard_scripts.h`](#shard_scriptsh) | `shard.scripts` 1.3 | scripts, the components that carry a plugin's gameplay code |
 | [`shard_time.h`](#shard_timeh) | `shard.time` 1.0 | the simulation's clock, and a fingerprint of its state |
 | [`shard_timers.h`](#shard_timersh) | `shard.timers` 1.0 | delays, repeating timers and coroutines, run by the simulation |
@@ -66,7 +66,7 @@ Changing a struct without bumping `SHARD_ABI_MINOR` is a bug : `tests/plugins/ab
 | | Value | |
 |---|---|---|
 | `SHARD_ABI_MAJOR` | `1` |  |
-| `SHARD_ABI_MINOR` | `19` |  |
+| `SHARD_ABI_MINOR` | `20` |  |
 
 Calling convention of every function pointer in the tables. Empty on `x86_64` and arm64.
 
@@ -3635,7 +3635,7 @@ ShardResult function_call(ShardPluginCtx ctx, ShardStr name, const ShardValue* a
 
 ### shard_render.h
 
-Interface `"shard.render"` 1.4 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
+Interface `"shard.render"` 1.5 : what a plugin puts on the screen that the engine's components do not : meshes it builds, textures it fills, sprites, instances and a 2D overlay.
 
 The engine draws from a snapshot of the simulation (Extract stage), not from the world, and so does this : a plugin hands the renderer RESOURCES (a mesh, a texture, a material), and RETAINED things that use them (a render object, a batch of sprites, an overlay), which the host copies into each frame's snapshot. Nothing here draws `"now"` : a call records, the frame draws. The GPU work happens on the render thread ; the plugin never waits for it, and a handle can be used at once even if its upload is not done (what is not uploaded yet is not drawn).
 
@@ -3872,6 +3872,25 @@ float windStrength;    // metres the top of an instance sways in the wind, its l
 float fadeStart;    // distance to the camera, in metres, where an instance starts to shrink
 float fadeEnd;    // where it is gone ; 0 : no fade
 float windMode;    // 0 : the top of the mesh sways ; 1 : the vertex colours say how (red : how far a branch bends, green : leaf flutter, blue : phase)
+```
+
+1.5 (ABI 1.20). A host before it ignores them
+
+```c
+float shadowDistance;    // metres from the main camera beyond which an instance casts no shadow ; 0 : no limit of its own (render.instance_shadow_distance still applies)
+uint32_t impostor;    // 0 : none ; else the views on a side of the impostor atlas (4 to 16) : the farthest level of detail becomes a billboard baked from the mesh, seen from that many directions of the upper hemisphere. Baked once per mesh and materials, after the first frames ; until then the batch keeps its meshes. Not for skinned meshes.
+```
+
+#### ShardWindZone
+
+1.5. A region where the wind is not the scene's : a sphere inside which it blows harder, softer or the other way. The zones overlap by adding up their weights.
+
+```c
+double position[3];    // world, in the units of the project
+float radius;    // metres : the wind is the zone's at the centre and the scene's at this distance
+float strength;    // multiplies render.wind at the centre, 0 to 2 (0 : still air)
+float direction;    // degrees from +X towards +Z, as render.wind_direction
+float directionWeight;    // 0 : the scene's direction stays, 1 : the zone's at the centre
 ```
 
 #### ShardInteractor
@@ -4184,6 +4203,18 @@ ShardResult set_interactors(ShardPluginCtx ctx, const ShardInteractor* interacto
 
 ```c
 ShardResult instance_batch_generate(ShardPluginCtx ctx, ShardInstanceBatch batch, const ShardInstanceField* field);
+```
+
+1.5 (ABI 1.20). Four floats of the plugin's own for each instance of the batch, `count` of them (copied, one vec4 each, in the order of `instance_batch_set` ; the rest of the instances get zeros). The shaders read them with `InstanceCustom()` (`common/instancing.glsl`) : the `lit` material takes x as the number in 0..1 that varies its instances (instanceVariation) and keeps the four in vInstanceData for a CustomSurface. A batch made from a field has none. thread : any
+
+```c
+ShardResult instance_batch_set_custom(ShardPluginCtx ctx, ShardInstanceBatch batch, const float* values, uint32_t count);
+```
+
+The regions where the wind differs from the scene's, replacing the ones this plugin set before (copied). Of every plugin's, the 8 nearest to the camera are used. thread : any
+
+```c
+ShardResult set_wind_zones(ShardPluginCtx ctx, const ShardWindZone* zones, uint32_t count);
 ```
 
 ### shard_scripts.h
@@ -7372,12 +7403,15 @@ bool SetFlags(uint32_t flags) const;
 InstanceBatch() = default;
 explicit InstanceBatch(ShardInstanceBatch handle) : Owned(handle);
 ShardInstanceBatch Handle() const;
-/// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade). `windMode` 1 : the mesh's vertex colours (red : branch, green : leaf, blue : phase) shape the sway
-static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS, float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f, float windMode = 0.f);
+/// `windStrength` : metres the top of an instance sways. From `fadeStart` to `fadeEnd` metres of the camera it shrinks away (0 : no fade). `windMode` 1 : the mesh's vertex colours (red : branch, green : leaf, blue : phase) shape the sway.
+/// `shadowDistance` (1.5) : metres of the camera beyond which it casts no shadow, 0 : no limit. `impostor` (1.5) : views on a side of the baked billboard that takes the farthest level of detail, 0 : none
+static InstanceBatch Create(const Mesh& mesh, std::initializer_list<const Material*> materials, uint32_t maxInstances, uint32_t flags = SHARD_OBJECT_CAST_SHADOWS, float windStrength = 0.f, float fadeStart = 0.f, float fadeEnd = 0.f, float windMode = 0.f, float shadowDistance = 0.f, uint32_t impostor = 0);
 bool Set(const Instance* instances, uint32_t count) const;
 bool Set(const std::vector<Instance>& instances) const;
 /// The GPU makes the instances from a field of ground (1.19, see ShardInstanceField). False before 1.19 or for a field that does not fit
 bool Generate(const ShardInstanceField& field) const;
+/// Four floats of your own for each instance (`count` of them, 4 * count floats), read by InstanceCustom() in the shaders. False before 1.5
+bool SetCustom(const float* values, uint32_t count) const;
 ```
 
 ```cpp
@@ -7460,6 +7494,8 @@ static Vec3 WorldToScreen(const double position[3]);
 static bool ScreenToRay(float x, float y, double origin[3], Vec3& direction);
 /// What pushes the foliage aside this frame (positions in the world, radii in metres), in place of what this plugin set before. False before 1.4
 static bool SetInteractors(const ShardInteractor* interactors, uint32_t count);
+/// The regions where the wind differs from the scene's, in place of what this plugin set before (1.5). False before it
+static bool SetWindZones(const ShardWindZone* zones, uint32_t count);
 ```
 
 ### shard/cpp/script.hpp

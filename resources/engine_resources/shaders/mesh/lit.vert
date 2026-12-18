@@ -30,6 +30,7 @@ flat out float vLodFade;
 flat out float vSway;
 flat out vec3 vGround;      // the colour of the ground under the instance, black when unknown
 out float vBlade;           // 0 at the root of a swaying blade, 1 at its tip
+flat out vec4 vInstanceData;    // the four floats the plugin gave the instance (instance_batch_set_custom), zeros without
 #endif
 #ifdef TILED_SURFACE
 // common/tiled_surface_material.glsl
@@ -58,7 +59,9 @@ void main()
     vSway = instanceWind.x > 0.0 ? 1.0 : 0.0;
     vGround = InstanceGround();
     vBlade = instanceFade.z > 0.5 ? aColor.r : instanceWind.z > 0.0 ? clamp((aPos.y - instanceWind.y) * instanceWind.z, 0.0, 1.0) : 1.0;
-    vInstance = vec4(normalize(mat3(objectModel) * vec3(0.0, 1.0, 0.0)), fract(sin(dot(InstanceMatrix()[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
+    vec4 custom = InstanceCustom();
+    vInstanceData = custom;
+    vInstance = vec4(normalize(mat3(objectModel) * vec3(0.0, 1.0, 0.0)), uInstanceHasCustom ? custom.x : fract(sin(dot(InstanceMatrix()[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
 #endif
 #ifdef TILED_SURFACE
     TiledVertex tiled = TiledSurfaceVertex(aPos);

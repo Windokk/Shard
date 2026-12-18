@@ -27,6 +27,8 @@
 #include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/features/immediate/thumbnail_service.hpp"
 #include "engine/renderer/rhi/gpu_memory.hpp"
+#include "engine/renderer/rhi/gpu_profiler.hpp"
+#include "engine/renderer/rhi/renderer_api.hpp"
 #include "engine/renderer/rhi/capture/renderdoc.hpp"
 #include "engine/platform/hardware/system_info.hpp"
 #include "engine/world/time_manager.hpp"
@@ -180,6 +182,31 @@ namespace Shard::Engine::Core {
                 return CommandResult{true, std::string("render.occlusion = ") + (m_Context.renderer->IsOcclusionCullingEnabled() ? "on" : "off")};
             });
 
+        registry.RegisterCommand("render.ssr", "render.ssr [on|off] [maxRoughness <v>] [intensity <v>] [maxDistance <v>] : the screen-space reflections of the first world (its settings.ssr ; saved with world.save)",
+            [this](const std::vector<std::string>& args) {
+                Worlds::World* world = m_Context.worldManager ? m_Context.worldManager->GetWorldAt(0) : nullptr;
+                if (!world)
+                    return CommandResult{false, "no world loaded"};
+
+                Rendering::SSRSettings& ssr = world->Ext<Rendering::RenderWorldData>().ssr;
+                if (!args.empty()) {
+                    bool on = true;
+                    if (!ParseSwitch(args[0], on)) return CommandResult{false, "usage: render.ssr [on|off]"};
+                    ssr.enabled = on;
+                    world->SetDirty(true);
+
+                    for (size_t i = 1; i + 1 < args.size(); i += 2) {
+                        float value = 0.0f;
+                        try { value = std::stof(args[i + 1]); } catch (...) { return CommandResult{false, "usage: render.ssr [on|off] [maxRoughness <v>] [intensity <v>] [maxDistance <v>]"}; }
+                        if (args[i] == "maxRoughness") ssr.maxRoughness = value;
+                        else if (args[i] == "intensity") ssr.intensity = value;
+                        else if (args[i] == "maxDistance") ssr.maxDistance = value;
+                        else return CommandResult{false, "unknown SSR option '" + args[i] + "'"};
+                    }
+                }
+                return CommandResult{true, std::string("render.ssr = ") + (ssr.enabled ? "on" : "off")};
+            });
+
         registry.RegisterCommand("render.graph", "render.graph [dot <file>] : the render graph of the last frame (the passes in order, what they read and write, the barriers, the culled passes, the transient memory) ; dot writes it as Graphviz",
             [this](const std::vector<std::string>& args) {
                 if (!m_Context.renderer)
@@ -220,6 +247,106 @@ namespace Shard::Engine::Core {
                 const std::string requested = m_Context.renderer->GetRenderPipelineName();
                 const std::string active = m_Context.renderer->GetActiveRenderPipelineName();
                 return CommandResult{true, "render.pipeline = " + requested + (active != requested ? " (drawing with " + active + " for now)" : "")};
+            });
+
+        registry.RegisterCommand("gi.model", "gi.model [id | auto] : the global illumination model of the first world (`gi.model list` shows what there is). Saved in the world's settings with world.save",
+            [this](const std::vector<std::string>& args) {
+                Worlds::World* world = m_Context.worldManager ? m_Context.worldManager->GetWorldAt(0) : nullptr;
+                if (!world)
+                    return CommandResult{false, "no world loaded"};
+
+                Rendering::GISettings& gi = world->Ext<Rendering::RenderWorldData>().gi;
+
+                if (!args.empty() && args[0] == "list") {
+                    std::string out = std::string(Rendering::kGIModelAuto) + (gi.model == Rendering::kGIModelAuto ? " *" : "") + " : the lightmaps on the static models, probe volumes where one exists, else the sky\n";
+                    for (const Rendering::GIModelInfo& info : Rendering::GIRegistry::Get().List())
+                        out += info.id + (info.id == gi.model ? " *" : "") + " : " + info.description + "\n";
+                    if (!out.empty() && out.back() == '\n') out.pop_back();
+                    return CommandResult{true, out};
+                }
+
+                if (!args.empty()) {
+                    if (args[0] != Rendering::kGIModelAuto && !Rendering::GIRegistry::Get().Has(args[0]))
+                        return CommandResult{false, "unknown GI model '" + args[0] + "' (gi.model list)"};
+                    gi.model = args[0];
+                    world->SetDirty(true);
+                }
+
+                return CommandResult{true, "gi.model = " + gi.model};
+            });
+
+        registry.RegisterCommand("gi.settings", "gi.settings [json | key=value ...] : the settings of the GI model of the first world, or replaces them (a JSON object, `{}` clears them ; the console strips double quotes, so key=value pairs such as quality=low intensity=1.5 are the easy form). Saved in the world with world.save",
+            [this](const std::vector<std::string>& args) {
+                Worlds::World* world = m_Context.worldManager ? m_Context.worldManager->GetWorldAt(0) : nullptr;
+                if (!world)
+                    return CommandResult{false, "no world loaded"};
+
+                Rendering::GISettings& gi = world->Ext<Rendering::RenderWorldData>().gi;
+
+                if (!args.empty()) {
+                    std::string text;
+                    for (const std::string& part : args)
+                        text += (text.empty() ? "" : " ") + part;
+
+                    nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+                    if (parsed.is_discarded()) {
+                        // key=value pairs : numbers and true / false are typed, the rest is a string
+                        parsed = nlohmann::json::object();
+                        for (const std::string& part : args) {
+                            const size_t eq = part.find('=');
+                            if (eq == std::string::npos || eq == 0)
+                                return CommandResult{false, "usage: gi.settings [json object | key=value ...]"};
+                            nlohmann::json value = nlohmann::json::parse(part.substr(eq + 1), nullptr, false);
+                            parsed[part.substr(0, eq)] = value.is_discarded() ? nlohmann::json(part.substr(eq + 1)) : value;
+                        }
+                    }
+                    if (!parsed.is_object())
+                        return CommandResult{false, "usage: gi.settings [json object | key=value ...]"};
+
+                    gi.settings = parsed;
+                    world->SetDirty(true);
+                }
+
+                return CommandResult{true, "gi.model = " + gi.model + "\ngi.settings = " + gi.settings.dump()};
+            });
+
+        registry.RegisterCommand("gi.status", "gi.status : the GI model asked for and the one the renderer uses, and what it reads",
+            [this](const std::vector<std::string>&) {
+                if (!m_Context.renderer)
+                    return CommandResult{false, "no renderer"};
+                const Rendering::GIProvider* provider = m_Context.renderer->GetGIProvider();
+                if (!provider)
+                    return CommandResult{true, "no GI model yet (no frame drawn)"};
+                const Rendering::GIUsage usage = provider->GetUsage();
+                return CommandResult{true, "asked for : " + m_Context.renderer->GetGIModelRequested() + "\nin use : " + provider->GetId() + " (" + provider->GetDisplayName() + ")\nreads : lightmaps "
+                    + (usage.lightmaps ? "yes" : "no") + ", probe volumes " + (usage.probes ? "yes" : "no")};
+            });
+
+        registry.RegisterCommand("gi.timings", "gi.timings [prefix] : the GPU time of the last frame's scopes that start with prefix (default \"SSGI\") ; needs render.gpu_timers on",
+            [this](const std::vector<std::string>& args) {
+                if (!m_Context.renderer)
+                    return CommandResult{false, "no renderer"};
+                Rendering::RendererAPI* api = m_Context.renderer->GetRendererAPI();
+                Rendering::GpuProfiler* profiler = api ? api->GetGpuProfiler() : nullptr;
+                if (!profiler)
+                    return CommandResult{false, "no GPU profiler on this backend"};
+                if (!profiler->IsEnabled())
+                    return CommandResult{false, "the GPU timers are off : render.gpu_timers true"};
+
+                const std::string prefix = args.empty() ? "SSGI" : args[0];
+                std::string out;
+                for (const Rendering::GpuProfiler::Timing& timing : profiler->Latest()) {
+                    if (timing.name.rfind(prefix, 0) != 0)
+                        continue;
+                    char line[160];
+                    std::snprintf(line, sizeof(line), "%-24s %.3f ms\n", timing.name.c_str(), double(timing.ms));
+                    out += line;
+                }
+                if (out.empty())
+                    return CommandResult{true, "no scope starts with \"" + prefix + "\" yet (ask again after a few frames)"};
+                // the scope named like the pass holds the ones inside it : it is the total
+                out.pop_back();
+                return CommandResult{true, out};
             });
 
         registry.RegisterCommand("render.dump", "render.dump <directory> : writes the render graph and the picture each pass made into a directory (a capture of the frame that needs no tool)",
@@ -335,12 +462,13 @@ namespace Shard::Engine::Core {
 
         registry.RegisterCommand("probes.status", "probes.status : the GI probe bake, if one is running",
             [this](const std::vector<std::string>&) {
-                auto probes = m_Context.renderer ? m_Context.renderer->GetProbeManager() : nullptr;
+                Rendering::IGIBaker* probes = m_Context.renderer ? m_Context.renderer->GetGIBaker(Rendering::GIBakeKind::Probes) : nullptr;
                 if (!probes)
                     return CommandResult{false, "no probe manager"};
-                if (!probes->IsBaking())
-                    return CommandResult{true, std::string("no bake running, last bake ") + (probes->DidLastBakeSucceed() ? "succeeded" : "did not succeed")};
-                return CommandResult{true, std::string("baking : ") + probes->GetBakePhase() + " " + std::to_string(int(probes->GetBakeProgress() * 100.0f)) + "%"};
+                const Rendering::GIBakeStatus status = probes->GetStatus();
+                if (!status.baking)
+                    return CommandResult{true, std::string("no bake running, last bake ") + (status.lastSucceeded ? "succeeded" : "did not succeed")};
+                return CommandResult{true, std::string("baking : ") + status.phase + " " + std::to_string(int(status.progress * 100.0f)) + "%"};
             });
 
         registry.RegisterCommand("reflection.bake", "reflection.bake : bakes the first active reflection probe of the loaded worlds (what the Bake button of the editor does)",
@@ -438,15 +566,16 @@ namespace Shard::Engine::Core {
 
         registry.RegisterCommand("lightmaps.status", "lightmaps.status : the lightmap bake, if one is running, and the lightmaps the world uses",
             [this](const std::vector<std::string>&) {
-                auto lightmaps = m_Context.renderer ? m_Context.renderer->GetLightmapManager() : nullptr;
+                Rendering::IGIBaker* lightmaps = m_Context.renderer ? m_Context.renderer->GetGIBaker(Rendering::GIBakeKind::Lightmaps) : nullptr;
                 if (!lightmaps)
                     return CommandResult{false, "no lightmap manager"};
 
+                const Rendering::GIBakeStatus status = lightmaps->GetStatus();
                 std::string out;
-                if (lightmaps->IsBaking())
-                    out = std::string("baking : ") + lightmaps->GetBakePhase() + " " + std::to_string(int(lightmaps->GetBakeProgress() * 100.0f)) + "%";
+                if (status.baking)
+                    out = std::string("baking : ") + status.phase + " " + std::to_string(int(status.progress * 100.0f)) + "%";
                 else
-                    out = std::string("no bake running, last bake ") + (lightmaps->DidLastBakeSucceed() ? "succeeded" : "did not succeed");
+                    out = std::string("no bake running, last bake ") + (status.lastSucceeded ? "succeeded" : "did not succeed");
 
                 if (Worlds::World* world = m_Context.worldManager ? m_Context.worldManager->GetWorldAt(0) : nullptr) {
                     const std::string& file = world->Ext<Rendering::RenderWorldData>().lightmapData;

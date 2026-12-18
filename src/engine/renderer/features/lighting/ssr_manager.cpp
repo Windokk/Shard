@@ -4,6 +4,7 @@
 #include "engine/core/diagnostics/logger.hpp"
 
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
+#include "engine/renderer/features/screenspace/screen_space_service.hpp"
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/renderer_api.hpp"
 #include "engine/renderer/rhi/render_pass.hpp"
@@ -31,14 +32,6 @@ namespace Shard::Engine::Rendering {
         constexpr uint32_t kUnitSurface = 53;
 
         constexpr const char* kGBufferPassName = "GBufferPass";
-
-        constexpr uint32_t kMaxHiZLevels = 10;
-        constexpr uint32_t kMaxPyramidLevels = 9;
-
-        uint32_t MipLevelsOf(uint32_t width, uint32_t height)
-        {
-            return static_cast<uint32_t>(std::floor(std::log2(static_cast<double>(std::max(width, height))))) + 1;
-        }
 
         std::shared_ptr<ComputeShader> LoadShader(const Filesystem::Path& root, const char* name)
         {
@@ -78,19 +71,16 @@ namespace Shard::Engine::Rendering {
         }
     }
 
-    void SSRManager::Init(IRenderContext* renderer)
+    void SSRManager::Init(IRenderContext* renderer, ScreenSpaceService* screenSpace)
     {
         m_Renderer = renderer;
+        m_ScreenSpace = screenSpace;
 
         if (RendererAPI::Current() && RendererAPI::Current()->GetAPI() == RendererAPI::API::Null)
             return;
 
         const Filesystem::Path root = Core::GetEngine().GetFileManager()->GetEngineResRoot();
 
-        m_HiZInitShader = LoadShader(root, "ssr_hiz_init.comp");
-        m_HiZReduceShader = LoadShader(root, "ssr_hiz_reduce.comp");
-        m_ColorInitShader = LoadShader(root, "ssr_color_init.comp");
-        m_ColorReduceShader = LoadShader(root, "ssr_color_reduce.comp");
         m_TraceShader = LoadShader(root, "ssr_trace.comp");
         m_ResolveShader = LoadShader(root, "ssr_resolve.comp");
 
@@ -104,14 +94,10 @@ namespace Shard::Engine::Rendering {
         m_ReflectPipeline = MakePipeline(renderer, m_ReflectShader, "SSRReflect");
         m_TemporalPipeline = MakePipeline(renderer, m_TemporalShader, "SSRTemporal");
 
-        m_HiZInitPipeline = MakePipeline(renderer, m_HiZInitShader, "SSRHiZInit");
-        m_HiZReducePipeline = MakePipeline(renderer, m_HiZReduceShader, "SSRHiZReduce");
-        m_ColorInitPipeline = MakePipeline(renderer, m_ColorInitShader, "SSRColorInit");
-        m_ColorReducePipeline = MakePipeline(renderer, m_ColorReduceShader, "SSRColorReduce");
         m_TracePipeline = MakePipeline(renderer, m_TraceShader, "SSRTrace");
         m_ResolvePipeline = MakePipeline(renderer, m_ResolveShader, "SSRResolve");
 
-        m_Ready = m_HiZInitPipeline && m_HiZReducePipeline && m_ColorInitPipeline && m_ColorReducePipeline && m_TracePipeline && m_ResolvePipeline
+        m_Ready = m_ScreenSpace && m_ScreenSpace->IsReady() && m_TracePipeline && m_ResolvePipeline
                && m_SurfacePipeline && m_SurfaceMsPipeline && m_ReflectPipeline && m_TemporalPipeline;
         if (!m_Ready)
         {
@@ -199,11 +185,6 @@ namespace Shard::Engine::Rendering {
         m_TraceWidth = std::max(1u, (width + divisor - 1) / divisor);
         m_TraceHeight = std::max(1u, (height + divisor - 1) / divisor);
 
-        m_HiZLevels = std::min(MipLevelsOf(width, height), kMaxHiZLevels);
-        m_PyramidLevels = std::min(MipLevelsOf(width, height), kMaxPyramidLevels);
-
-        m_HiZ = MakeTexture(width, height, TextureFormat::RED, TextureInternalFormat::R32F, true, TextureFilter::NearestMipmapNearest, TextureFilter::Nearest);
-        m_Pyramid = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, true, TextureFilter::LinearMipmapLinear, TextureFilter::Linear);
         m_Result = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Nearest, TextureFilter::Nearest);
         for (auto& history : m_History)
             history = MakeTexture(m_TraceWidth, m_TraceHeight, TextureFormat::RGBA, TextureInternalFormat::RGBA32F, false, TextureFilter::Nearest, TextureFilter::Nearest);
@@ -216,7 +197,7 @@ namespace Shard::Engine::Rendering {
         m_HistoryValid = false;
         m_HistoryIndex = 0;
 
-        if (!m_HiZ || !m_Pyramid || !m_Result || !m_History[0] || !m_History[1]
+        if (!m_Result || !m_History[0] || !m_History[1]
             || !m_Surface || !m_Radiance || !m_Accumulated[0] || !m_Accumulated[1])
         {
             m_Result.reset();
@@ -225,7 +206,6 @@ namespace Shard::Engine::Rendering {
         }
 
         m_ResultHandle = m_Result->GetBindlessHandle();
-        m_PyramidHandle = m_Pyramid->GetBindlessHandle();
         for (int i = 0; i < 2; i++)
             m_AccumulatedHandle[i] = m_Accumulated[i]->GetBindlessHandle();
         return true;
@@ -262,67 +242,26 @@ namespace Shard::Engine::Rendering {
         RendererAPI* api = m_Renderer->GetRendererAPI();
         GpuProfiler* profiler = api->GetGpuProfiler();
 
-        const int hizTop = static_cast<int>(m_HiZLevels) - 1;
-
+        // Built once per frame : the SSGI reads the same chains.
         {
             GpuScope scope(profiler, "SSR Hi-Z");
 
-            m_HiZInitPipeline->Bind();
-            api->BindTextureUnit(kUnitSource, prepass->GetDepthAttachment());
-            m_HiZ->BindImage(0, TextureAccess::WriteOnly, 0);
-            m_HiZInitShader->SetInt("uSizeX", static_cast<int>(width));
-            m_HiZInitShader->SetInt("uSizeY", static_cast<int>(height));
-            Dispatch(m_HiZInitPipeline, width, height);
-
-            uint32_t srcWidth = width, srcHeight = height;
-            for (uint32_t level = 1; level < m_HiZLevels; level++)
-            {
-                const uint32_t dstWidth = std::max(srcWidth / 2, 1u);
-                const uint32_t dstHeight = std::max(srcHeight / 2, 1u);
-
-                m_HiZReducePipeline->Bind();
-                m_HiZ->BindImage(0, TextureAccess::ReadOnly, level - 1);
-                m_HiZ->BindImage(1, TextureAccess::WriteOnly, level);
-                m_HiZReduceShader->SetInt("uSrcSizeX", static_cast<int>(srcWidth));
-                m_HiZReduceShader->SetInt("uSrcSizeY", static_cast<int>(srcHeight));
-                m_HiZReduceShader->SetInt("uDstSizeX", static_cast<int>(dstWidth));
-                m_HiZReduceShader->SetInt("uDstSizeY", static_cast<int>(dstHeight));
-                Dispatch(m_HiZReducePipeline, dstWidth, dstHeight);
-
-                srcWidth = dstWidth;
-                srcHeight = dstHeight;
-            }
+            HiZSource source;
+            source.depthTexture = prepass->GetDepthAttachment();
+            if (!m_ScreenSpace->PrepareMainHiZ(width, height, source))
+                return;
         }
 
         {
             GpuScope scope(profiler, "SSR Colour");
 
-            m_ColorInitPipeline->Bind();
-            api->BindTextureUnit(kUnitSource, sceneColor);
-            m_Pyramid->BindImage(0, TextureAccess::WriteOnly, 0);
-            m_ColorInitShader->SetInt("uSizeX", static_cast<int>(width));
-            m_ColorInitShader->SetInt("uSizeY", static_cast<int>(height));
-            Dispatch(m_ColorInitPipeline, width, height);
-
-            uint32_t srcWidth = width, srcHeight = height;
-            for (uint32_t level = 1; level < m_PyramidLevels; level++)
-            {
-                const uint32_t dstWidth = std::max(srcWidth / 2, 1u);
-                const uint32_t dstHeight = std::max(srcHeight / 2, 1u);
-
-                m_ColorReducePipeline->Bind();
-                m_Pyramid->BindImage(0, TextureAccess::ReadOnly, level - 1);
-                m_Pyramid->BindImage(1, TextureAccess::WriteOnly, level);
-                m_ColorReduceShader->SetInt("uSrcSizeX", static_cast<int>(srcWidth));
-                m_ColorReduceShader->SetInt("uSrcSizeY", static_cast<int>(srcHeight));
-                m_ColorReduceShader->SetInt("uDstSizeX", static_cast<int>(dstWidth));
-                m_ColorReduceShader->SetInt("uDstSizeY", static_cast<int>(dstHeight));
-                Dispatch(m_ColorReducePipeline, dstWidth, dstHeight);
-
-                srcWidth = dstWidth;
-                srcHeight = dstHeight;
-            }
+            if (!m_ScreenSpace->PrepareMainColor(width, height, sceneColor))
+                return;
         }
+
+        HiZPyramid& hiz = m_ScreenSpace->MainHiZ();
+        ColorPyramid& colorPyramid = m_ScreenSpace->MainColor();
+        const int hizTop = static_cast<int>(hiz.levels) - 1;
 
         const glm::mat4 projection = m_Renderer->JitterProjection(camera.projection);
         const glm::mat4 invProjection = glm::inverse(projection);
@@ -362,7 +301,7 @@ namespace Shard::Engine::Rendering {
             GpuScope scope(profiler, "SSR Trace");
 
             m_TracePipeline->Bind();
-            api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
+            api->BindTextureUnit(kUnitHiZ, hiz.texture->GetHandle());
             api->BindTextureUnit(kUnitNormal, prepass->GetColorAttachment());
             api->BindTextureUnit(kUnitHistory, m_History[readIndex]->GetHandle());
             api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
@@ -398,8 +337,8 @@ namespace Shard::Engine::Rendering {
                 GpuScope scope(profiler, "SSR Reuse");
 
                 m_ReflectPipeline->Bind();
-                api->BindTextureUnit(kUnitSource, m_Pyramid->GetHandle());
-                api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
+                api->BindTextureUnit(kUnitSource, colorPyramid.texture->GetHandle());
+                api->BindTextureUnit(kUnitHiZ, hiz.texture->GetHandle());
                 api->BindTextureUnit(kUnitNormal, prepass->GetColorAttachment());
                 api->BindTextureUnit(kUnitHistory, m_History[writeIndex]->GetHandle());
                 api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
@@ -417,7 +356,7 @@ namespace Shard::Engine::Rendering {
                 m_ReflectShader->SetInt("uFrame", static_cast<int>(m_Frame));
                 m_ReflectShader->SetFloat("uMaxRoughness", maxRoughness);
                 m_ReflectShader->SetFloat("uRoughnessBlur", std::max(settings.roughnessBlur, 0.0f));
-                m_ReflectShader->SetFloat("uMaxLod", static_cast<float>(m_PyramidLevels - 1));
+                m_ReflectShader->SetFloat("uMaxLod", static_cast<float>(colorPyramid.levels - 1));
                 Dispatch(m_ReflectPipeline, width, height);
             }
 
@@ -426,7 +365,7 @@ namespace Shard::Engine::Rendering {
 
                 m_TemporalPipeline->Bind();
                 api->BindTextureUnit(kUnitSource, m_Radiance->GetHandle());
-                api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
+                api->BindTextureUnit(kUnitHiZ, hiz.texture->GetHandle());
                 api->BindTextureUnit(kUnitNormal, m_History[writeIndex]->GetHandle());
                 api->BindTextureUnit(kUnitHistory, m_Accumulated[readIndex]->GetHandle());
                 api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
@@ -451,7 +390,7 @@ namespace Shard::Engine::Rendering {
             GpuScope scope(profiler, "SSR Resolve");
 
             m_ResolvePipeline->Bind();
-            api->BindTextureUnit(kUnitHiZ, m_HiZ->GetHandle());
+            api->BindTextureUnit(kUnitHiZ, hiz.texture->GetHandle());
             api->BindTextureUnit(kUnitNormal, prepass->GetColorAttachment());
             api->BindTextureUnit(kUnitHistory, m_History[writeIndex]->GetHandle());
             m_Result->BindImage(0, TextureAccess::WriteOnly, 0);
@@ -479,7 +418,8 @@ namespace Shard::Engine::Rendering {
             return;
 
         const SSRSettings& settings = m_Renderer->GetSnapshot().environment.ssr;
-        const bool active = allowed && m_Produced && settings.enabled && m_ResultHandle != 0 && m_PyramidHandle != 0;
+        const uint64_t pyramidHandle = m_ScreenSpace->MainColor().bindlessHandle;
+        const bool active = allowed && m_Produced && settings.enabled && m_ResultHandle != 0 && pyramidHandle != 0;
 
         shader->SetBool("ssrEnabled", active);
         if (!active)
@@ -491,9 +431,9 @@ namespace Shard::Engine::Rendering {
         shader->SetFloat("ssrIntensity", std::max(settings.intensity, 0.0f));
         shader->SetFloat("ssrMaxRoughness", std::clamp(settings.maxRoughness, 0.01f, 1.0f));
         shader->SetFloat("ssrRoughnessBlur", std::max(settings.roughnessBlur, 0.0f));
-        shader->SetFloat("ssrMaxLod", static_cast<float>(m_PyramidLevels - 1));
+        shader->SetFloat("ssrMaxLod", static_cast<float>(m_ScreenSpace->MainColor().levels - 1));
         shader->SetUVec2("ssrHitHandle", static_cast<uint32_t>(hitHandle & 0xFFFFFFFFu), static_cast<uint32_t>(hitHandle >> 32));
-        shader->SetUVec2("ssrColorHandle", static_cast<uint32_t>(m_PyramidHandle & 0xFFFFFFFFu), static_cast<uint32_t>(m_PyramidHandle >> 32));
+        shader->SetUVec2("ssrColorHandle", static_cast<uint32_t>(pyramidHandle & 0xFFFFFFFFu), static_cast<uint32_t>(pyramidHandle >> 32));
     }
 
 }

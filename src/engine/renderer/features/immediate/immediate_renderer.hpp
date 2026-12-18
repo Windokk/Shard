@@ -1,12 +1,15 @@
 #pragma once
 
+#include "engine/renderer/rhi/render_pass.hpp"
 #include "engine/renderer/rhi/render_view.hpp"
 #include "engine/renderer/rhi/resources/framebuffer/framebuffer.hpp"
 #include "engine/renderer/rhi/resources/mesh/mesh.hpp"
 
 #include <glm/glm.hpp>
 
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace Shard::Engine::Rendering {
@@ -20,7 +23,9 @@ namespace Shard::Engine::Rendering {
 
     enum class ImmediateLighting {
         Unlit,
-        Studio
+        Studio,
+        // Every command is drawn with `pipeline`, the shader of which reads the command's material (textures and parameters) : the bake of a picture
+        Custom
     };
 
     struct ImmediateDesc {
@@ -36,6 +41,10 @@ namespace Shard::Engine::Rendering {
         bool multisample = true;
 
         glm::vec4 unlitColor = glm::vec4(1.0f);
+
+        // With ImmediateLighting::Custom
+        std::shared_ptr<Pipeline> pipeline;
+        std::map<std::string, NumericValue> uniforms;
     };
 
     class ImmediateTarget {

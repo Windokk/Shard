@@ -25,6 +25,9 @@ uniform int uFirstDraw;
 uniform int uFirstVisible;
 uniform int uCrossfade;
 uniform float uThin;
+uniform float uShadowDistance;      // above 0 : the view is a shadow map and nothing farther than this from the camera is drawn in it
+uniform int uImpostor;              // 0 : the last level is a mesh ; 1 : a baked billboard ; 2 : a billboard and the view is a shadow map, which leaves it out
+uniform float uImpostorSize;        // projected radius under which the billboard takes over
 
 void Emit(int lod, uint value)
 {
@@ -60,9 +63,12 @@ void main()
     if (instanceFade.y > 0.0 && distance(uEye.xyz, object[3].xyz) >= instanceFade.y)
         return;
 
+    if (uShadowDistance > 0.0 && distance(uEye.xyz, object[3].xyz) >= uShadowDistance)
+        return;
+
     vec3 centre = (object * vec4(uSphere.xyz, 1.0)).xyz;
     float radius = uSphere.w * max(max(length(object[0].xyz), length(object[1].xyz)), length(object[2].xyz));
-    float reach = radius + instanceWind.x * (instanceFade.z > 0.5 ? 3.0 : 2.0) + (instanceWind.z > 0.0 ? 0.5 / instanceWind.z : 0.0);    // render.wind goes to 2, then what leans on it
+    float reach = radius + instanceWind.x * (instanceFade.z > 0.5 ? 4.5 : 3.0) + (instanceWind.z > 0.0 ? 0.5 / instanceWind.z : 0.0);    // the wind scales at most 3 times, then what leans on it
 
     if (Outside(uPlane0, centre, reach) || Outside(uPlane1, centre, reach) || Outside(uPlane2, centre, reach) ||
         Outside(uPlane3, centre, reach) || Outside(uPlane4, centre, reach) || Outside(uPlane5, centre, reach))
@@ -86,7 +92,7 @@ void main()
         // spread the switch distance from an instance to the next, so that no ring shows
         float spread = 0.85 + 0.3 * fract(float(i) * 0.618034);
         float size = radius * uEye.w * spread / max(distance(uEye.xyz, centre), 1e-3);
-        float sizes[3] = float[3](uLodSizes.x, uLodSizes.y, uLodSizes.z);
+        float sizes[3] = float[3](uLodSizes.x, uLodSizes.y, uImpostor != 0 ? max(uImpostorSize, uLodSizes.z) : uLodSizes.z);
         for (int k = 0; k < uLods - 1; k++)
         {
             if (size < sizes[k])
@@ -102,6 +108,9 @@ void main()
         }
         lod = min(lod, uLods - 1);
     }
+
+    if (uImpostor == 2 && lod >= uLods - 1)
+        return;
 
     blend |= grow << 29;
     Emit(lod, uint(i) | blend);

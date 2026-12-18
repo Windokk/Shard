@@ -18,6 +18,8 @@
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
 #include "engine/renderer/features/lighting/ssr_manager.hpp"
+#include "engine/renderer/features/screenspace/screen_space_service.hpp"
+#include "engine/renderer/features/gi/ssgi_manager.hpp"
 #include "engine/renderer/features/lighting/light_culling_manager.hpp"
 #include "engine/renderer/features/temporal/velocity_manager.hpp"
 #include "engine/renderer/features/temporal/taa_manager.hpp"
@@ -32,6 +34,7 @@
 #include <unordered_set>
 #include "engine/renderer/features/culling/occlusion_culling_manager.hpp"
 #include <algorithm>
+#include <map>
 #include <glm/gtx/string_cast.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -52,6 +55,9 @@ namespace Shard::Engine::Rendering{
         Core::CVar<float> cvInstanceLodBias("render.instance_lod_bias", 1.0f, "Above 1 the levels of detail of instances switch farther away, below 1 closer");
         Core::CVar<float> cvWind("render.wind", 1.0f, "Strength of the wind on the instance batches that sway (grass), 0 to 2 ; 0 stills them");
         Core::CVar<float> cvFoliageShadowRate("render.foliage_shadow_rate", 15.0f, "How many times a second the shadow maps are drawn again for foliage that sways");
+        Core::CVar<bool> cvImpostors("render.impostors", true, "Draw the last level of detail of an instance batch that asks for it as a billboard baked from its mesh");
+        Core::CVar<float> cvInstanceShadowLodBias("render.instance_shadow_lod_bias", 0.5f, "Multiplies render.instance_lod_bias in the shadow maps : below 1 the instances there drop to a coarser level of detail sooner than on screen");
+        Core::CVar<float> cvInstanceShadowDistance("render.instance_shadow_distance", 0.0f, "Metres from the camera past which instance batches cast no shadow, 0 : as far as the shadow maps go (a batch may set a shorter distance of its own)");
         Core::CVar<float> cvFoliageShadowStep("render.foliage_shadow_step", 4.0f, "Metres the camera must move before foliage that fades or changes level of detail is drawn again in the shadow maps");
         Core::CVar<float> cvInstanceThinning("render.instance_thinning", 0.75f, "How much of the grass is left out at the far end of its fade distance, 0 to 0.9 ; what stays grows to cover for it");
         Core::CVar<float> cvFoliageLodBias("render.foliage_lod_bias", 0.5f, "Multiplies render.instance_lod_bias for swaying instance batches (grass) : below 1 their levels of detail switch closer");
@@ -59,6 +65,8 @@ namespace Shard::Engine::Rendering{
         Core::CVar<bool> cvFoliageAO("render.ssao_foliage", false, "Draw swaying instance batches (grass) into the screen-space occlusion prepass too");
         Core::CVar<bool> cvFoliageLighting("render.foliage_lighting", true, "Light swaying instance batches (grass) without the specular of the environment, reflection probes and SSR");
         Core::CVar<float> cvWindDirection("render.wind_direction", 21.8f, "Horizontal way the wind blows, in degrees from +X towards +Z");
+        Core::CVar<float> cvWindGust("render.wind_gust", 0.5f, "How much the wind rises and falls from place to place on the instance batches that sway, 0 (the same everywhere) to 1");
+        Core::CVar<float> cvWindGustScale("render.wind_gust_scale", 90.0f, "Metres between two gusts of the wind");
         Core::CVar<bool> cvVelocity("render.velocity", false, "Produce the velocity map even when no render feature asks for it");
         Core::CVar<bool> cvGpuTimers("render.gpu_timers", false, "Measure the GPU time of each render pass (see render.gpu)");
 
@@ -80,7 +88,7 @@ namespace Shard::Engine::Rendering{
             return HashBytes(h, &value, sizeof(T));
         }
 
-        uint64_t HashDrawList(const std::vector<DrawCommand>& list, const InstanceFrame& frame)
+        uint64_t HashDrawList(const std::vector<DrawCommand>& list, const InstanceFrame& frame, float relaxation)
         {
             uint64_t h = 1469598103934665603ULL;
             h = HashValue(h, list.size());
@@ -99,13 +107,14 @@ namespace Shard::Engine::Rendering{
                 h = HashValue(h, cmd.skin ? cmd.skin->revision : uint64_t(0));
                 h = HashValue(h, cmd.surface ? cmd.surface->revision : uint64_t(0));
                 h = HashValue(h, cmd.instances ? cmd.instances->serial : uint64_t(0));
+                h = HashValue(h, cmd.instances ? cmd.instances->impostorLevel : 0u);
                 // instances that sway or fade move on their own : what caches its output (the shadow maps) follows
                 if (cmd.instances)
                 {
                     const InstanceMotion& motion = cmd.instances->set->motion;
                     if (motion.wind.x > 0.0f && frame.windScale > 0.0f)
                     {
-                        const float rate = std::max(cvFoliageShadowRate.Get(), 1.0f);
+                        const float rate = std::max(cvFoliageShadowRate.Get() / relaxation, 1.0f);
                         h = HashValue(h, std::floor(frame.time * rate));
                     }
                     if (motion.wind.x > 0.0f)
@@ -113,7 +122,7 @@ namespace Shard::Engine::Rendering{
                             h = HashValue(h, glm::vec4(glm::floor(glm::vec3(frame.interactors[i]) * 4.0f), frame.interactors[i].w));
                     if (motion.fade.y > 0.0f || cmd.instances->lodCount > 1)
                     {
-                        const float step = std::max(cvFoliageShadowStep.Get(), 0.01f);
+                        const float step = std::max(cvFoliageShadowStep.Get(), 0.01f) * relaxation;
                         h = HashValue(h, glm::floor(frame.eye / step));
                     }
                 }
@@ -327,6 +336,8 @@ namespace Shard::Engine::Rendering{
         m_ShadowManager->Init(1024, 1024, 2048);
         m_ProbeManager = std::make_shared<ProbeManager>();
         m_LightmapManager = std::make_shared<LightmapManager>();
+        m_LightmapBaker = MakeLightmapBaker(m_LightmapManager);
+        m_ProbeBaker = MakeProbeBaker(m_ProbeManager);
 
         std::shared_ptr<RenderPass> forwardPass = std::make_shared<RenderPass>();
         forwardPass->target = m_SceneBuffer;
@@ -359,8 +370,14 @@ namespace Shard::Engine::Rendering{
         // The transparent pass hands out the prepass depth, so the prepass runs first
         AddDependencyToPass(kTransparentPassName, "SSAODepthNormalPass");
 
+        m_ScreenSpace = std::make_shared<ScreenSpaceService>();
+        m_ScreenSpace->Init(this);
+
         m_SSRManager = std::make_shared<SSRManager>();
-        m_SSRManager->Init(this);
+        m_SSRManager->Init(this, m_ScreenSpace.get());
+
+        m_SSGIManager = std::make_shared<SSGIManager>();
+        m_SSGIManager->Init(this, m_ScreenSpace.get());
 
         m_LightCullingManager = std::make_shared<LightCullingManager>();
         m_LightCullingManager->Init(this);
@@ -377,7 +394,7 @@ namespace Shard::Engine::Rendering{
         m_FogManager->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
 
         m_OcclusionCulling = std::make_shared<OcclusionCullingManager>();
-        m_OcclusionCulling->Init(this);
+        m_OcclusionCulling->Init(this, m_ScreenSpace.get());
 
         m_InstanceCulling = std::make_shared<InstanceCullingManager>();
         m_InstanceCulling->Init(this);
@@ -386,6 +403,7 @@ namespace Shard::Engine::Rendering{
         m_SpriteRenderer.Init(this);
 
         RegisterBuiltinRenderPipelines();
+        RegisterBuiltinGIModels();
         {
             RenderPipelineRegistry& registry = RenderPipelineRegistry::Get();
             registry.ScanDirectory((Core::GetEngine().GetFileManager()->GetEngineResRoot() / "pipelines").GetNativePath());
@@ -397,6 +415,7 @@ namespace Shard::Engine::Rendering{
         ConnectPluginExtensions();
 
         m_ImmediateRenderer.Init(this);
+        m_Impostors.Init(this, &m_ImmediateRenderer);
         m_ThumbnailService.Init(this);
 
         Material::PreloadDefaultTextures();
@@ -586,6 +605,7 @@ namespace Shard::Engine::Rendering{
         if(m_LightmapManager)
             m_LightmapManager->WaitForJobs();
         m_ThumbnailService.Shutdown();
+        m_Impostors.Shutdown();
         m_ImmediateRenderer.Shutdown();
         m_TiledSurfaces.Shutdown(*this);
         m_ViewportBuffer->Destroy();
@@ -744,6 +764,8 @@ namespace Shard::Engine::Rendering{
                 for(size_t submeshID = 0; submeshID < commands.size(); submeshID++)
                 {
                     auto cmd = commands[submeshID];
+                    if(cmd.instanceBillboard && requestedPass != "ForwardPass")
+                        continue;       // a baked billboard has no depth, normals or shadow of its own to give
 
                     const std::string passName = m_ActivePipeline ? m_ActivePipeline->Route(requestedPass, cmd) : requestedPass;
                     auto pass = passName == requestedPass ? requested : m_RenderPasses.find(passName);
@@ -813,7 +835,7 @@ namespace Shard::Engine::Rendering{
             {
                 auto cmd = commands[submeshID];
                 
-                if(!cmd.fullscreenTri)
+                if(!cmd.fullscreenTri && !cmd.instanceBillboard)
                 {
                     cmd.commandID = MakeCommandID(cmd.mesh->GetAssetID().GetAsInt(), cmd.modelID, submeshID);
                     cmd.sortKey = GenerateSortKey(cmd, submeshID);
@@ -1312,6 +1334,14 @@ namespace Shard::Engine::Rendering{
         m_InstanceFrame.interactorCount = uint32_t(std::min<size_t>(snapshot.interactors.size(), InstanceFrame::kMaxInteractors));
         for (uint32_t i = 0; i < m_InstanceFrame.interactorCount; ++i)
             m_InstanceFrame.interactors[i] = snapshot.interactors[i];
+        m_InstanceFrame.windZoneCount = uint32_t(std::min<size_t>(snapshot.windZones.size() / 2, InstanceFrame::kMaxWindZones));
+        for (uint32_t i = 0; i < m_InstanceFrame.windZoneCount; ++i)
+        {
+            m_InstanceFrame.windZones[i][0] = snapshot.windZones[size_t(i) * 2];
+            m_InstanceFrame.windZones[i][1] = snapshot.windZones[size_t(i) * 2 + 1];
+        }
+        m_InstanceFrame.gust = std::clamp(cvWindGust.Get(), 0.0f, 1.0f);
+        m_InstanceFrame.gustScale = std::max(cvWindGustScale.Get(), 1.0f);
 
         const glm::mat4 rebase = glm::translate(glm::mat4(1.0f), glm::vec3(Core::WorldPosition::Offset(m_SyncOrigin, snapshot.renderOrigin)));
         m_SyncOrigin = snapshot.renderOrigin;
@@ -1375,22 +1405,25 @@ namespace Shard::Engine::Rendering{
 
             const bool sameInstances = (synced.instances ? synced.instances->set.get() : nullptr) == proxy.instances.get();
 
-            const bool unchanged = !inserted && synced.skinnedCommands == posed && sameInstances && synced.mesh == proxy.mesh && synced.materials == proxy.materials &&
-                                   synced.worldMatrix == proxy.worldMatrix && synced.extraPasses == proxy.extraPasses && synced.castShadows == proxy.castShadows &&
-                                   synced.objectId == proxy.objectId && synced.componentId == proxy.componentId &&
-                                   synced.lightmapHandle == lightmapHandle && synced.lightmapScaleOffset == proxy.lightmapScaleOffset &&
-                                   synced.lightmapTileHandles == lightmapTileHandles;
-            // A mesh that just stopped is submitted once more so that its previous matrix catches up.
-            if(unchanged && !synced.moving)
-                continue;
-
-            // the levels of detail of the batch's mesh, one draw command each
+            // the billboard that replaces the last level of detail, once it is baked
             static const std::vector<std::shared_ptr<Mesh>> noLevels;
             const bool batched = proxy.instances && (!proxy.instances->transforms.empty() || proxy.instances->field);
             const std::vector<std::shared_ptr<Mesh>>& levels = batched && m_InstanceCulling ? m_InstanceCulling->LodsOf(proxy.mesh) : noLevels;
             const uint32_t levelCount = 1u + uint32_t(levels.size());
+            const ImpostorManager::Impostor* impostor = batched && !levels.empty() && proxy.instances->impostor > 0 && cvImpostors.Get()
+                ? m_Impostors.Get(proxy.mesh, proxy.materials, proxy.instances->impostor) : nullptr;
+            const uint64_t impostorSerial = impostor ? impostor->serial : 0;
 
-            if(!inserted && ((synced.instances && synced.instances->lodCount != levelCount) || synced.mesh != proxy.mesh || synced.extraPasses != proxy.extraPasses || synced.componentId != proxy.componentId || synced.castShadows != proxy.castShadows))
+            const bool unchanged = !inserted && synced.skinnedCommands == posed && sameInstances && synced.mesh == proxy.mesh && synced.materials == proxy.materials &&
+                                   synced.worldMatrix == proxy.worldMatrix && synced.extraPasses == proxy.extraPasses && synced.castShadows == proxy.castShadows &&
+                                   synced.objectId == proxy.objectId && synced.componentId == proxy.componentId &&
+                                   synced.lightmapHandle == lightmapHandle && synced.lightmapScaleOffset == proxy.lightmapScaleOffset &&
+                                   synced.lightmapTileHandles == lightmapTileHandles && synced.impostorSerial == impostorSerial;
+            // A mesh that just stopped is submitted once more so that its previous matrix catches up.
+            if(unchanged && !synced.moving)
+                continue;
+
+            if(!inserted && ((synced.instances && synced.instances->lodCount != levelCount) || synced.impostorSerial != impostorSerial || synced.mesh != proxy.mesh || synced.extraPasses != proxy.extraPasses || synced.componentId != proxy.componentId || synced.castShadows != proxy.castShadows))
                 RemoveSyncedMeshCommands(synced);
 
             if(!sameInstances)
@@ -1426,9 +1459,23 @@ namespace Shard::Engine::Rendering{
                     const uint32_t bytes = uint32_t(data.size() * sizeof(glm::vec4));
                     draw->buffer = StorageBuffer::Create(bytes);
                     draw->buffer->SetData(data.data(), bytes);
+                    if(!proxy.instances->custom.empty())
+                    {
+                        // one vec4 for each transform, zeros for those the plugin gave none
+                        std::vector<glm::vec4> custom(proxy.instances->transforms.size(), glm::vec4(0.0f));
+                        std::copy_n(proxy.instances->custom.begin(), std::min(custom.size(), proxy.instances->custom.size()), custom.begin());
+                        draw->customBuffer = StorageBuffer::Create(uint32_t(custom.size() * sizeof(glm::vec4)));
+                        draw->customBuffer->SetData(custom.data(), uint32_t(custom.size() * sizeof(glm::vec4)));
+                    }
                     }
                     synced.instances = std::move(draw);
                 }
+            }
+
+            if(synced.instances)
+            {
+                synced.instances->impostorLevel = impostor ? levelCount - 1 : 0u;
+                synced.instances->impostorCenter = impostor ? impostor->center : glm::vec3(0.0f);
             }
 
             std::vector<DrawCommand> commands = proxy.mesh->CreateDrawCommands(proxy.worldMatrix, proxy.objectId, proxy.componentId, proxy.materials,
@@ -1448,6 +1495,21 @@ namespace Shard::Engine::Rendering{
                     const Mesh& mesh = *levels[level - 1];
                     for(DrawCommand command : first)
                     {
+                        if(impostor && level == synced.instances->lodCount - 1)
+                        {
+                            // the whole mesh is one quad : the first submesh draws it, the others nothing
+                            if(command.instanceSubmesh != 0)
+                                continue;
+                            command.mesh = impostor->quad;
+                            command.material = impostor->material;
+                            command.indexOffset = 0;
+                            command.indexCount = 6;
+                            command.vertexCount = 4;
+                            command.instanceLod = uint8_t(level);
+                            command.instanceBillboard = true;
+                            commands.push_back(std::move(command));
+                            continue;
+                        }
                         const SubMesh& submesh = mesh.GetSubMeshes()[command.instanceSubmesh];
                         command.mesh = levels[level - 1];
                         command.indexOffset = uint32_t(submesh.indexOffset);
@@ -1497,6 +1559,7 @@ namespace Shard::Engine::Rendering{
             synced.lightmapScaleOffset = proxy.lightmapScaleOffset;
             synced.lightmapTileHandles = lightmapTileHandles;
             synced.skinnedCommands = posed;
+            synced.impostorSerial = impostorSerial;
             synced.moving = previousMatrix != proxy.worldMatrix;
         }
 
@@ -1797,9 +1860,52 @@ namespace Shard::Engine::Rendering{
             ActivatePipeline(effective);
     }
 
+    void Renderer::UpdateGIModel()
+    {
+        const std::string requested = GetSnapshot().environment.giModel;
+        const std::string resolved = ResolveGIModel(requested);
+
+        if(m_GIProvider && requested == m_GIModelRequested && resolved == m_GIProvider->GetId())
+        {
+            ApplyGISettings();
+            return;
+        }
+
+        if(requested != kGIModelAuto && resolved != requested)
+            DEBUG_WARNING("GI model \"" + requested + "\" is not registered : using " + resolved);
+
+        std::unique_ptr<GIProvider> next = GIRegistry::Get().Create(resolved);
+        if(!next)
+            return;
+
+        if(m_GIProvider)
+            m_GIProvider->Deactivate(*this);
+        m_GIProvider = std::move(next);
+        m_GIProvider->Activate(*this);
+        m_GIProvider->InvalidateHistory();
+        m_GIModelRequested = requested;
+        m_GISettingsText.clear();
+        ApplyGISettings();
+    }
+
+    void Renderer::ApplyGISettings()
+    {
+        const std::string& text = GetSnapshot().environment.giSettings;
+        if(!m_GIProvider || text == m_GISettingsText)
+            return;
+
+        m_GISettingsText = text;
+        nlohmann::json settings = text.empty() ? nlohmann::json::object() : nlohmann::json::parse(text, nullptr, false);
+        if(!settings.is_object())
+            settings = nlohmann::json::object();
+        m_GIProvider->SetSettings(settings);
+    }
+
     void Renderer::BeginFrame()
     {
         ApplyPipelineForFrame();
+        UpdateGIModel();
+        m_Impostors.Process();
 
         m_TaaManager->Update(m_TaaEnabled && m_DebugView.mode == ViewMode::Lit && m_DebugView.showLighting && GetSnapshot().camera.valid,
             m_SceneBuffer->GetWidth(), m_SceneBuffer->GetHeight());
@@ -1827,6 +1933,7 @@ namespace Shard::Engine::Rendering{
 
         {
             SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::GIProbeUpdate);
+            m_ProbeManager->SetLiveTracing(GetGIUsage().probes);
             m_ProbeManager->Update();
             m_ProbeManager->PublishStatus();
         }
@@ -1839,7 +1946,9 @@ namespace Shard::Engine::Rendering{
             m_SceneDepthRequested = std::any_of(m_Features.begin(), m_Features.end(),
                 [](const std::shared_ptr<RenderFeature>& feature) { return feature->NeedsSceneDepth(); });
             m_SSAOManager->Update(m_SceneDepthRequested);
+            m_ScreenSpace->BeginFrame();
             m_SSRManager->Update();
+            m_SSGIManager->Update();
         }
 
         if(m_ActivePipeline)
@@ -1867,7 +1976,7 @@ namespace Shard::Engine::Rendering{
 
     void Renderer::DrawFrame()
     {
-        std::unordered_map<const std::vector<DrawCommand>*, uint64_t> drawListHashes;
+        std::map<std::pair<const std::vector<DrawCommand>*, float>, uint64_t> drawListHashes;
 
         if (m_InstanceCulling)
             m_InstanceCulling->BeginFrame();
@@ -1909,6 +2018,19 @@ namespace Shard::Engine::Rendering{
                 continue;
             }
 
+            if (passName == SSGIManager::kPassName)
+            {
+                // Same as the reflections : it reprograms API state, and with partial lighting terms the last full frame stays
+                if (m_DebugView.lightingTerms != LightingTermsAll)
+                    continue;
+
+                GpuScope passScope(m_RendererAPI->GetGpuProfiler(), passName.c_str());
+                DebugScope passMarker(m_RendererAPI.get(), passName.c_str());
+                m_SSGIManager->Execute(m_SceneBuffer->GetResolveColorAttachment());
+                m_RendererAPI->InvalidateStateCache();
+                continue;
+            }
+
             if (passName == kTransparentPassName && !RunTransparentFeatures(pass))
                 continue;
 
@@ -1921,9 +2043,10 @@ namespace Shard::Engine::Rendering{
             {
                 const std::vector<DrawCommand>* list = pass->externalDrawList ? pass->externalDrawList : &pass->drawList;
 
-                auto hashIt = drawListHashes.find(list);
+                const auto hashKey = std::make_pair(list, std::max(pass->cacheRelaxation, 1.0f));
+                auto hashIt = drawListHashes.find(hashKey);
                 if (hashIt == drawListHashes.end())
-                    hashIt = drawListHashes.emplace(list, HashDrawList(*list, m_InstanceFrame)).first;
+                    hashIt = drawListHashes.emplace(hashKey, HashDrawList(*list, m_InstanceFrame, hashKey.second)).first;
 
                 const uint64_t stateHash = HashPassState(*pass, hashIt->second);
 
@@ -2620,8 +2743,11 @@ namespace Shard::Engine::Rendering{
 
         InstanceCullingManager::View view;
         view.eye = camera.position;
+        const bool shadowView = pass->externalDrawList == &shadowDrawList || (!pass->allowCulling && pass->cullMatrixUniform == "lightSpaceMatrix");
         if (cvInstanceLod.Get() && !camera.orthographic)
-            view.lodScale = std::abs(camera.projection[1][1]) * std::max(cvInstanceLodBias.Get(), 0.0f);
+            view.lodScale = std::abs(camera.projection[1][1]) * std::max(cvInstanceLodBias.Get(), 0.0f) * (shadowView ? std::max(cvInstanceShadowLodBias.Get(), 0.0f) : 1.0f);
+        view.shadow = shadowView;
+        view.shadowDistance = shadowView ? std::max(cvInstanceShadowDistance.Get(), 0.0f) : 0.0f;
 
         // the same planes as the culling of the draws (ExecuteRenderPass). The passes of the camera share one result.
         std::string key = "camera";
