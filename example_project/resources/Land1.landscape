@@ -170,13 +170,13 @@
       "material": "materials/landscape/forest_ground.mat",
       "tiling": 2.0,
       "heightBlend": 1.0,
-      "detail": 10.0
+      "detail": 4.0
     },
     {
       "id": "rocks_ground",
       "tiling": 2.0,
       "heightBlend": 1.0,
-      "detail": 10.0,
+      "detail": 4.0,
       "color": [
         0.4285714030265808,
         0.4285714030265808,
@@ -190,14 +190,14 @@
       "material": "materials/landscape/rocky_terrain.mat",
       "tiling": 2.0,
       "heightBlend": 1.0,
-      "detail": 10.0
+      "detail": 4.0
     },
     {
       "id": "sand",
       "material": "materials/landscape/sand.mat",
       "tiling": 5.099999904632568,
       "heightBlend": 1.0,
-      "detail": 10.0
+      "detail": 4.0
     }
   ],
   "channels": [
@@ -225,9 +225,9 @@
       ],
       "alignToNormal": 1.0,
       "maxDistance": 500.0,
-      "seed": 1,
+      "seed": 0,
       "castShadows": false,
-      "wind": 0.8100000023841858,
+      "wind": 1.0,
       "fade": 407.0,
       "meshMaterials": [
         "materials/landscape/scatter/Grass.mat"

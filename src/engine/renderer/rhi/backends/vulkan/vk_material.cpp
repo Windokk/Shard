@@ -91,7 +91,7 @@ namespace Shard::Engine::Rendering {
 
     uint32_t VKMaterial::GetDefaultTexture(const std::string& samplerName)
     {
-        if (StartsWith(samplerName, "albedo") || StartsWith(samplerName, "roughness") || StartsWith(samplerName, "metallic") || StartsWith(samplerName, "emissive") || StartsWith(samplerName, "ao") || StartsWith(samplerName, "opacity"))
+        if (StartsWith(samplerName, "albedo") || StartsWith(samplerName, "roughness") || StartsWith(samplerName, "metallic") || StartsWith(samplerName, "emissive") || StartsWith(samplerName, "ao") || StartsWith(samplerName, "opacity") || StartsWith(samplerName, "subsurface") || StartsWith(samplerName, "thickness"))
             return g_WhiteTexture ? g_WhiteTexture->GetHandle() : 0;
         if (StartsWith(samplerName, "normal"))
             return g_DefaultNormalTexture ? g_DefaultNormalTexture->GetHandle() : 0;

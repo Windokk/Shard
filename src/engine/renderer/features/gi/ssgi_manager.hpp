@@ -20,10 +20,14 @@ namespace Shard::Engine::Rendering {
 
     enum class SSGIQuality { Low, Medium, High, Ultra };
 
+    // What lights the part of the hemisphere the screen knows nothing about : the world's own GI (lightmaps and probe volumes, the sky where the scene has none), or the sky alone.
+    enum class SSGIFallback { World, Sky };
+
     // The "ssgi" model's settings (GIProvider::GetSettings / SetSettings, stored as settings.gi.settings of the world).
     struct SSGISettings
     {
         SSGIQuality quality = SSGIQuality::High;
+        SSGIFallback fallback = SSGIFallback::World;
         float intensity = 1.0f;          // scales the light the screen gives to a surface
         float maxDistance = 20.0f;       // metres : a ray that finds nothing before is a miss, the sky lights it
         float thickness = 0.5f;          // metres : the depth of a surface, for the march to go behind it or not
@@ -40,6 +44,7 @@ namespace Shard::Engine::Rendering {
     };
 
     const char* SSGIQualityName(SSGIQuality quality);
+    const char* SSGIFallbackName(SSGIFallback fallback);
 
     // Screen-space GI (docs/design/realtime-gi-roadmap.md, phase 2). Before the forward pass, from this frame's prepass depth and normals and the previous frame's colour :
     // one cosine ray per texel (a fraction of the screen's pixels) marched in the Hi-Z, temporal accumulation, a-trous filter, bilateral upsample to a full-resolution texture of

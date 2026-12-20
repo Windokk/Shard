@@ -8,16 +8,19 @@
             "normalMap": "textures/dragon_normal.png"
         },
         {
-            "metallic": 0.10000000149011612
+            "metallic": 0.699999988079071
         },
         {
-            "roughness": 0.10000000149011612
+            "roughness": 1.4500000476837158
         },
         {
             "useEnvReflections": true
         },
         {
             "albedo": "textures/generic/green.png"
+        },
+        {
+            "opacity": 1.0
         }
     ]
 }

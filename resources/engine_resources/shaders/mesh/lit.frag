@@ -30,6 +30,7 @@ layout(location = 1) out vec4 gNormals;
 layout(location = 2) out vec4 gMaterial;
 layout(location = 3) out vec4 gBaked;
 layout(location = 4) out vec4 gExtra;
+layout(location = 5) out vec4 gSubsurface;
 #else
 out vec4 fragColor;
 #endif
@@ -143,6 +144,7 @@ layout(binding = 1) uniform GBUFFER_SAMPLER gNormalsTex;
 layout(binding = 2) uniform GBUFFER_SAMPLER gMaterialTex;
 layout(binding = 3) uniform GBUFFER_SAMPLER gBakedTex;
 layout(binding = 15) uniform GBUFFER_SAMPLER gExtraTex;
+layout(binding = 36) uniform GBUFFER_SAMPLER gSubsurfaceTex;
 #ifdef SHARD_GBUFFER_SPLIT
 // 1 where the samples of the pixel do not all show the same surface.
 layout(binding = 11) uniform sampler2D gEdgeMaskTex;
@@ -166,11 +168,20 @@ uniform float foliageNormal;
 uniform float foliageGradient;      // 0..1 : the root of a blade darker and richer, its tip lighter and yellower
 uniform float foliageRootShade;     // 0..1 : how dark the foot of a blade is, in place of the occlusion the screen-space pass no longer gives it
 uniform float foliageGroundBlend;   // 0..1 : how much the foot of a blade takes the colour of the ground
+// @group Subsurface
+uniform float subsurface;           // 0..1 : how much of the diffuse light scatters inside the surface
+uniform vec3 subsurfaceColor;       // The colour the light takes in the surface (skin : red goes furthest)
+uniform float subsurfaceRadius;     // Meters : how far the light spreads, and the unit of thickness for the light that comes through
+uniform float thickness;            // Meters : thickness of the part where the thickness map is 1 (also read by the glass)
+// Units 34 and 35 : 16-19 and 30-31 belong to the tiled surfaces, 20-22 to the landscape and the impostors.
+layout(binding = 34) uniform sampler2D subsurfaceMap;   // rgb tints the scattering, alpha weights it
+layout(binding = 35) uniform sampler2D thicknessMap;    // Red scales the thickness
+// @group Transmission
 uniform float transmission;
 uniform float ior;
-uniform float thickness;
 uniform vec3 attenuationColor;
 uniform float attenuationDistance;
+// @group
 uniform uvec2 transmissionHandle;
 uniform mat4 transmissionViewProjection;
 uniform float transmissionMaxLod;
@@ -260,8 +271,64 @@ float materialAO = 1.0;
 float coatAmount = 0.0;
 bool foliageCheap = false;         // swaying instances (grass) : no specular from the environment, reflection probes or SSR
 float translucencyAmount = 0.0;     // thin leaves : the share of the light on the back that comes through
+float sssAmount = 0.0;              // subsurface scattering : 0 for a surface that does not scatter
+vec3 sssTint = vec3(1.0);           // its colour, brightest channel 1
+vec3 sssWrap = vec3(0.0);           // per channel, how far past the terminator the diffuse light reaches
+float sssLightVisibility = 1.0;     // the shadow of the light being summed, looked up from the other side of the surface when the light is behind it (what comes through a thin surface : subsurface and translucency)
+float sssRadius = 0.01;             // meters, the unit of the thickness the shadow map measures
+float sssShadowThickness = 0.0;     // meters between the first occluder the light meets and this point, 0 where the light reaches it
+float sssDepth = 0.0;               // thickness over radius : the optical depth the light crosses to come out of the back
 float coatRoughness = 0.1;
 vec3 coatN;
+
+// G-buffer : rgb is the amount times the tint (the amount is its brightest channel), a is the optical depth over 8.
+vec4 EncodeSubsurface() {
+    return vec4(sssAmount * sssTint, clamp(sssDepth / 8.0, 0.0, 1.0));
+}
+
+// 6 bits next to the two flags of the G-buffer's albedo alpha : 1 mm to 1 m on a log scale.
+float EncodeSubsurfaceRadius() {
+    return sssAmount > 0.0 ? clamp(floor(log2(sssRadius / 0.001) * 6.3 + 0.5), 0.0, 63.0) : 0.0;
+}
+
+float DecodeSubsurfaceRadius(int code) {
+    return 0.001 * exp2(float(code) / 6.3);
+}
+
+void DecodeSubsurface(vec4 encoded) {
+    sssAmount = max(encoded.r, max(encoded.g, encoded.b));
+    if (sssAmount <= 0.002) {
+        sssAmount = 0.0;
+        return;
+    }
+    sssTint = encoded.rgb / sssAmount;
+    sssWrap = 0.5 * encoded.rgb;
+    sssDepth = encoded.a * 8.0;
+}
+
+#ifndef SHARD_DEFERRED_LIGHTING
+void SetupSubsurface(vec2 uv) {
+    sssAmount = 0.0;
+    sssWrap = vec3(0.0);
+    sssDepth = 0.0;
+    if (subsurface <= 0.0)
+        return;
+
+    vec4 map = texture(subsurfaceMap, uv);
+    float radius = max(subsurfaceRadius, 1e-4);
+    // A radius under a centimeter spreads the light too little to show, so it weighs less.
+    float amount = clamp(subsurface, 0.0, 1.0) * map.a * (1.0 - exp(-radius * 100.0));
+    if (amount <= 0.002)
+        return;
+
+    vec3 c = max(subsurfaceColor * map.rgb, vec3(1e-3));
+    sssTint = c / max(max(c.r, c.g), c.b);
+    sssAmount = amount;
+    sssRadius = radius;
+    sssWrap = 0.5 * amount * sssTint;
+    sssDepth = clamp(thickness * texture(thicknessMap, uv).r / radius, 0.0, 8.0);
+}
+#endif
 
 float CoatFresnel(float cosTheta) {
     return 0.04 + 0.96 * pow(1.0 - clamp(cosTheta, 0.0, 1.0), 5.0);
@@ -309,7 +376,9 @@ vec3 OccludeDiffuse(vec3 ambient, vec3 albedoColor, bool screenSpace) {
     vec3 a = 2.0404 * albedoColor - 0.3324;
     vec3 b = -4.7951 * albedoColor + 0.6417;
     vec3 c = 2.7552 * albedoColor + 0.6903;
-    return ambient * max(vec3(ao), ((ao * a + b) * ao + c) * ao);
+    vec3 occluded = max(vec3(ao), ((ao * a + b) * ao + c) * ao);
+    // The light that scatters inside the surface comes back out of the crevices.
+    return ambient * mix(occluded, vec3(1.0), clamp(sssWrap * 1.5, 0.0, 1.0));
 }
 
 uniform bool ssrEnabled;
@@ -372,6 +441,8 @@ uniform bool ssgi_enabled;
 uniform uvec2 ssgiHandle;
 uniform uvec2 ssgiSkyHandle;
 uniform float ssgiIntensity;
+uniform float ssgiFeedback;     // 0..1 : how much of the indirect diffuse of a surface the rays of the screen-space GI may read back from it
+uniform bool ssgi_worldFallback;
 uniform uvec2 lightmapHandle;
 uniform vec4 lightmapScaleOffset;
 uniform bool lightmapTiled;
@@ -590,6 +661,46 @@ float ShadowCalculationPoint(int index,vec3 lightPos,vec3 fragPos,float farPlane
     shadow /= float(samples);
 
     return 1.0 - shadow;
+}
+
+// How far the light travels inside what shadows the point, in meters : the distance between the first surface the light meets and the point, one tap of the shadow map.
+float ShadowThicknessDir(int cascade, mat4 lightSpaceMatrix, vec3 pos) {
+    mat3 M = mat3(lightSpaceMatrix);
+    float scaleX = length(vec3(M[0][0], M[1][0], M[2][0]));
+    float scaleZ = length(vec3(M[0][2], M[1][2], M[2][2]));
+    vec2 mapSize = vec2(textureSize(dirShadowMapArray, 0).xy);
+    float texelWorld = 2.0 / (scaleX * mapSize.x);
+
+    vec4 fragLS = lightSpaceMatrix * vec4(pos, 1.0);
+    vec3 proj = fragLS.xyz / fragLS.w;
+    proj.xy = proj.xy * 0.5 + 0.5;
+    if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0)
+        return 0.0;
+
+    float closest = texture(dirShadowMapArray, vec3(proj.xy, float(cascade))).r;
+    return max((proj.z - closest) / max(scaleZ, 1e-6) - 2.0 * texelWorld, 0.0);
+}
+
+float ShadowThicknessSpot(int slot, mat4 lightSpaceMatrix, vec3 lightPos, vec3 pos) {
+    vec4 fragLS = lightSpaceMatrix * vec4(pos, 1.0);
+    vec3 proj = fragLS.xyz / fragLS.w;
+    proj.xy = proj.xy * 0.5 + 0.5;
+    if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0 || proj.z < 0.0)
+        return 0.0;
+
+    float closest = texture(spotShadowMapArray, vec3(proj.xy, float(slot))).r;
+    if (closest >= proj.z)
+        return 0.0;
+    vec4 occluder = inverse(lightSpaceMatrix) * vec4(proj.xy * 2.0 - 1.0, closest, 1.0);
+    return max(length(occluder.xyz / occluder.w - pos) - 0.01 * length(pos - lightPos), 0.0);
+}
+
+float ShadowThicknessPoint(int index, vec3 lightPos, vec3 pos, float farPlane) {
+    vec3 toPos = pos - lightPos;
+    float dist = length(toPos);
+    float closest = texture(pointShadowMapArray, vec4(toPos, float(index))).r * farPlane;
+    float texelWorld = 2.0 * dist / float(textureSize(pointShadowMapArray, 0).x);
+    return max(dist - closest - 2.0 * texelWorld - pointShadowDepthBias, 0.0);
 }
 
 vec3 IBL_Diffuse(vec3 N, vec3 albedo, float metallic) {
@@ -859,6 +970,27 @@ vec3 ComputeLightDisney(Light light, vec3 L, vec3 V, vec3 N, vec3 baseColor, flo
 
     vec3 reflected = (diffuse + specular) * NdotL;
 
+    vec3 wrapLight = vec3(0.0);
+    vec3 transLight = vec3(0.0);
+    if (sssAmount > 0.0) {
+        // Diffusion : the light wraps past the terminator, the further for the channels that scatter the furthest (Filament's wrapped diffuse, normalised).
+        vec3 wrapped = clamp((vec3(dot(Nn, Ln)) + sssWrap) / ((1.0 + sssWrap) * (1.0 + sssWrap)), 0.0, 1.0);
+        // Past the terminator the shadow map only holds the object's own back : the wrapped light ignores it, up to where the surface faces the light.
+        float relief = 1.0 - smoothstep(0.0, max(max(sssWrap.r, max(sssWrap.g, sssWrap.b)), 1e-3), dot(Nn, Ln));
+        wrapLight = diffuse * (wrapped - vec3(NdotL)) * (relief * (1.0 - visibility));
+        reflected += diffuse * (wrapped - vec3(NdotL));
+
+        // Light that comes through : tinted by the depth it crossed, the larger of the thickness the material says and the one the shadow map measures.
+        if (sssDepth > 0.0 || sssShadowThickness > 0.0) {
+            float through = max(dot(-Nn, Ln), 0.0);
+            float lobe = 0.5 + 0.5 * pow(max(dot(Vn, -Ln), 0.0), 3.0);
+            float depth = max(sssDepth, sssShadowThickness / max(sssRadius, 1e-4));
+            vec3 passed = exp(-depth * (vec3(0.1) - log(max(sssTint, vec3(0.01)))));
+            float gate = sssShadowThickness > 0.0 ? 1.0 : sssLightVisibility;
+            transLight += baseColor / PI * passed * (sssAmount * through * lobe * diffuseShare * gate);
+        }
+    }
+
     if (coatAmount > 0.0) {
         float coatNdotL = max(dot(coatN, Ln), 0.0);
         float coatNdotV = max(dot(coatN, Vn), 1e-4);
@@ -869,13 +1001,13 @@ vec3 ComputeLightDisney(Light light, vec3 L, vec3 V, vec3 N, vec3 baseColor, flo
     }
 
     if (translucencyAmount > 0.0) {
-        // light from behind a thin surface, brighter when looking into it
+        // light from behind a thin surface, brighter when looking into it. Its own visibility : the one of the front is 0 for a light behind.
         float through = max(dot(-Nn, Ln), 0.0);
         float lobe = 0.6 + 0.4 * pow(max(dot(Vn, -Ln), 0.0), 4.0);
-        reflected += baseColor / PI * (translucencyAmount * through * lobe);
+        transLight += baseColor / PI * (translucencyAmount * through * lobe * sssLightVisibility);
     }
 
-    vec3 Lo = reflected * light.color.xyz * light.intensity * visibility * attenuation;
+    vec3 Lo = (reflected * visibility + wrapLight + transLight) * light.color.xyz * light.intensity * attenuation;
 
     return Lo;
 }
@@ -974,10 +1106,17 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
         vec3 L = -normalize(l.direction.xyz);
         float visibility = 1.0;
+        sssLightVisibility = 1.0;
+        sssShadowThickness = 0.0;
 
         if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0) {
             int cascadeIdx = selectCascade(l.shadowIndex);
             visibility = ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, normalize(N), l.sourceSize);
+            sssLightVisibility = visibility;
+            if ((sssDepth > 0.0 || translucencyAmount > 0.0) && dot(normalize(N), L) < 0.0)
+                sssLightVisibility = mix(1.0, ShadowCalculationDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], L, worldPos, -normalize(N), l.sourceSize), shadowWeight);
+            if (sssAmount > 0.0 && dot(normalize(N), L) < 0.0)
+                sssShadowThickness = ShadowThicknessDir(cascadeIdx, dirLightSpaceMatrices[cascadeIdx], worldPos) * shadowWeight;
             visibility = mix(1.0, min(visibility, ContactVisibility(L)), shadowWeight);
         }
 
@@ -998,6 +1137,8 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
         float visibility = 1.0;
         float attenuation = 1.0;
         vec3 L = vec3(0.0);
+        sssLightVisibility = 1.0;
+        sssShadowThickness = 0.0;
 
         if (l.type >= LIGHT_TYPE_RECT) {
             if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0)
@@ -1022,6 +1163,11 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0){
                 visibility = mix(1.0, ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], worldNormal), shadowWeight);
+                sssLightVisibility = visibility;
+                if ((sssDepth > 0.0 || translucencyAmount > 0.0) && dot(worldNormal, L) < 0.0)
+                    sssLightVisibility = mix(1.0, ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], -worldNormal), shadowWeight);
+                if (sssAmount > 0.0 && dot(worldNormal, L) < 0.0)
+                    sssShadowThickness = ShadowThicknessPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex]) * shadowWeight;
             }
         }
         else if (l.type == 2) {
@@ -1042,6 +1188,11 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
             if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0) {
                 visibility = mix(1.0, ShadowCalculationSpot(l.shadowIndex, L, spotLightSpaceMatrices[l.shadowIndex], worldNormal), shadowWeight);
+                sssLightVisibility = visibility;
+                if ((sssDepth > 0.0 || translucencyAmount > 0.0) && dot(worldNormal, L) < 0.0)
+                    sssLightVisibility = mix(1.0, ShadowCalculationSpot(l.shadowIndex, L, spotLightSpaceMatrices[l.shadowIndex], -worldNormal), shadowWeight);
+                if (sssAmount > 0.0 && dot(worldNormal, L) < 0.0)
+                    sssShadowThickness = ShadowThicknessSpot(l.shadowIndex, spotLightSpaceMatrices[l.shadowIndex], l.position.xyz, worldPos) * shadowWeight;
             }
         }
 
@@ -1088,6 +1239,7 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
     ambientDiffuse += baseColor.rgb * ambientColor;
     ambientDiffuse *= diffuseShare;
+    vec3 ambientConstant = baseColor.rgb * ambientColor * diffuseShare;
 
     if (viewMode == 7) {
         return vec4(ambientDiffuse + specularIBL, 1.0);
@@ -1132,6 +1284,16 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
     vec3 lighting = result + ambientDiffuse + specularIBL + emission;
     float outAlpha = baseColor.a;
+#ifdef SHARD_DEFERRED_LIGHTING
+    // The alpha of the lit colour is the part of it a ray of the screen-space GI may take as the light of this surface : what is not specular and not the flat ambient colour.
+    // Only the colour pyramid reads it (opaque surfaces have no use for their alpha).
+    {
+        const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
+        float total = dot(lighting, kLuma);
+        float indirect = dot(max(ambientDiffuse - ambientConstant, vec3(0.0)), kLuma);
+        outAlpha = total > 1e-4 ? clamp((total - dot(specularIBL, kLuma) - dot(ambientConstant, kLuma) - (1.0 - ssgiFeedback) * indirect) / total, 0.0, 1.0) : 1.0;
+    }
+#endif
 #ifndef SHARD_DEFERRED_LIGHTING
     if (transmissionAmount > 0.0) {
         if (transmissionHandle != uvec2(0)) {
@@ -1181,6 +1343,7 @@ vec4 ShadeGrass(vec4 baseColor, vec3 n, vec3 V, float roughnessValue) {
             // a NaN from the shadow sampling must not reach the pixel : the full shading hides it behind a min() with the contact shadow
             visibility = mix(1.0, sunVisibility >= 0.0 ? min(sunVisibility, 1.0) : 1.0, shadowWeight);
         }
+        sssLightVisibility = visibility * TerminatorSoften(N, L);
         result += ComputeLightDisney(l, L, V, n, baseColor.rgb, roughnessValue, 0.0, visibility * TerminatorSoften(N, L), 1.0);
     }
 
@@ -1203,6 +1366,7 @@ vec4 ShadeGrass(vec4 baseColor, vec3 n, vec3 V, float roughnessValue) {
                 visibility = mix(1.0, ShadowCalculationSpot(l.shadowIndex, L, spotLightSpaceMatrices[l.shadowIndex], n), shadowWeight);
         } else if (shadowWeight > 0.0 && l.castShadow == 1 && l.shadowIndex >= 0)
             visibility = mix(1.0, ShadowCalculationPoint(l.shadowIndex, l.position.xyz, worldPos, pointLightFarPlanes[l.shadowIndex], n), shadowWeight);
+        sssLightVisibility = visibility * TerminatorSoften(N, L);
         result += ComputeLightDisney(l, L, V, n, baseColor.rgb, roughnessValue, 0.0, visibility * TerminatorSoften(N, L), attenuation);
     }
 
@@ -1280,8 +1444,11 @@ void main() {
     coatAmount = extra.g;
     coatRoughness = extra.b;
     translucencyAmount = extra.a;
+    DecodeSubsurface(GBUFFER_FETCH(gSubsurfaceTex, pixel));
 
-    int flags = int(albedoRaw.a * 3.0 + 0.5);
+    int flags = int(albedoRaw.a * 255.0 + 0.5);
+    sssRadius = DecodeSubsurfaceRadius(flags >> 2);
+    flags &= 3;
     useEnvReflections = (flags & 2) != 0;
 
     vec3 worldNormal = OctDecode(normals.xy);
@@ -1417,12 +1584,14 @@ void main() {
     coatAmount = clamp(clearcoat, 0.0, 1.0);
     coatRoughness = clamp(clearcoatRoughness, 0.045, 1.0);
     translucencyAmount = clamp(translucency, 0.0, 1.0);
+    SetupSubsurface(texCoord);
     transmissionAmount = clamp(transmission, 0.0, 1.0);
     diffuseShare = 1.0 - transmissionAmount;
 
 #ifdef SHARD_GBUFFER
     gExtra = vec4(materialAO, coatAmount, coatRoughness, translucencyAmount);
-    gAlbedo = vec4(baseColor.rgb, ((hasLightmap ? 1.0 : 0.0) + (useEnvReflections ? 2.0 : 0.0)) / 3.0);
+    gSubsurface = EncodeSubsurface();
+    gAlbedo = vec4(baseColor.rgb, ((hasLightmap ? 1.0 : 0.0) + (useEnvReflections ? 2.0 : 0.0) + 4.0 * EncodeSubsurfaceRadius()) / 255.0);
     gNormals = vec4(OctEncode(worldNormal), OctEncode(N));
     gMaterial = vec4(emission, metallicValue);
     gBaked = vec4(bakedIrradiance, roughnessValue);

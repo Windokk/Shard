@@ -358,6 +358,9 @@ def write_commands(path, out, args, views, render_reference):
     lines = ["0 timescale 0"]
     if args.pipeline:
         lines.append(f"0 render.pipeline {args.pipeline}")
+    # TAA keeps a history of about ten frames : a term captured a few frames after `all` would still hold a ghost of the whole picture
+    if not any(command.split()[:1] == ["render.taa"] for command in args.command):
+        lines.append("0 render.taa off")
     for command in args.command:
         lines.append(f"0 {command}")
 

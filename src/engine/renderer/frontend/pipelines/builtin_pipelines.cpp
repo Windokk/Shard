@@ -6,6 +6,7 @@
 #include "engine/core/config/cvar.hpp"
 #include "engine/core/diagnostics/logger.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
+#include "engine/renderer/features/lighting/subsurface_blur_manager.hpp"
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/rhi/renderer_api.hpp"
 #include "engine/renderer/rhi/resources/framebuffer/framebuffer.hpp"
@@ -58,7 +59,7 @@ namespace Shard::Engine::Rendering {
                 {
                     const glm::ivec2 size = renderer.GetViewportSize();
 
-                    // RGBA8 albedo + 3x RGBA16F: octahedral normals (shading, geometric), emission+metallic, baked light+roughness.
+                    // RGBA8 albedo + 3x RGBA16F: octahedral normals (shading, geometric), emission+metallic, baked light+roughness, then RGBA8 occlusion/clear coat/translucency and RGBA8 subsurface scattering.
                     FramebufferSpecifications specs;
                     specs.width = size.x;
                     specs.height = size.y;
@@ -82,7 +83,7 @@ namespace Shard::Engine::Rendering {
                     };
 
                     specs.colorSpecs = nearest(TextureInternalFormat::RGBA8);
-                    specs.extraColorSpecs = {nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA8)};
+                    specs.extraColorSpecs = {nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA16F), nearest(TextureInternalFormat::RGBA8), nearest(TextureInternalFormat::RGBA8)};
                     specs.depthSpecs.internalFormat = TextureInternalFormat::Depth32F;
 
                     m_GBuffer = Framebuffer::Create(specs);
@@ -185,12 +186,18 @@ namespace Shard::Engine::Rendering {
 
                     ConfigureForwardPass(renderer, false, false);
 
+                    if (renderer.GetSubsurfaceBlur())
+                        renderer.GetSubsurfaceBlur()->SetSource(m_GBuffer, m_Multisampled);
+
                     SubmitLightingCommand(renderer);
                 }
 
                 void Deactivate(Renderer& renderer) override
                 {
                     ConfigureForwardPass(renderer, true, true);
+
+                    if (renderer.GetSubsurfaceBlur())
+                        renderer.GetSubsurfaceBlur()->SetSource(nullptr, false);
 
                     for (const char* name : {kWireOverlayPass, kLightingEdgePass, kLightingPass, kEdgeMaskPass, kGBufferPass})
                         if (renderer.HasRenderPass(name))
@@ -235,6 +242,7 @@ namespace Shard::Engine::Rendering {
                         target->customSamplers["gMaterialTex"] = m_GBuffer->GetColorAttachmentAt(2);
                         target->customSamplers["gBakedTex"] = m_GBuffer->GetColorAttachmentAt(3);
                         target->customSamplers["gExtraTex"] = m_GBuffer->GetColorAttachmentAt(4);
+                        target->customSamplers["gSubsurfaceTex"] = m_GBuffer->GetColorAttachmentAt(5);
                         target->customSamplers["gDepthTex"] = m_GBuffer->GetDepthAttachment();
                     };
 

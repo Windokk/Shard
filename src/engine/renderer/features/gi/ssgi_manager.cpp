@@ -5,6 +5,7 @@
 
 #include <glm/gtc/matrix_inverse.hpp>
 
+#include "engine/core/config/cvar.hpp"
 #include "engine/core/diagnostics/logger.hpp"
 #include "engine/renderer/features/gi/gi_provider.hpp"
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
@@ -22,6 +23,9 @@
 namespace Shard::Engine::Rendering {
 
     namespace {
+
+        Core::CVar<bool> cvSsgiDiffuseSource("render.ssgi.diffuse_source", true,
+            "SSGI : the rays read the diffuse part of the lit colour they hit (deferred : the specular and the flat ambient colour are left out), not the whole colour");
 
         // Texture units the SSGI shaders declare
         constexpr uint32_t kUnitSource = 49;
@@ -137,6 +141,11 @@ namespace Shard::Engine::Rendering {
         return "high";
     }
 
+    const char* SSGIFallbackName(SSGIFallback fallback)
+    {
+        return fallback == SSGIFallback::World ? "world" : "sky";
+    }
+
     SSGISettings SSGISettings::FromJson(const nlohmann::json& json)
     {
         SSGISettings settings;
@@ -150,6 +159,16 @@ namespace Shard::Engine::Rendering {
             {
                 if (name == SSGIQualityName(quality))
                     settings.quality = quality;
+            }
+        }
+
+        if (auto it = json.find("fallback"); it != json.end() && it->is_string())
+        {
+            const std::string name = it->get<std::string>();
+            for (SSGIFallback fallback : {SSGIFallback::World, SSGIFallback::Sky})
+            {
+                if (name == SSGIFallbackName(fallback))
+                    settings.fallback = fallback;
             }
         }
 
@@ -172,6 +191,7 @@ namespace Shard::Engine::Rendering {
     {
         return nlohmann::json{
             {"quality", SSGIQualityName(quality)},
+            {"fallback", SSGIFallbackName(fallback)},
             {"intensity", intensity},
             {"maxDistance", maxDistance},
             {"thickness", thickness},
@@ -191,6 +211,14 @@ namespace Shard::Engine::Rendering {
         quality.defaultValue = SSGIQualityName(defaults.quality);
         quality.options = {"low", "medium", "high", "ultra"};
         list.push_back(quality);
+
+        GISettingDesc fallback;
+        fallback.key = "fallback";
+        fallback.label = "Off-screen light";
+        fallback.type = GISettingDesc::Type::Enum;
+        fallback.defaultValue = SSGIFallbackName(defaults.fallback);
+        fallback.options = {"world", "sky"};
+        list.push_back(fallback);
 
         const auto slider = [&list](const char* key, const char* label, float value, double lo, double hi)
         {
@@ -416,6 +444,7 @@ namespace Shard::Engine::Rendering {
             m_TraceShader->SetFloat("uMaxDistance", m_Settings.maxDistance);
             m_TraceShader->SetFloat("uThickness", m_Settings.thickness);
             m_TraceShader->SetFloat("uNear", std::max(camera.nearPlane, 0.001f));
+            m_TraceShader->SetBool("uDiffuseSource", cvSsgiDiffuseSource.Get());
             m_TraceShader->SetFloat("uColorLod", std::min(m_Settings.ColorLod(), static_cast<float>(colorPyramid.levels - 1)));
             m_TraceShader->SetInt("uFrame", static_cast<int>(m_Frame));
             Dispatch(m_TracePipeline, m_TraceWidth, m_TraceHeight);

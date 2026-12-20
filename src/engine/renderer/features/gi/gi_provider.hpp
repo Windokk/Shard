@@ -93,6 +93,7 @@ namespace Shard::Engine::Rendering {
         uint64_t ssgiHandle = 0;            // ssgiHandle
         uint64_t ssgiSkyHandle = 0;         // ssgiSkyHandle : the share of the rays that ended in the sky the screen shows
         float ssgiIntensity = 1.0f;         // ssgiIntensity
+        bool ssgiWorldFallback = false;     // ssgi_worldFallback : what the screen does not know comes from the lightmaps / probes instead of the sky
     };
 
     // Sets the GI uniforms of `shader` and binds the probe state buffers. Same effect as the ddgi_* block scene_binding.cpp had.

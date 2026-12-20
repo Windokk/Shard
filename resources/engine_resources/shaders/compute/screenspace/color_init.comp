@@ -15,10 +15,12 @@ void main()
     if (p.x >= uSize.x || p.y >= uSize.y)
         return;
 
-    vec3 c = texelFetch(uScene, p, 0).rgb;
+    vec4 scene = texelFetch(uScene, p, 0);
+    vec3 c = scene.rgb;
     if (any(isnan(c)) || any(isinf(c)))
         c = vec3(0.0);
     c = clamp(c, vec3(0.0), vec3(60000.0));
 
-    imageStore(uPyramid0, p, vec4(c, 1.0));
+    // The alpha is the share of the colour that is diffuse light (lit.frag, deferred) : 1 where nothing wrote it.
+    imageStore(uPyramid0, p, vec4(c, clamp(scene.a, 0.0, 1.0)));
 }

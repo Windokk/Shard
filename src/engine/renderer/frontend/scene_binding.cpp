@@ -37,6 +37,9 @@ namespace Shard::Engine::Rendering{
         shader->SetFloat("clearcoat", 0.0f);
         shader->SetFloat("clearcoatRoughness", 0.1f);
         shader->SetFloat("translucency", 0.0f);
+        shader->SetFloat("subsurface", 0.0f);
+        shader->SetVec3("subsurfaceColor", glm::vec3(1.0f, 0.4f, 0.25f));
+        shader->SetFloat("subsurfaceRadius", 0.01f);
         shader->SetFloat("instanceVariation", 0.0f);
         shader->SetFloat("foliageNormal", 0.0f);
         shader->SetFloat("foliageGradient", 0.0f);

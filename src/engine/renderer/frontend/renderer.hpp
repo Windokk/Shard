@@ -40,6 +40,7 @@ namespace Shard::Engine::Rendering {
     class VelocityManager;
     class TaaManager;
     class FogManager;
+    class SubsurfaceBlurManager;
     class TransmissionManager;
     class ScreenSpaceService;
     class SSGIManager;
@@ -158,6 +159,7 @@ bool GetCurrentView(RenderView& out) override;
             std::string GetActiveRenderPipelineName() const { std::lock_guard<std::mutex> lock(m_PipelineSelectMutex); return m_ActivePipelineName; }
 
             void AddRenderFeature(const std::shared_ptr<RenderFeature>& feature);
+            SubsurfaceBlurManager* GetSubsurfaceBlur() const { return m_SubsurfaceBlur.get(); }
             void RemoveRenderFeature(const std::shared_ptr<RenderFeature>& feature);
             std::vector<std::string> GetRenderFeatureNames() const;
             void OnPipelineTypeRemoved(const std::string& type);
@@ -386,6 +388,7 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<VelocityManager> m_VelocityManager;
             std::shared_ptr<TaaManager> m_TaaManager;
             std::shared_ptr<FogManager> m_FogManager;
+            std::shared_ptr<SubsurfaceBlurManager> m_SubsurfaceBlur;
             std::shared_ptr<TransmissionManager> m_TransmissionManager;
             std::atomic<bool> m_TaaEnabled{false};
             std::shared_ptr<LightCullingManager> m_LightCullingManager;

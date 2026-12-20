@@ -114,6 +114,58 @@ Validation (Sponza, 640x360 unless noted, RTX 5060, Debug build):
 
 Left, in order of what hurts most: (1) the double counting of the ambient colour and the specular in what the rays read, (2) off-screen rays are lit by the sky instead of staying unknown, which leaks light into closed rooms, (3) no velocity reprojection, (4) no Cornell comparison, (5) `GIStats::gpuMs` is not filled (use `gi.timings`), (6) the model has no editor-side debug view.
 
+## Phase 2b: world fallback for SSGI (2026-12-19)
+
+Surveyed implementations (HDRP, Lumen, UE4 SSGI, Godot SSIL, Brixelizer GI): none repairs the screen's blind spots by guessing, they all ask another source (probes, sky, a world representation). None documents removing the specular or the ambient from the colour the rays read, so the double counting is an accepted approximation.
+
+Implemented: the `fallback` setting of the ssgi model (`world` | `sky`, default `world`). With `world`, the provider also binds the probe volumes and keeps the lightmaps and the live probe tracing on (`GIUsage{true, true}`), and `gi.glsl` blends the screen's light with `GI_EvaluateWorld` (the old non-SSGI path, now a function) by the share of rays that found something. Where the world has no lightmap or volume it keeps the sky behaviour. `ssgi_worldFallback` is the new uniform. `sky` mode is unchanged (39.1 % against 39.0 % before).
+
+Measurement (Linux, RTX 4090, Release, no plugins, Sponza, 4 views, 128 spp, 4 bounces, error against the path tracer):
+
+| Model | `indirectIntensity` 10 (the world as shipped) | gain 1 |
+|---|---|---|
+| `ssgi`, fallback `world` | 203 % | **22.4 %** (indirect diffuse 45.8 %) |
+| `ddgi` | 231 % | 23.1 % (indirect diffuse 47.5 %) |
+| `ssgi`, fallback `sky` | 39 % | 39 % (indirect diffuse 116.8 %) |
+| `off` | 71 % | |
+
+The 3.3 stops of excess with the shipped world are not a bug: `sponza.world` sets `indirectIntensity` to 10 on the probe volume (and 7 on the lightmaps), log2(10) = 3.3, an art-direction gain the path tracer does not have. The measurements at gain 1 come from a scratch project with the gain at 1 and the probes re-baked. The fallback follows the world's gain, like the `auto` model does. The gallery view stays far off for every model (about 104 % for `world`): not specific to SSGI.
+
+Scratch projects for the harness must be a real copy of `resources/` (`cp -r`, 2.8 GB) : with symlinked resources the world loses its skybox and `probes.bake` finds no meshes ("the world has no geometry to trace against").
+
+### The gallery view (2026-12-19)
+
+With the gain at 1 the gallery view stays the worst one (about 104-127 % error for every model, `ddgi` included). Findings:
+
+- The picture is almost entirely in shadow: the sun only lights the curtains. The `direct` term is tiny in absolute terms (reference mean 0.0002, raster 0.0011, about 0.1 % of the sun) but it is 10 % of the light of the view, and the raster carries a faint copy of the whole scene there that the reference does not. Not found yet. Checked and ruled out: the shadow biases explain part of it (normalBias 2 / depthBias 0.75 / slope 1 to 0.1 / 0.05 / 0.2 take the `direct` error from 450 % to 283 %, the world's values are art direction, not changed), TAA ghosting does not (direct unchanged with TAA off), the lights (the world has a single sun), `TerminatorSoften`, translucency and the shadow function have no floor.
+- TAA does ghost the other terms: `compare_frames.py reference` now sends `render.taa off` (unless a `--command` sets it), because a term captured 9 to 36 frames after `all` held 39 % to 2 % of the whole picture. With TAA off the lantern bulbs show up in the raster `emission` term (values up to 376, a few pixels) while the path tracer has none: the emission error of the sky and gallery views is that, not the GI. Numbers measured before this change (39 %, 22 %...) had TAA on.
+- The probes give an orange cast in the shadowed corridor (curtain bounce spread by the volume), the reference is blue-grey.
+
+### The orange cast (2026-12-19)
+
+Measured on indirect_diffuse (mean colour x 1000, gain 1, TAA off), gallery view: reference (2.5, 1.43, 1.54), probes / `ssgi` world (3.5 to 3.8, 1.4 to 1.6, 1.2 to 1.35) : red about 1.5x, blue about 0.85x, green right. The foreground pillar (a face in shadow, blue-grey in the reference, (1.2, 1.2, 1.6)) comes out (6.6, 2.0, 1.1) : 5x too red.
+
+- Not the bounce feedback of the probes: with `indirectIntensity` 0 (first bounce only) the pillar is still (7.0, 1.8, 0.8). Not the sun: with the sun at 0 the probes are still 1.65x too red. Not the path tracer's bounce count: 4 or 16 bounces give the same reference. Not `ssgi`: `ddgi` alone gives the same cast. Not the ambient colour (0 in the world).
+- Probe resolution is a large part of the pillar. The example volume is 8x14x8 probes over 40x24x24 m (about 5 x 1.7 x 3 m apart), so a pillar thinner than a cell is crossed by the interpolation and by the probes' view of the sunlit curtains. With 20x14x12 probes (3360) the pillar goes from 7.0 to 3.5 red (reference 1.2), at 0.4x the probe-grid spacing. The world as shipped was not changed.
+- Left: a global red excess (about 1.5-1.9x in the atrium and the gallery, even with the denser grid) and a blue deficit, independent of the grid, the gain and the sun. It was not tracked to its source. Checked since: the sky the probes read (mip 0 of the prefiltered cube instead of mip 2, re-baked on the dense grid: red 4.8 -> 4.7, nothing), the albedo tint (raster and both tracers use the texture alone), the path tracer's firefly clamp (off in `raytrace.render`). The cast is spatial rather than a uniform saturation: on the red brick of the left corridor the raster is too weak in red (1.9 against 3.05) while on the pillar and the gallery it is too strong, which points at the probes spreading the colour (resolution, interpolation) more than at a wrong albedo or sky. Cornell box (scratch copy with a camera added, `raytrace.render` refuses a world without one; view `room=14 0 0 -0.8 0 0 40`, 256 spp, 8 bounces, `ddgi`): indirect diffuse error 24 %, mean colour reference (0.134, 0.140, 0.114) against raster (0.119, 0.135, 0.109), green wall (0.014, 0.089, 0.018) against (0.012, 0.080, 0.016), red wall (0.077, 0.007, 0.007) against (0.070, 0.006, 0.006). The colour bleeding is right and slightly weak (about -10 % on every channel), with no red excess. So the probe trace, convolve and sampling chain does not tint by itself: the Sponza cast comes from the scene (probe spacing against thin geometry, sun-lit curtains and floor seen by probes).
+- The bright points of the raster `emission` term are the `light_bulb.mat` lantern (emissive 1000, 200, 0). The reference shows none of them although `raytrace.render` does handle emission (`path_tracing.glsl`); why this bulb is missing there was not found.
+
+### Denser Sponza volume (2026-12-19)
+
+`example_project/resources/sponza.world`: probeCounts 8x14x8 -> 20x14x12 (3360 probes), re-baked at the shipped `indirectIntensity` 10 (`probes/sponza_ddgi_probes.probes`, 3.5 MB -> 13 MB). The 4-view error against the path tracer stays at 237 % (231 % before): the shipped gain of 10 (+3.3 stops) dominates every other error, so density alone does not show there. At gain 1 the dense grid gave 21.7 % on the indirect diffuse of the gallery and atrium views.
+
+Then `indirectIntensity` set to 1 on the Sponza volume and re-baked: 4-view error 237 % -> 55.8 % (`ddgi`), 54.6 % (`ssgi` world fallback); indirect diffuse 76.9 % / 72.7 %. The 4 views include the sky and gallery views, where direct (25 %) and emission (bulbs) weigh in, so this is not comparable with the 21.7 % of the two interior views.
+
+### Baked model (2026-12-19)
+
+`example_project/resources/lightmaps/` holds no lightmap file, so `gi.model baked` on `sponza.world` shows no baked indirect light there (98 % over the 4 views). A bake with the world's own settings (15 pages of 4096x4096, 128 texels per metre, 1024 samples) did not finish in 30 minutes on the RTX 4090.
+
+On the Cornell box (scratch copy with a camera, 256 samples, 64 texels per metre, 8 bounces, 171 s, view `room`): `baked` gives 3.7 % overall and 3.3 % on indirect diffuse, bias 0.00, at `indirectIntensity` 1. An earlier run showed black walls and a lit dragon only; that was a harness mistake, not an engine bug: a bake writes each model's lightmap page and `lightmapScaleOffset` into the world, and they only reach the file with `world.save` (script: `lightmaps.bake ...`, wait, `world.save`). With only the `lightmaps.data` key set, every model samples the default placement. The previous commit's shaders gave the same black result, which is consistent.
+
+Consequence for Sponza: the world's lightmap `indirectIntensity` is 7, the Cornell matches the path tracer at 1, so a Sponza bake at 7 would be about 2.8 stops too bright, like the probes were (gain 10).
+
+The lightmap `indirectIntensity` of `sponza.world` is now 1 (was 7); no Sponza bake was redone.
+
 ## Phase 3: radiance cascades (≈ 3-4 weeks for v1, v2 uncertain)
 
 - Screen v1: 2^n / 4^n direction cascades, growing intervals, top-down merge (visibility and borders are the hard part, plan a dedicated iteration). Reuses the phase 1 service.
@@ -158,3 +210,22 @@ All settled:
 - Vulkan fixed in phase 0: yes.
 - Image harness references: **outside the repo** (configurable local folder, e.g. an environment variable; the script generates / compares, nothing is versioned). Consequence: the harness must be able to regenerate references from a given commit, and CI cannot compare them without external storage (to handle if we want this test in CI).
 - Plugin ABI: **phase 4 only**. The `GIProvider` interface stays internal until then, free to evolve during phases 0-3 without touching `shard_abi.h`.
+
+## SSGI : diffuse source for the rays (2026-12-20)
+
+What the rays hit is read from the colour pyramid of the previous frame. In the deferred pipeline `lit.frag` now writes into the alpha of the lit colour the share of it that is diffuse light (the colour minus the sky / probe specular, the coat and the flat `ambientColor` term, by luminance) ; `color_init.comp` and `color_reduce.comp` carry it down the pyramid and `ssgi_trace.comp` multiplies the radiance of a hit by it. The pyramid's rgb is unchanged, so SSR reads the same reflections as before. Switch : console variable `render.ssgi.diffuse_source` (default on). Forward+ keeps the old behaviour (its opaque surfaces keep alpha 1), and the direct specular of the lights is still in the colour (it cannot be told apart from the direct diffuse after `ComputeLightDisney`).
+
+Measured (Sponza, the four views, 640x360, 128 spp, 4 bounces, `ssgi` with the `world` fallback, `compare_frames.py reference`): whole picture 27.5 % -> 26.9 %, indirect diffuse 91.0 % -> 86.6 %, bias +0.25 -> +0.24 stops (indirect diffuse +0.82 -> +0.78). Atrium 15.2 % -> 14.1 %, sky 42.6 % -> 41.9 %, gallery 21.9 % -> 21.6 %, camera 47.1 % -> 47.0 %. So the double counting was real but small here : the remaining error of the indirect diffuse (86 %, about 0.8 stops too bright) comes from something else (the feedback of the GI into the colour the rays read, the world fallback's blend, the brightness of the probes) and is the next thing to look at.
+
+### Feedback of the GI into the rays (2026-12-20)
+
+`render.ssgi.feedback` (0..1, default 1) is the share of a surface's indirect diffuse that the rays hitting it read back : 0 leaves only the direct light and the emission (one bounce), 1 reads the whole lit colour (the GI of the previous frame included, so more bounces). Same four views and settings as above, on a re-baked Sponza (probe gain 1 ; the example world has since been edited, so these absolute numbers are not those of the previous table) :
+
+| feedback | whole picture | indirect diffuse | bias of the indirect diffuse | share of the indirect diffuse that is too dark |
+|---|---|---|---|---|
+| 1 | 57.3 % | 64.5 % | +0.54 stop | 9.5 % |
+| 0.5 | 56.0 % | 55.6 % | +0.40 | 12.0 % |
+| 0 | 55.0 % | 50.9 % | +0.25 | 15.8 % |
+
+The feedback explains part of the excess, not all of it, and cutting it all makes the light too dark in places (it is what carries the second bounce).
+

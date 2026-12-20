@@ -20,7 +20,7 @@
             "metallic": 1.0
         },
         {
-            "roughness": 10.0
+            "roughness": 1.0
         },
         {
             "useEnvReflections": false

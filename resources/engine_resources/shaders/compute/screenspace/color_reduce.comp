@@ -23,17 +23,20 @@ void main()
     ivec2 base = p * 2;
     vec3 sum = vec3(0.0);
     float weightSum = 0.0;
+    float alphaSum = 0.0;
 
     for (int y = 0; y < 2; y++)
     {
         for (int x = 0; x < 2; x++)
         {
-            vec3 c = imageLoad(uSrc, min(base + ivec2(x, y), uSrcSize - 1)).rgb;
+            vec4 texel = imageLoad(uSrc, min(base + ivec2(x, y), uSrcSize - 1));
+            vec3 c = texel.rgb;
             float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
             sum += c * w;
+            alphaSum += texel.a * w;
             weightSum += w;
         }
     }
 
-    imageStore(uDst, p, vec4(sum / weightSum, 1.0));
+    imageStore(uDst, p, vec4(sum / weightSum, alphaSum / weightSum));
 }

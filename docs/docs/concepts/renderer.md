@@ -164,6 +164,8 @@ A `lit` material computes its opacity as albedo alpha × `opacityMask` (red chan
 
 The Material Editor shows these in its Opacity section. Every edit applies to the loaded material at once ; Save writes the file, Revert goes back to it.
 
+A shader groups its parameters for the Material Editor with a comment : `// @group Subsurface` before a uniform or a sampler opens a group, which holds every declaration up to the next `// @group` (alone, it closes the group). The editor shows each group as a collapsible section and as a submenu of *Add parameter*, and the comment at the end of a declaration is the tooltip of the parameter. The `lit` shader has the groups Subsurface and Transmission.
+
 Shadow maps read the mask too : a masked surface casts a shadow with the same holes.
 
 Limits : the SSAO prepass, the path tracer and the bakes do not read the mask. The `unlit` shader keeps its fixed 0.5 cutoff on its texture alpha.
@@ -174,10 +176,33 @@ Two parameters of the `lit` material (add them with *Add parameter*), both off a
 
 | Parameter | Default | |
 |---|---|---|
-| `translucency` | 0 | Thin surface : the share of the light that reaches its back and comes through, lighter when looking into the light. It works with every light, in the forward and the deferred path (the G-buffer's fourth extra channel carries it). Combine with `Double-sided` casters for the shadows. |
+| `translucency` | 0 | Thin surface : the share of the light that reaches its back and comes through, lighter when looking into the light. It works with every light, in the forward and the deferred path (the G-buffer's fourth extra channel carries it), also with a light strictly behind the surface : the shadow of that light is looked up from the far side, so a sheet does not shadow itself (a grass batch keeps its own shading). Combine with `Double-sided` casters for the shadows. |
 | `instanceVariation` | 0 | On an instance batch, each instance is a little lighter or darker and off in hue, from 0 (none) to 1. Ignored outside a batch, and by a shader that includes `lit.frag` with `SHARD_CUSTOM_SURFACE`. |
 
 The path tracer and the bakes read neither.
+
+## Subsurface scattering
+
+Skin, wax, jade, marble, ears and fingers in front of a light : the light that enters the surface scatters inside it and comes out somewhere else, softer and tinted. Six parameters of the `lit` material (add them with *Add parameter*), all off while `subsurface` is 0 :
+
+| Parameter | Default | |
+|---|---|---|
+| `subsurface` | 0 | From 0 to 1, how much of the diffuse light scatters. |
+| `subsurfaceColor` | `[1, 0.4, 0.25]` | The colour the light takes in the surface. Only the proportions between the channels count : the channel that stays high is the one that goes furthest (red for skin, green for jade). |
+| `subsurfaceRadius` | 0.01 | Meters : how far the light spreads. Under a centimeter the effect fades, because it would not show. It is also the unit of the thickness below. |
+| `thickness` | 0 | Meters, the thickness of the part where `thicknessMap` is 1. The light that reaches the back of a part comes out of the front tinted by the depth it crossed (the thickness over `subsurfaceRadius`). The depth is the larger of this thickness and the one the shadow map measures (below), so it can stay 0 on a closed mesh. The glass reads the same parameter. |
+| `subsurfaceMap` | white | Texture : the rgb multiplies `subsurfaceColor` (veins, lips), the alpha is a weight, so that skin scatters and the eyes, hair or clothes of the same material do not. |
+| `thicknessMap` | white | Texture : the red channel is the local thickness from 0 to 1, bake it from the mesh (ears, fingertips, nostrils thin, the skull thick). |
+
+What it does, with every directional, spot and point light, in the forward and the deferred path (the G-buffer's sixth target carries it, RGBA8 : the amount times the colour, and the optical depth) :
+
+- the diffuse light wraps past the terminator, the further for the channel that scatters the furthest, so that the shadow edge turns red instead of going black (near the terminator that part ignores the shadow map, which only holds the object's own back there, so a real occluder close to the terminator can leak a little) ;
+- the light that reaches the back of a part comes through, tinted, brighter when looking into the light. On a closed mesh (a hand, an ear) the distance it crosses is read from the light's shadow map, between the first surface it meets and the point you see, so the fingers glow and the thick wrist stays dark ;
+- the screen-space occlusion weighs less in the crevices, because the scattered light comes back out of them.
+
+In the deferred pipeline a screen-space blur finishes the job : after the lighting, the lit colour of the subsurface pixels goes through a separable Gaussian (two passes, before the fog and the anti-aliasing). Its width per channel is `subsurfaceRadius` times the tint of `subsurfaceColor` (red wider than blue for skin), converted to pixels at the depth of the pixel, and a neighbour only counts if it is a subsurface pixel at a close depth, so the light does not leak onto what is behind. The strength is the `subsurface` amount times the console variable `render.sss.blur` (0 off, 1 default). The blur works on the light : the lit colour is divided by the albedo before it is blurred and multiplied back after, so the texture stays sharp and the edges of an albedo detail do not take a colour fringe. The narrowest channel keeps at least 35 % of the width of the widest, for the same reason on a lit edge next to a shadow. The specular goes through the blur too and is softened a little ; the forward pipeline has no blur.
+
+Limits : the in-shader part is a model in the lighting, so it does not bleed across a shadow edge, and the blur only reaches the pixels of the screen. The thickness read from the shadow map is one tap : it ignores the shape of the object between, so a thin gap between two fingers counts as thickness, and an unrelated occluder dims the light by its distance. It needs the light to cast shadows. A sheet (a leaf, a petal) lets the light of a spot, point or sun behind it through with its shadow looked up from the far side. For a leaf use a masked, double-sided material, a `thickness` of a millimeter or two and a `subsurfaceRadius` of a few millimeters. Area lights, the grass shading, the path tracer and the bakes do not read it. The two maps take sampler units 20 and 21.
 
 ## Glass
 
@@ -231,7 +256,7 @@ Limits : the path tracer and the bakes have no fog, a translucent surface takes 
 | Off | The sky and the ambient colour only. |
 | Baked lightmaps | The lightmaps on static models, frozen. |
 | Probe volumes (DDGI) | Probe volumes, with the lightmaps as the base layer. |
-| Screen-space GI | The light of what the camera sees (below). Replaces the lightmaps and the probes. |
+| Screen-space GI | The light of what the camera sees (below). Reads the lightmaps and the probes for what the screen does not see, unless its *Off-screen light* setting is `sky`. |
 
 Each model has settings the editor generates (`gi.settings`, saved with the world). `gi.status` says which model is in use, `gi.timings` the GPU time of its passes (with `render.gpu_timers true`). Bakes (lightmaps, probes) work whatever the model.
 
@@ -242,6 +267,7 @@ Before the forward pass, one cosine-weighted ray per texel (of a fraction of the
 | Setting | Default | |
 |---|---|---|
 | Quality | high | low / medium / high / ultra : the trace runs at 1/4, 1/2, 1/2 and 1/1 of the screen, with 24 to 96 march steps and 1 to 3 filter passes. About 0.3, 0.45, 0.6 and 2.1 ms at 1280x720 on an RTX 5060. |
+| Off-screen light | world | What lights the part of the hemisphere the screen knows nothing about. `world` : the lightmaps and the probe volumes where the scene has them (the sky elsewhere), blended with the screen's light by the share of rays that found something ; the lightmaps and probes stay active, so their quality and their *Indirect intensity* bound the result. `sky` : the sky, and a surface that sees little of the screen takes the mean of what its rays found. |
 | Intensity | 1 | Scales the light taken from the screen. |
 | Max distance | 12 m | Rays that find nothing before are misses. |
 | Thickness | 0.5 m | How deep a surface is, for the march to go behind it or not. |

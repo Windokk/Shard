@@ -8,9 +8,6 @@
             "albedo": "textures/landscape/sand_03_4k/textures/sand_03_diff_4k.jpg"
         },
         {
-            "metallicMap": "textures/white.png"
-        },
-        {
             "roughnessMap": "textures/landscape/sand_03_4k/textures/sand_03_rough_4k.jpg"
         },
         {

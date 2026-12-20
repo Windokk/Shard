@@ -2,6 +2,7 @@
 
 #include "engine/assets/vfs/filesystem.hpp"
 #include "engine/renderer/rhi/shader/shader.hpp"
+#include "engine/renderer/rhi/shader/shader_param_layout.hpp"
 
 #include "apps/editor/gui/panels/asset_editor.hpp"
 
@@ -62,6 +63,9 @@ namespace Shard::Editor::GUI{
             bool DrawOpacitySection();
             bool DrawAddParameterPopup();
             MatParam* FindParam(const std::string& name);
+            const Engine::Rendering::ShaderParamLayoutEntry* FindLayout(const std::string& name) const;
+            int GroupIndex(const std::string& group) const;
+            bool DrawParamRows(const std::vector<int>& indices, int& removeIndex);
             bool HasOpacitySettings() const;
 
             AssetBrowser* assetBrowser = nullptr;
@@ -77,5 +81,7 @@ namespace Shard::Editor::GUI{
 
             std::shared_ptr<Engine::Rendering::Shader> shader;
             std::vector<MatParam> params;
+            std::vector<Engine::Rendering::ShaderParamLayoutEntry> layout;
+            std::vector<std::string> groupOrder;
     };
 }

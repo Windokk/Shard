@@ -1,6 +1,6 @@
 {
   "bloom": {
-    "intensity": 0.25,
+    "intensity": 1.0,
     "threshold": 1.0,
     "knee": 0.5,
     "radius": 1.0,
@@ -16,8 +16,7 @@
     "key": 0.18000000715255737,
     "minEV": -3.0,
     "maxEV": 0.0,
-    "speed": 1.5,
-    "enabled": false
+    "speed": 1.5
   },
   "colorAdjustments": {
     "postExposure": 0.0,
@@ -32,9 +31,8 @@
     "enabled": false
   },
   "whiteBalance": {
-    "temperature": 0.0,
-    "tint": 0.0,
-    "enabled": false
+    "temperature": 10.0,
+    "tint": 0.0
   },
   "channelMixer": {
     "red": [
@@ -124,19 +122,18 @@
     ]
   },
   "chromaticAberration": {
-    "intensity": 0.75,
+    "intensity": 0.0,
     "enabled": false
   },
   "lensDistortion": {
-    "intensity": 1.0,
+    "intensity": 25.0,
     "xMultiplier": 1.0,
     "yMultiplier": 1.0,
     "center": [
       0.5,
       0.5
     ],
-    "scale": 1.0,
-    "enabled": false
+    "scale": 1.0
   },
   "paniniProjection": {
     "distance": 0.875,
@@ -149,15 +146,13 @@
   },
   "depthOfField": {
     "strength": 1.0,
-    "focusDistance": 9.35,
-    "focusRange": 15.26,
-    "maxBlur": 13.913,
-    "enabled": false
+    "focusDistance": 0.1,
+    "focusRange": 47.76,
+    "maxBlur": 2.0
   },
   "motionBlur": {
     "intensity": 0.03,
-    "samples": 12.0,
-    "enabled": false
+    "samples": 12.0
   },
   "filmGrain": {
     "intensity": 0.25,

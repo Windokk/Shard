@@ -9,6 +9,54 @@ namespace Shard::Engine::Rendering {
 
     namespace {
 
+        GIVolumeParams VolumeSlot(ProbeManager& probes, int volumeIndex)
+        {
+            GIVolumeParams volume;
+            std::shared_ptr<Texture2D> irradiance = probes.GetIrradianceAtlas(volumeIndex);
+            std::shared_ptr<Texture2D> distance = probes.GetDistanceAtlas(volumeIndex);
+            volume.irradianceHandle = irradiance ? irradiance->GetBindlessHandle() : 0;
+            volume.distanceHandle = distance ? distance->GetBindlessHandle() : 0;
+            volume.probeState = probes.GetProbeStateBuffer(volumeIndex);
+            return volume;
+        }
+
+        // The ready volumes first, then padding slots that repeat the last ready one.
+        void BindProbeVolumes(ProbeManager& probes, GIParams& params)
+        {
+            static_assert(kGIMaxVolumes == kMaxProbeVolumes, "GIParams and ProbeManager must agree on the volume count");
+
+            if (!probes.IsReady())
+                return;
+
+            params.probes = true;
+
+            int lastReady = -1;
+            for (int i = 0; i < probes.GetActiveVolumeCount(); i++)
+            {
+                if (!probes.IsVolumeReady(i))
+                    continue;
+
+                GIVolumeParams& volume = params.volumes[size_t(params.volumeCount)];
+                volume = VolumeSlot(probes, i);
+                volume.full = true;
+                volume.origin = probes.GetGridOrigin(i);
+                volume.spacing = probes.GetGridSpacing(i);
+                volume.probeCounts = glm::vec3(probes.GetProbeCounts(i));
+                volume.tileSize = int(probes.GetTileSize(i));
+                volume.atlasProbesPerRow = int(probes.GetAtlasProbesPerRow(i));
+                volume.atlasSize = int(probes.GetAtlasSize(i));
+
+                lastReady = i;
+                params.volumeCount++;
+            }
+
+            for (int s = params.volumeCount; lastReady >= 0 && s < kGIMaxVolumes; s++)
+            {
+                params.volumes[size_t(s)] = VolumeSlot(probes, lastReady);
+                params.volumes[size_t(s)].padding = true;
+            }
+        }
+
         // No indirect light from the world : the sky (IBL) and the ambient colour only.
         class OffProvider final : public GIProvider
         {
@@ -56,63 +104,21 @@ namespace Shard::Engine::Rendering {
                 void Activate(Renderer& renderer) override { m_Probes = renderer.GetProbeManager(); }
                 void Deactivate(Renderer&) override { m_Probes.reset(); }
 
-                // What scene_binding.cpp used to write as the ddgi_* uniforms : the ready volumes first, then padding slots that repeat the last ready one.
                 void Bind(const GIViewContext& view, GIParams& params) override
                 {
                     GIProvider::Bind(view, params);
 
-                    if (view.studio || !m_Probes || !m_Probes->IsReady())
-                        return;
-
-                    static_assert(kGIMaxVolumes == kMaxProbeVolumes, "GIParams and ProbeManager must agree on the volume count");
-
-                    params.probes = true;
-
-                    int lastReady = -1;
-                    for (int i = 0; i < m_Probes->GetActiveVolumeCount(); i++)
-                    {
-                        if (!m_Probes->IsVolumeReady(i))
-                            continue;
-
-                        GIVolumeParams& volume = params.volumes[size_t(params.volumeCount)];
-                        volume = Slot(i);
-                        volume.full = true;
-                        volume.origin = m_Probes->GetGridOrigin(i);
-                        volume.spacing = m_Probes->GetGridSpacing(i);
-                        volume.probeCounts = glm::vec3(m_Probes->GetProbeCounts(i));
-                        volume.tileSize = int(m_Probes->GetTileSize(i));
-                        volume.atlasProbesPerRow = int(m_Probes->GetAtlasProbesPerRow(i));
-                        volume.atlasSize = int(m_Probes->GetAtlasSize(i));
-
-                        lastReady = i;
-                        params.volumeCount++;
-                    }
-
-                    for (int s = params.volumeCount; lastReady >= 0 && s < kGIMaxVolumes; s++)
-                    {
-                        params.volumes[size_t(s)] = Slot(lastReady);
-                        params.volumes[size_t(s)].padding = true;
-                    }
+                    if (!view.studio && m_Probes)
+                        BindProbeVolumes(*m_Probes, params);
                 }
 
             private:
 
-                GIVolumeParams Slot(int volumeIndex) const
-                {
-                    GIVolumeParams volume;
-                    std::shared_ptr<Texture2D> irradiance = m_Probes->GetIrradianceAtlas(volumeIndex);
-                    std::shared_ptr<Texture2D> distance = m_Probes->GetDistanceAtlas(volumeIndex);
-                    volume.irradianceHandle = irradiance ? irradiance->GetBindlessHandle() : 0;
-                    volume.distanceHandle = distance ? distance->GetBindlessHandle() : 0;
-                    volume.probeState = m_Probes->GetProbeStateBuffer(volumeIndex);
-                    return volume;
-                }
-
                 std::shared_ptr<ProbeManager> m_Probes;
         };
 
-        // Screen-space GI (phase 2) : the light of what the camera sees, from the depth, the normals and the previous frame's colour. Replaces the lightmaps and the probes ; what is off screen
-        // or beyond its range is lit by the sky. Stacking it on top of the other models is phase 4.
+        // Screen-space GI : the light of what the camera sees, from the depth, the normals and the previous frame's colour. What the screen knows nothing about (off screen, beyond the range)
+        // is lit by the world's own GI, the lightmaps and the probe volumes, or by the sky when the "fallback" setting says so.
         class SSGIProvider final : public GIProvider
         {
             public:
@@ -126,10 +132,15 @@ namespace Shard::Engine::Rendering {
                     caps.needsColorHistory = true;
                     return caps;
                 }
-                GIUsage GetUsage() const override { return GIUsage{false, false}; }
+                GIUsage GetUsage() const override
+                {
+                    const bool world = m_Settings.fallback == SSGIFallback::World;
+                    return GIUsage{world, world};
+                }
 
                 void Activate(Renderer& renderer) override
                 {
+                    m_Probes = renderer.GetProbeManager();
                     m_Manager = renderer.GetSSGIManager();
                     if (m_Manager)
                     {
@@ -143,6 +154,7 @@ namespace Shard::Engine::Rendering {
                     if (m_Manager)
                         m_Manager->SetActive(false);
                     m_Manager.reset();
+                    m_Probes.reset();
                 }
 
                 void InvalidateHistory() override
@@ -162,6 +174,12 @@ namespace Shard::Engine::Rendering {
                     params.ssgiHandle = m_Manager->GetResultHandle();
                     params.ssgiSkyHandle = m_Manager->GetSkyHandle();
                     params.ssgiIntensity = m_Settings.intensity;
+
+                    if (m_Settings.fallback == SSGIFallback::World && m_Probes)
+                    {
+                        params.ssgiWorldFallback = true;
+                        BindProbeVolumes(*m_Probes, params);
+                    }
                 }
 
                 nlohmann::json GetSettings() const override { return m_Settings.ToJson(); }
@@ -185,6 +203,7 @@ namespace Shard::Engine::Rendering {
             private:
 
                 std::shared_ptr<SSGIManager> m_Manager;
+                std::shared_ptr<ProbeManager> m_Probes;
                 SSGISettings m_Settings;
         };
 
@@ -200,7 +219,7 @@ namespace Shard::Engine::Rendering {
         registry.RegisterModel("baked", "Baked lightmaps on the static models, frozen",
             []() { return std::make_unique<BakedProvider>(); });
 
-        registry.RegisterModel("ssgi", "Screen-space GI : the light of what the camera sees, the sky for the rest",
+        registry.RegisterModel("ssgi", "Screen-space GI : the light of what the camera sees, the lightmaps and probes (or the sky) for the rest",
             []() { return std::make_unique<SSGIProvider>(); });
 
         registry.RegisterModel("ddgi", "Probe volumes (DDGI), the lightmaps as the base layer where a model has one",

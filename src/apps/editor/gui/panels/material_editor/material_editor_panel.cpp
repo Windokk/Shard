@@ -78,6 +78,36 @@ namespace Shard::Editor::GUI{
     {
         shader = shaderPath.empty() ? nullptr
             : Core::GetEngine().GetResourcesManager()->Get<Engine::Rendering::Shader>(Engine::Core::Resources::AssetKind::Shader, shaderPath);
+
+        layout.clear();
+        groupOrder.clear();
+        if(!shader)
+            return;
+
+        Filesystem::Path fragment(shader->GetFragmentShaderName());
+        if(!fragment.Exists())
+            return;
+
+        layout = Engine::Rendering::ParseShaderParamLayout(fragment.ReadFile());
+        for(const auto& entry : layout)
+            if(!entry.group.empty() && std::find(groupOrder.begin(), groupOrder.end(), entry.group) == groupOrder.end())
+                groupOrder.push_back(entry.group);
+    }
+
+    const Engine::Rendering::ShaderParamLayoutEntry* MaterialEditorPanel::FindLayout(const std::string& name) const
+    {
+        for(const auto& entry : layout)
+            if(entry.name == name)
+                return &entry;
+        return nullptr;
+    }
+
+    int MaterialEditorPanel::GroupIndex(const std::string& group) const
+    {
+        for(int i = 0; i < (int)groupOrder.size(); ++i)
+            if(groupOrder[i] == group)
+                return i;
+        return -1;
     }
 
     MatParam* MaterialEditorPanel::FindParam(const std::string& name)
@@ -316,34 +346,29 @@ namespace Shard::Editor::GUI{
 
             int removeIndex = -1;
 
-            if(ImGui::BeginTable("##MaterialParams", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)){
-                ImGui::TableSetupColumn("##Name", ImGuiTableColumnFlags_WidthStretch, 80.0f);
-                ImGui::TableSetupColumn("##Value", ImGuiTableColumnFlags_WidthStretch, 110.0f);
-                ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed, 24.0f);
+            std::vector<int> ungrouped;
+            std::vector<std::vector<int>> grouped(groupOrder.size());
+            for(int i = 0; i < (int)params.size(); ++i){
+                if(HasOpacitySettings() && IsOpacityParam(params[i].name))
+                    continue;
 
-                for(int i = 0; i < (int)params.size(); ++i){
-                    if(HasOpacitySettings() && IsOpacityParam(params[i].name))
-                        continue;
+                const auto* entry = FindLayout(params[i].name);
+                const int group = entry ? GroupIndex(entry->group) : -1;
+                if(group < 0)
+                    ungrouped.push_back(i);
+                else
+                    grouped[group].push_back(i);
+            }
 
-                    ImGui::PushID(i);
-                    ImGui::TableNextRow();
+            modified |= DrawParamRows(ungrouped, removeIndex);
 
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(params[i].name.c_str());
-
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    modified |= DrawParam(params[i]);
-
-                    ImGui::TableSetColumnIndex(2);
-                    if(ImGui::SmallButton("x"))
-                        removeIndex = i;
-
-                    ImGui::PopID();
-                }
-
-                ImGui::EndTable();
+            for(size_t g = 0; g < groupOrder.size(); ++g){
+                if(grouped[g].empty())
+                    continue;
+                ImGui::PushID(groupOrder[g].c_str());
+                if(ImGui::CollapsingHeader(groupOrder[g].c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+                    modified |= DrawParamRows(grouped[g], removeIndex);
+                ImGui::PopID();
             }
 
             if(removeIndex != -1){
@@ -382,6 +407,45 @@ namespace Shard::Editor::GUI{
                 [this](){ Save(); isOpen = false; },
                 [this](){ Revert(); isOpen = false; });
         }
+    }
+
+    bool MaterialEditorPanel::DrawParamRows(const std::vector<int>& indices, int& removeIndex)
+    {
+        if(indices.empty())
+            return false;
+
+        bool modified = false;
+
+        if(ImGui::BeginTable("##MaterialParams", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)){
+            ImGui::TableSetupColumn("##Name", ImGuiTableColumnFlags_WidthStretch, 80.0f);
+            ImGui::TableSetupColumn("##Value", ImGuiTableColumnFlags_WidthStretch, 110.0f);
+            ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed, 24.0f);
+
+            for(int i : indices){
+                ImGui::PushID(i);
+                ImGui::TableNextRow();
+
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(params[i].name.c_str());
+                if(const auto* entry = FindLayout(params[i].name); entry && !entry->tooltip.empty() && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", entry->tooltip.c_str());
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                modified |= DrawParam(params[i]);
+
+                ImGui::TableSetColumnIndex(2);
+                if(ImGui::SmallButton("x"))
+                    removeIndex = i;
+
+                ImGui::PopID();
+            }
+
+            ImGui::EndTable();
+        }
+
+        return modified;
     }
 
     bool MaterialEditorPanel::DrawParam(MatParam& param)
@@ -539,6 +603,14 @@ namespace Shard::Editor::GUI{
         bool any = false;
         bool added = false;
 
+        struct Candidate{ std::string name; MatParamKind kind; bool sampler; int group; };
+        std::vector<Candidate> candidates;
+
+        auto groupOf = [&](const std::string& name){
+            const auto* entry = FindLayout(name);
+            return entry ? GroupIndex(entry->group) : -1;
+        };
+
         for(auto& [name, info] : shader->GetActiveUniformsMap()){
             if(alreadyUsed(name) || isInternal(name))
                 continue;
@@ -554,31 +626,54 @@ namespace Shard::Editor::GUI{
                 case Rendering::ShaderDataType::Mat4:  kind = MatParamKind::Mat4; break;
                 default: continue;
             }
-
-            any = true;
-            if(ImGui::MenuItem(name.c_str())){
-                MatParam param;
-                param.name = name;
-                param.kind = kind;
-                SetDefaultValue(param);
-                params.push_back(param);
-                added = true;
-                ImGui::CloseCurrentPopup();
-            }
+            candidates.push_back({name, kind, false, groupOf(name)});
         }
 
         for(auto& [name, samplerInfo] : shader->GetActiveSamplersMap()){
             if(alreadyUsed(name) || isInternal(name))
                 continue;
+            candidates.push_back({name, MatParamKind::Texture, true, groupOf(name)});
+        }
 
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b){
+            return a.group != b.group ? a.group < b.group : a.name < b.name;
+        });
+
+        auto addCandidate = [&](const Candidate& c){
+            MatParam param;
+            param.name = c.name;
+            param.kind = c.kind;
+            SetDefaultValue(param);
+            params.push_back(param);
+            added = true;
+            ImGui::CloseCurrentPopup();
+        };
+
+        auto drawItem = [&](const Candidate& c){
+            const std::string label = c.sampler ? c.name + " (texture)" : c.name;
+            if(ImGui::MenuItem(label.c_str()))
+                addCandidate(c);
+            if(const auto* entry = FindLayout(c.name); entry && !entry->tooltip.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", entry->tooltip.c_str());
+        };
+
+        for(const auto& c : candidates){
             any = true;
-            if(ImGui::MenuItem((name + " (texture)").c_str())){
-                MatParam param;
-                param.name = name;
-                param.kind = MatParamKind::Texture;
-                params.push_back(param);
-                added = true;
-                ImGui::CloseCurrentPopup();
+            if(c.group < 0)
+                drawItem(c);
+        }
+
+        for(int g = 0; g < (int)groupOrder.size(); ++g){
+            bool hasItems = false;
+            for(const auto& c : candidates)
+                hasItems |= c.group == g;
+            if(!hasItems)
+                continue;
+            if(ImGui::BeginMenu(groupOrder[g].c_str())){
+                for(const auto& c : candidates)
+                    if(c.group == g)
+                        drawItem(c);
+                ImGui::EndMenu();
             }
         }
 

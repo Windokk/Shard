@@ -47,6 +47,16 @@ TEST(SSGISettings, ValuesAreClampedAndBadTypesIgnored)
     EXPECT_FLOAT_EQ(settings.thickness, SSGISettings{}.thickness);
 }
 
+TEST(SSGISettings, FallbackRoundTripsAndDefaultsToTheWorld)
+{
+    EXPECT_EQ(SSGISettings{}.fallback, SSGIFallback::World);
+
+    SSGISettings settings;
+    settings.fallback = SSGIFallback::Sky;
+    EXPECT_EQ(SSGISettings::FromJson(settings.ToJson()).fallback, SSGIFallback::Sky);
+    EXPECT_EQ(SSGISettings::FromJson(nlohmann::json::parse(R"({"fallback": "nonsense"})")).fallback, SSGIFallback::World);
+}
+
 TEST(SSGISettings, QualityNamesRoundTrip)
 {
     for (SSGIQuality quality : {SSGIQuality::Low, SSGIQuality::Medium, SSGIQuality::High, SSGIQuality::Ultra})
@@ -121,7 +131,12 @@ TEST(SSGIProvider, IsRegisteredAndDeclaresWhatItNeeds)
     EXPECT_TRUE(caps.needsColorHistory);
     EXPECT_FALSE(caps.usesBakedData);
 
-    // It replaces the lightmaps and the probes
+    // By default the lightmaps and the probes light what the screen does not see
+    EXPECT_TRUE(provider->GetUsage().lightmaps);
+    EXPECT_TRUE(provider->GetUsage().probes);
+
+    // With the sky as the fallback the model replaces them
+    provider->SetSettings(nlohmann::json::parse(R"({"fallback": "sky"})"));
     EXPECT_FALSE(provider->GetUsage().lightmaps);
     EXPECT_FALSE(provider->GetUsage().probes);
 
@@ -143,8 +158,13 @@ TEST(SSGIProvider, WithoutAResultTheShaderGetsNoScreenData)
 
     EXPECT_TRUE(params.valid);
     EXPECT_FALSE(params.ssgi);
-    EXPECT_TRUE(params.disableLightmap);
+    EXPECT_FALSE(params.ssgiWorldFallback);
+    EXPECT_FALSE(params.disableLightmap);
     EXPECT_FALSE(params.probes);
+
+    provider->SetSettings(nlohmann::json::parse(R"({"fallback": "sky"})"));
+    provider->Bind(GIViewContext{}, params);
+    EXPECT_TRUE(params.disableLightmap);
 }
 
 TEST(SSGIProvider, SettingsGoThroughTheProvider)

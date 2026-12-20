@@ -24,6 +24,7 @@
 #include "engine/renderer/features/temporal/velocity_manager.hpp"
 #include "engine/renderer/features/temporal/taa_manager.hpp"
 #include "engine/renderer/features/lighting/fog_manager.hpp"
+#include "engine/renderer/features/lighting/subsurface_blur_manager.hpp"
 #include "engine/renderer/features/lighting/transmission_manager.hpp"
 #include "engine/assets/resources_manager.hpp"
 #include "engine/renderer/frontend/render_asset_kinds.hpp"
@@ -392,6 +393,8 @@ namespace Shard::Engine::Rendering{
 
         m_FogManager = std::make_shared<FogManager>();
         m_FogManager->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
+        m_SubsurfaceBlur = std::make_shared<SubsurfaceBlurManager>();
+        m_SubsurfaceBlur->Init(this, m_Settings->viewportWidth, m_Settings->viewportHeight);
 
         m_OcclusionCulling = std::make_shared<OcclusionCullingManager>();
         m_OcclusionCulling->Init(this, m_ScreenSpace.get());
@@ -1195,7 +1198,8 @@ namespace Shard::Engine::Rendering{
         return OnGraphicsThread([&]() -> bool {
             const std::shared_ptr<Framebuffer> antialiased = m_TaaManager ? m_TaaManager->GetOutput() : nullptr;
             const std::shared_ptr<Framebuffer> fogged = m_FogManager ? m_FogManager->GetOutput() : nullptr;
-            const std::shared_ptr<Framebuffer> target = !hdr ? m_ViewportBuffer : antialiased ? antialiased : fogged ? fogged : m_SceneBuffer;
+            const std::shared_ptr<Framebuffer> blurred = m_SubsurfaceBlur ? m_SubsurfaceBlur->GetOutput() : nullptr;
+            const std::shared_ptr<Framebuffer> target = !hdr ? m_ViewportBuffer : antialiased ? antialiased : fogged ? fogged : blurred ? blurred : m_SceneBuffer;
             if (!target)
             {
                 error = "nothing was drawn yet";
@@ -2389,6 +2393,13 @@ namespace Shard::Engine::Rendering{
         uint32_t current = m_SceneBuffer->GetResolveColorAttachment();
 
         uint32_t processed = 0;
+        m_SubsurfaceBlur->Invalidate();
+        if(m_DebugView.mode == ViewMode::Lit && m_DebugView.showLighting && m_DebugView.lightingTerms == LightingTermsAll)
+        {
+            GpuScope scope(m_RendererAPI->GetGpuProfiler(), "Subsurface blur");
+            if(const uint32_t blurred = m_SubsurfaceBlur->Apply(current, m_SceneBuffer->GetWidth(), m_SceneBuffer->GetHeight()))
+                current = processed = blurred;
+        }
         m_FogManager->Invalidate();
         if(m_DebugView.mode == ViewMode::Lit && m_DebugView.showLighting && m_DebugView.lightingTerms == LightingTermsAll && GetSnapshot().environment.fog.enabled)
         {

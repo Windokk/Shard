@@ -33,6 +33,7 @@ uniform float uMaxDistance;
 uniform float uThickness;
 uniform float uNear;
 uniform float uColorLod;
+uniform bool uDiffuseSource;    // read the diffuse part of what the rays hit (the alpha of the colour pyramid), not the whole colour
 uniform int uFrame;
 
 #include "../../common/hiz_march.glsl"
@@ -126,7 +127,8 @@ vec4 Trace(ivec2 pix, ivec2 tp, float depth, out float sky)
     if (weight <= 0.0)
         return vec4(0.0);
 
-    vec3 radiance = textureLod(uColor, prevUV, uColorLod).rgb;
+    vec4 hitColor = textureLod(uColor, prevUV, uColorLod);
+    vec3 radiance = hitColor.rgb * (uDiffuseSource ? hitColor.a : 1.0);
     radiance = clamp(radiance, vec3(0.0), vec3(32.0));   // a lone very bright texel is a firefly for the whole neighbourhood
     return vec4(radiance * weight, weight);
 }
