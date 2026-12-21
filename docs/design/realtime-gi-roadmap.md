@@ -82,7 +82,9 @@ Test tooling added for this phase:
 
 Left: the transmission pyramid could move onto `ColorPyramid`; no unit test of the service itself (it needs an RHI); the Hi-Z build is not yet a render-graph resource (`graphAccesses`), it is dispatched from the passes that need it, which is enough until a second consumer reads `MainHiZ()` (SSGI, phase 2).
 
-## Phase 2: SSGI (DONE 2026-12-18, v1)
+## Phase 2: SSGI (DONE 2026-12-18, v1 ; REMOVED 2026-12-21, replaced by the radiance cascades of phase 3)
+
+> The model, its shaders (`shaders/compute/ssgi`), `render.ssgi.feedback` and the deferred-alpha "diffuse source" are gone. The Hi-Z, the colour pyramid and `ScreenSpaceService` stay (SSR, occlusion culling). A world that asked for `ssgi`, or that kept its settings, opens with `rc` and its defaults (`ParseGISettings`). The subsurface blur (`SubsurfaceBlurManager`, `shaders/sss`) reads the deferred G-buffer and never depended on the SSGI : untouched. The history below is kept as it was.
 
 `gi.model ssgi` (editor: World Settings > Global Illumination > "Screen-space GI"). Plan items and what was done:
 
@@ -166,14 +168,37 @@ Consequence for Sponza: the world's lightmap `indirectIntensity` is 7, the Corne
 
 The lightmap `indirectIntensity` of `sponza.world` is now 1 (was 7); no Sponza bake was redone.
 
-## Phase 3: radiance cascades (≈ 3-4 weeks for v1, v2 uncertain)
+## Phase 3: radiance cascades (DONE 2026-12-21, world space, v1)
 
-- Screen v1: 2^n / 4^n direction cascades, growing intervals, top-down merge (visibility and borders are the hard part, plan a dedicated iteration). Reuses the phase 1 service.
-- Go/no-go before v2: v1 quality vs path tracer and GPU cost. World v2 on a persistent BVH (`features/raytracing`) only if v1 is convincing.
+Built directly in world space on the BVH (the screen v1 was skipped) as a camera-centred clipmap ; design and layout in `realtime-gi.md` ("Radiance cascades as built"), user doc in `renderer.md`. `gi.model rc`.
+
+Measured (Sponza, 4 views, 640x360, 64 spp, 6 bounces, OpenGL, warm-up 900 Debug frames, `compare_frames.py reference`, High, 4 cascades, 0.5 m ; the default is now Medium, 24 probes at the automatic 0.67 m, the cube stays 16 m wide) :
+
+| Model | whole picture | indirect diffuse | bias of the indirect diffuse |
+|---|---|---|---|
+| `ddgi` (the shipped baked volume) | 79.8 % | 214.8 % | +1.65 stops |
+| `rc`, deferred | 59.1 % | **72.4 %** | +0.33 |
+| `rc`, forward+ | 59.4 % | 72.5 % | +0.33 |
+| `rc`, deferred, **medium (the default since 2026-12-21)** | 59.9 % | 91.6 % | +0.28 |
+
+- On the atrium view alone : `rc` 51.5 % (bias -0.05), `ddgi` 119 %. Without the bounce read-back (`bounce` 0) the first bounce alone is about 2 stops too dark.
+- GL / Vulkan (`compare_frames.py apis`, rc active on both, checked against `off`) : mean 0.03 to 0.29 / 255 over the 4 views, 0.19 % of the pixels above 8 levels at worst.
+- Forward+ / deferred : within 0.3 % on every term.
+- Temporal : 0.13 / 255 between two consecutive frames, 0.37 / 255 over 20 frames, no NaN / Inf in the HDR frame.
+- GPU (RTX 5060, 1280x720, Sponza, `gi.timings`) : low 1.9 ms, medium 4.2, high 6.9, ultra 13.3 (trace 74 to 90 % of it, visibility 0.4-0.8, merge 0.03-0.6, SH below 0.11).
+- The bias found on the way : the world file carried the settings of the removed SSGI (intensity 5, quality ultra) in the blob the models share, which made `rc` 3.4 stops too bright until the migration dropped them. An L1 SH projection was replaced by L2 for the surfaces facing away from a bright patch.
+
+Known limits : the cube is `grid x spacing` wide (16 m by default), beyond it the probe volumes light the surface (some of the too bright areas of the gallery view are that fallback, and a few enclosed corners still leak) ; the BVH is rebuilt only when the set of models changes ; no specular from the cascades ; `indirect_specular` is not improved (+1.4 stops, same as before) ; the passes run only outside the partial lighting terms views (the last full result stays) ; the world has to have a built BVH (a few seconds after the model is chosen, nothing before) ; the Debug build with physics can starve Jolt's job pool while the BVH is built (assert in `jolt_job_system.hpp`, `timescale 0` avoids it : not seen in a Release build, not tried).
+
+**Update 2026-12-21 (later) : moving models, specular, leaks** (details and numbers in `realtime-gi.md`, "Radiance cascades as built") :
+- Moving models are traced from a second BVH appended to the static one (`AppendBVH`, `UpdateDynamicScene`) ; the static BVH drops them after 90 stable frames. A dynamic Dragon renders within 0.9/255 of the static one. Skinned meshes stay in bind pose, instance batches stay static. The Debug-only Jolt assert "No jobs available" was removed.
+- Specular : `providesSpecular` is true, from the L2 SH along the reflection direction with per-band attenuation, for roughness above 0.2. Sponza `indirect_specular` : error 192 % -> 120 %, bias +1.42 -> +0.53 stops ; whole picture 59.9 % -> 58.8 % ; indirect diffuse unchanged (93 %).
+- Leaks : 62-75 -> 0 (2 pixels left) on `scripts/rc_leak/`, in every phase of the world against the grid. The main cause was a **negative modulo** in the slot computation (NVIDIA computes `%` unsigned for negative operands, the cells with a negative index collided with others), then the per-texel transmission, then the narrow wall tests (now the cone and its sides, `rc_mergevis.comp`, cached 32 frames). Sponza indirect diffuse improved with it : error 93 % -> 73 %, bias +0.25 -> +0.38 ; indirect specular 120 % -> 101 %. Cost : the merge tests ~10 ms of 26 on the medium pass (this machine, ratios only) ; `mergeVisibility` 0 turns them off.
+
 
 ## Phase 4: composition and extension (≈ 2 weeks)
 
-- Stacking (SSGI on top of DDGI), presets, GPU budget.
+- Stacking (a screen-space refinement over DDGI or `rc`), presets, GPU budget.
 - Plugin extension: adding a GI provider through the ABI. Caution: the WIP already touches `shard_abi.h` (1.19 → next version); follow the header-change rules (layout tests, SDK, out-of-tree MSVC/Clang).
 - Later candidates: VCT, SDFGI, ReSTIR GI.
 
@@ -188,7 +213,7 @@ The lightmap `indirectIntensity` of `sponza.world` is now 1 (was 7); no Sponza b
 ## Order and milestones
 
 ```
--1 harness ──> 0 refactor ──> 1 Hi-Z ──> 2 SSGI ──> 3 RC v1 ──> (go/no-go) RC v2 ──> 4 stacking/plugins
+-1 harness ──> 0 refactor ──> 1 Hi-Z ──> 2 SSGI (removed) ──> 3 RC (world space, done) ──> 4 stacking/plugins
                   │
                   └─ milestone M1: "auto" identical, panel + console usable
 ```

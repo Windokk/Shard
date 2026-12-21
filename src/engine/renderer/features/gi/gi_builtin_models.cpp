@@ -1,6 +1,6 @@
 #include "gi_registry.hpp"
 
-#include "engine/renderer/features/gi/ssgi_manager.hpp"
+#include "engine/renderer/features/gi/rc_manager.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/rhi/resources/texture/texture.hpp"
@@ -117,31 +117,30 @@ namespace Shard::Engine::Rendering {
                 std::shared_ptr<ProbeManager> m_Probes;
         };
 
-        // Screen-space GI : the light of what the camera sees, from the depth, the normals and the previous frame's colour. What the screen knows nothing about (off screen, beyond the range)
-        // is lit by the world's own GI, the lightmaps and the probe volumes, or by the sky when the "fallback" setting says so.
-        class SSGIProvider final : public GIProvider
+        // 3D radiance cascades : camera-centred cascades traced in the BVH, merged top-down, read as SH probes. No screen-space data. Where the cascades do not reach (and on the models that have a
+        // lightmap) the world's own GI and the sky light the surface.
+        class RCProvider final : public GIProvider
         {
             public:
-                const char* GetId() const override { return "ssgi"; }
-                const char* GetDisplayName() const override { return "Screen-space GI"; }
-                const char* GetShaderDefine() const override { return "SHARD_GI_MODEL_SSGI"; }
+                const char* GetId() const override { return "rc"; }
+                const char* GetDisplayName() const override { return "Radiance cascades"; }
+                const char* GetShaderDefine() const override { return "SHARD_GI_MODEL_RC"; }
                 GICapabilities GetCapabilities() const override
                 {
                     GICapabilities caps;
-                    caps.needsDepthNormals = true;
-                    caps.needsColorHistory = true;
+                    caps.needsRaytraceScene = true;
+                    caps.usesBakedData = true;
+                    caps.providesSpecular = true;
                     return caps;
                 }
-                GIUsage GetUsage() const override
-                {
-                    const bool world = m_Settings.fallback == SSGIFallback::World;
-                    return GIUsage{world, world};
-                }
+                GIUsage GetUsage() const override { return GIUsage{true, true}; }
+
+                bool Supports(const GIRendererCaps& caps) const override { return !caps.headless && caps.bindlessTextures && caps.compute; }
 
                 void Activate(Renderer& renderer) override
                 {
                     m_Probes = renderer.GetProbeManager();
-                    m_Manager = renderer.GetSSGIManager();
+                    m_Manager = renderer.GetRCManager();
                     if (m_Manager)
                     {
                         m_Manager->SetSettings(m_Settings);
@@ -170,28 +169,35 @@ namespace Shard::Engine::Rendering {
                     if (view.studio || !m_Manager || !m_Manager->HasResult())
                         return;
 
-                    params.ssgi = true;
-                    params.ssgiHandle = m_Manager->GetResultHandle();
-                    params.ssgiSkyHandle = m_Manager->GetSkyHandle();
-                    params.ssgiIntensity = m_Settings.intensity;
-
-                    if (m_Settings.fallback == SSGIFallback::World && m_Probes)
-                    {
-                        params.ssgiWorldFallback = true;
+                    // Beyond the cascades the probe volumes of the world, where there are any, light the surface
+                    if (m_Probes)
                         BindProbeVolumes(*m_Probes, params);
-                    }
+
+                    const RCReadParams read = m_Manager->GetReadParams();
+                    if (read.shHandle == 0 || read.distHandle == 0)
+                        return;
+
+                    params.rc = true;
+                    params.rcSHHandle = read.shHandle;
+                    params.rcDistHandle = read.distHandle;
+                    params.rcGrid = read.grid;
+                    params.rcTile = read.tile;
+                    params.rcSpacing = read.spacing;
+                    params.rcBase = read.base;
+                    params.rcIntensity = m_Settings.intensity;
+                    params.rcDebug = int(m_Settings.debug);
                 }
 
                 nlohmann::json GetSettings() const override { return m_Settings.ToJson(); }
 
                 void SetSettings(const nlohmann::json& settings) override
                 {
-                    m_Settings = SSGISettings::FromJson(settings);
+                    m_Settings = RCSettings::FromJson(settings);
                     if (m_Manager)
                         m_Manager->SetSettings(m_Settings);
                 }
 
-                std::vector<GISettingDesc> DescribeSettings() const override { return SSGISettings::Describe(); }
+                std::vector<GISettingDesc> DescribeSettings() const override { return RCSettings::Describe(); }
 
                 GIStats GetStats() const override
                 {
@@ -202,9 +208,9 @@ namespace Shard::Engine::Rendering {
 
             private:
 
-                std::shared_ptr<SSGIManager> m_Manager;
+                std::shared_ptr<RCManager> m_Manager;
                 std::shared_ptr<ProbeManager> m_Probes;
-                SSGISettings m_Settings;
+                RCSettings m_Settings;
         };
 
     }
@@ -219,8 +225,8 @@ namespace Shard::Engine::Rendering {
         registry.RegisterModel("baked", "Baked lightmaps on the static models, frozen",
             []() { return std::make_unique<BakedProvider>(); });
 
-        registry.RegisterModel("ssgi", "Screen-space GI : the light of what the camera sees, the lightmaps and probes (or the sky) for the rest",
-            []() { return std::make_unique<SSGIProvider>(); });
+        registry.RegisterModel("rc", "Radiance cascades : camera-centred 3D cascades traced in the scene, no screen-space limit",
+            []() { return std::make_unique<RCProvider>(); });
 
         registry.RegisterModel("ddgi", "Probe volumes (DDGI), the lightmaps as the base layer where a model has one",
             []() { return std::make_unique<DDGIProvider>(); });

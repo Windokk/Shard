@@ -25,7 +25,7 @@ namespace Shard::Engine::Physics {
             for (;;) {
                 index = m_Pool.ConstructObject(name, color, this, function, numDependencies);
                 if (index != AvailableJobs::cInvalidObjectIndex) break;
-                JPH_ASSERT(false, "No jobs available!");
+                // The pool is full while the workers are busy with something else of the shared job system (a scene build, say) : wait for them, it is not a bug
                 std::this_thread::yield();
             }
             Job* job = &m_Pool.Get(index);

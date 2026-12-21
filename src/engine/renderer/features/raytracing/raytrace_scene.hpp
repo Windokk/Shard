@@ -128,7 +128,9 @@ namespace Shard::Engine::Rendering::Raytracing {
             static RaytraceScene Build(const RenderSnapshot& scene);
 
             // Main thread only (resolves bindless handles). excludeMasked drops alpha-cutout submeshes.
-            static RaytraceSceneSnapshot CaptureSnapshot(const RenderSnapshot& scene, bool excludeMasked = false);
+            // include : when set, only the models it accepts are captured (the static and the moving ones of a scene are traced from two BVHs).
+            static RaytraceSceneSnapshot CaptureSnapshot(const RenderSnapshot& scene, bool excludeMasked = false,
+                const std::function<bool(const MeshProxy&)>& include = {});
 
             // Pure CPU, safe on any thread.
             static RaytraceScene BuildFromSnapshot(const RaytraceSceneSnapshot& snapshot,

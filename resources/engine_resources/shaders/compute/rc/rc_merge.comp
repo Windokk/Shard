@@ -1,0 +1,115 @@
+#version 430 core
+
+// Radiance cascades : the top-down merge. The light of a ray of cascade n is what it found in its own interval plus, scaled by its transmission, what the upper cascade sends along the
+// same direction : the upper probes' rays are 4 times as many, so a texel covers 4 of them (2 x 2 texels of the upper tile), interpolated trilinearly between the 8 upper probes around the
+// probe, without the ones it cannot see (rc_visibility.comp). Reads the raw rays of the cascade, writes the merged ones.
+//
+// The transmission is decided per upper ray, not per texel : the rays of a texel are spread over its whole cone, so its mean transmission says how much of the cone is open, not which
+// part. Each of the 4 upper rays a texel covers takes the light of the upper probes only if its cone is open, and only from the upper probes whose ray starts in the space it ended in : both
+// are decided by rc_mergevis.comp (it traces the BVH, this pass does not), with the probe to probe visibility of rc_visibility.comp.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uRaw;
+layout(r16f, binding = 1) readonly uniform image2D uVisibility;
+layout(rgba16f, binding = 2) readonly uniform image2D uParent;
+layout(rgba16f, binding = 3) writeonly uniform image2D uMerged;
+layout(rgba16f, binding = 4) readonly uniform image2D uMergeVis;
+
+uniform int uGrid;
+uniform int uTile;
+uniform float uSpacing;
+uniform int uBaseX, uBaseY, uBaseZ;
+uniform int uParentGrid;
+uniform int uParentTile;
+uniform float uParentSpacing;
+uniform int uParentBaseX, uParentBaseY, uParentBaseZ;
+uniform int uVisibilityMode;    // 0 : no wall ray, 1 : the cone of each sub-ray, 2 : and the start of the upper probes' rays
+
+#include "../../common/rc_common.glsl"
+
+void main()
+{
+    int tpp = uTile * uTile;
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= uint(uGrid * uGrid * uGrid * tpp))
+        return;
+
+    int p = int(gid) / tpp;
+    int texelIndex = int(gid) % tpp;
+    ivec3 slot = RC_SlotFromIndex(p, uGrid);
+    ivec3 w = RC_WorldIndex(slot, ivec3(uBaseX, uBaseY, uBaseZ), uGrid);
+    ivec2 d = ivec2(texelIndex % uTile, texelIndex / uTile);
+
+    vec4 own = imageLoad(uRaw, RC_Texel(slot, uGrid, uTile, d));
+
+    // A texel whose cone is closed (every ray hit something) needs nothing from above
+    if (own.a < 0.01)
+    {
+        imageStore(uMerged, RC_Texel(slot, uGrid, uTile, d), vec4(own.rgb, own.a));
+        return;
+    }
+
+    vec3 origin = RC_ProbePos(w, uSpacing);
+    vec3 q = origin / uParentSpacing - 0.5;
+    ivec3 b = ivec3(floor(q));
+    vec3 f = q - vec3(b);
+    ivec3 parentBase = ivec3(uParentBaseX, uParentBaseY, uParentBaseZ);
+
+    int bits = int(imageLoad(uVisibility, ivec2(slot.x + slot.z * uGrid, slot.y)).r + 0.5);
+
+    vec3 upper = vec3(0.0);
+
+    // The wall tests (rc_mergevis.comp) : 9 bits per upper ray
+    vec4 wallBits = uVisibilityMode >= 1 ? imageLoad(uMergeVis, RC_Texel(slot, uGrid, uTile, d)) : vec4(0.0);
+
+    for (int k = 0; k < 4; k++)
+    {
+        ivec2 pd = d * 2 + ivec2(k & 1, k >> 1);
+
+        // Is this part of the cone open over the interval ?
+        vec3 dir = OctDecode((vec2(pd) + 0.5) / float(uParentTile) * 2.0 - 1.0);
+        int rayBits = uVisibilityMode >= 1 ? int(wallBits[k] + 0.5) : 0x1FF;
+        if ((rayBits & 1) == 0)
+            continue;
+
+        vec3 seen = vec3(0.0);
+        float seenWeight = 0.0;
+        vec3 all = vec3(0.0);
+        float allWeight = 0.0;
+
+        for (int i = 0; i < 8; i++)
+        {
+            ivec3 o = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            ivec3 wp = clamp(b + o, parentBase, parentBase + ivec3(uParentGrid - 1));
+            ivec3 parentSlot = RC_WrapSlot(wp, uParentGrid);
+
+            vec3 tw = mix(1.0 - f, f, vec3(o));
+            float wt = tw.x * tw.y * tw.z;
+            if (wt <= 0.0)
+                continue;
+
+            vec3 radiance = imageLoad(uParent, RC_Texel(parentSlot, uParentGrid, uParentTile, pd)).rgb;
+
+            all += radiance * wt;
+            allWeight += wt;
+            if ((bits & (1 << i)) == 0)
+                continue;
+
+            // The upper probe's ray starts in the space this ray ended in ?
+            if (uVisibilityMode >= 2 && (rayBits & (2 << i)) == 0)
+                continue;
+
+            seen += radiance * wt;
+            seenWeight += wt;
+        }
+
+        // A probe that sees none of its upper neighbours (inside a surface) falls back to all of them
+        if (seenWeight > 1e-4)
+            upper += seen / seenWeight;
+        else if (bits == 0)
+            upper += all / max(allWeight, 1e-4);
+    }
+
+    imageStore(uMerged, RC_Texel(slot, uGrid, uTile, d), vec4(own.rgb + 0.25 * upper, own.a));
+}

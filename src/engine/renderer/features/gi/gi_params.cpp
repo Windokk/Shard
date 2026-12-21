@@ -3,32 +3,27 @@
 #include <algorithm>
 #include <string>
 
-#include "engine/core/config/cvar.hpp"
-
 #include "engine/renderer/rhi/resources/buffer/storage_buffer.hpp"
 #include "engine/renderer/rhi/shader/shader.hpp"
 
 namespace Shard::Engine::Rendering {
-
-    namespace
-    {
-        Core::CVar<float> cvSsgiFeedback("render.ssgi.feedback", 1.0f,
-            "SSGI : share of the indirect diffuse of a surface that the rays hitting it read back (1 : the whole lit colour, 0 : only the direct light and the emission, one bounce)");
-    }
 
     void ApplyGIParams(Shader& shader, const GIParams& params)
     {
         shader.SetBool("ddgi_enabled", params.probes);
         shader.SetBool("gi_disableLightmap", params.disableLightmap);
 
-        shader.SetBool("ssgi_enabled", params.ssgi);
-        if (params.ssgi)
+        shader.SetBool("rc_enabled", params.rc);
+        if (params.rc)
         {
-            shader.SetUVec2("ssgiHandle", static_cast<uint32_t>(params.ssgiHandle & 0xFFFFFFFFu), static_cast<uint32_t>(params.ssgiHandle >> 32));
-            shader.SetUVec2("ssgiSkyHandle", static_cast<uint32_t>(params.ssgiSkyHandle & 0xFFFFFFFFu), static_cast<uint32_t>(params.ssgiSkyHandle >> 32));
-            shader.SetFloat("ssgiIntensity", params.ssgiIntensity);
-            shader.SetFloat("ssgiFeedback", std::clamp(cvSsgiFeedback.Get(), 0.0f, 1.0f));
-            shader.SetBool("ssgi_worldFallback", params.ssgiWorldFallback);
+            shader.SetUVec2("rc_shHandle", static_cast<uint32_t>(params.rcSHHandle & 0xFFFFFFFFu), static_cast<uint32_t>(params.rcSHHandle >> 32));
+            shader.SetUVec2("rc_distHandle", static_cast<uint32_t>(params.rcDistHandle & 0xFFFFFFFFu), static_cast<uint32_t>(params.rcDistHandle >> 32));
+            shader.SetInt("rc_grid", params.rcGrid);
+            shader.SetInt("rc_tile", params.rcTile);
+            shader.SetFloat("rc_spacing", params.rcSpacing);
+            shader.SetVec3("rc_base", glm::vec3(params.rcBase));
+            shader.SetFloat("rc_intensity", params.rcIntensity);
+            shader.SetInt("rc_debug", params.rcDebug);
         }
 
         if (!params.probes)

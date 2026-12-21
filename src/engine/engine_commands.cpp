@@ -322,7 +322,7 @@ namespace Shard::Engine::Core {
                     + (usage.lightmaps ? "yes" : "no") + ", probe volumes " + (usage.probes ? "yes" : "no")};
             });
 
-        registry.RegisterCommand("gi.timings", "gi.timings [prefix] : the GPU time of the last frame's scopes that start with prefix (default \"SSGI\") ; needs render.gpu_timers on",
+        registry.RegisterCommand("gi.timings", "gi.timings [prefix] : the GPU time of the last frame's scopes that start with prefix (default \"RC\") ; needs render.gpu_timers on",
             [this](const std::vector<std::string>& args) {
                 if (!m_Context.renderer)
                     return CommandResult{false, "no renderer"};
@@ -333,7 +333,7 @@ namespace Shard::Engine::Core {
                 if (!profiler->IsEnabled())
                     return CommandResult{false, "the GPU timers are off : render.gpu_timers true"};
 
-                const std::string prefix = args.empty() ? "SSGI" : args[0];
+                const std::string prefix = args.empty() ? "RC" : args[0];
                 std::string out;
                 for (const Rendering::GpuProfiler::Timing& timing : profiler->Latest()) {
                     if (timing.name.rfind(prefix, 0) != 0)

@@ -93,3 +93,47 @@ TEST(BVHBuilder, ConcurrentBuildsShareOnePool) {
     for (auto& t : builders) t.join();
     Shard::Engine::Core::SetEngine(nullptr);
 }
+
+// Two BVHs side by side in the arrays a shader reads : the static one, then the moving models' one appended (what the radiance cascades trace)
+TEST(BVHBuilder, AppendedBVHReachesEveryTriangleOfBoth) {
+    std::vector<BVHPrimitive> staticPrims = RandomTriangles(500);
+    std::vector<uint32_t> staticOrder;
+    std::vector<BVHNode> nodes = BVHBuilder::Build(staticPrims, staticOrder);
+
+    std::vector<BVHPrimitive> movingPrims = RandomTriangles(40);
+    for (BVHPrimitive& p : movingPrims) { p.boundsMin += 300.0f; p.boundsMax += 300.0f; p.centroid += 300.0f; }
+    std::vector<uint32_t> movingOrder;
+    const std::vector<BVHNode> moving = BVHBuilder::Build(movingPrims, movingOrder);
+
+    const uint32_t staticNodes = (uint32_t)nodes.size();
+    const BVHNode staticRoot = nodes[0];
+    const BVHAppend appended = AppendBVH(staticRoot, staticNodes, 500, moving);
+
+    nodes[0] = appended.top;
+    nodes.insert(nodes.end(), appended.tail.begin(), appended.tail.end());
+
+    // Every triangle slot, static [0, 500) and moving [500, 540), is reached exactly once from node 0
+    std::vector<int> seen(540, 0);
+    std::vector<uint32_t> stack{0};
+    while (!stack.empty()) {
+        const BVHNode node = nodes[stack.back()];
+        stack.pop_back();
+        if (node.triCount > 0) {
+            for (uint32_t i = 0; i < node.triCount; ++i) {
+                ASSERT_LT(node.leftFirst + i, 540u);
+                ++seen[node.leftFirst + i];
+            }
+        } else {
+            ASSERT_LT(node.leftFirst + 1, nodes.size());
+            stack.push_back(node.leftFirst);
+            stack.push_back(node.leftFirst + 1);
+        }
+    }
+    for (int i = 0; i < 540; ++i) ASSERT_EQ(seen[i], 1) << "slot " << i;
+
+    // The top box holds both
+    EXPECT_TRUE(glm::all(glm::lessThanEqual(nodes[0].boundsMin, staticRoot.boundsMin)));
+    EXPECT_TRUE(glm::all(glm::greaterThanEqual(nodes[0].boundsMax, moving[0].boundsMax)));
+    // Node 0 is the only one of the static array that changed
+    EXPECT_EQ(nodes[staticNodes].leftFirst, staticRoot.leftFirst);
+}

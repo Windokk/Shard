@@ -267,4 +267,22 @@ namespace Shard::Engine::Rendering::Raytracing {
         return nodes;
     }
 
+    BVHAppend AppendBVH(const BVHNode& staticRoot, uint32_t staticNodes, uint32_t staticTriangles, const std::vector<BVHNode>& second)
+    {
+        BVHAppend out;
+        out.tail.reserve(1 + second.size());
+        out.tail.push_back(staticRoot);
+        for (BVHNode node : second)
+        {
+            node.leftFirst += node.triCount == 0 ? staticNodes + 1u : staticTriangles;
+            out.tail.push_back(node);
+        }
+
+        out.top.boundsMin = glm::min(staticRoot.boundsMin, out.tail.size() > 1 ? out.tail[1].boundsMin : staticRoot.boundsMin);
+        out.top.boundsMax = glm::max(staticRoot.boundsMax, out.tail.size() > 1 ? out.tail[1].boundsMax : staticRoot.boundsMax);
+        out.top.leftFirst = staticNodes;
+        out.top.triCount = 0;
+        return out;
+    }
+
 }

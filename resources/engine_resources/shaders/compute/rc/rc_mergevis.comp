@@ -1,0 +1,113 @@
+#version 430 core
+#extension GL_ARB_bindless_texture : enable
+
+// Radiance cascades : the wall tests of the merge (rc_merge.comp), kept apart because they only depend on the geometry : a texel looks again every few frames, a new probe at once.
+// For each of the 4 upper rays a texel covers, 9 bits in one half float (exact up to 2048) : bit 0, the cone is open over the interval ; bit 1 + i, the ray of upper probe i starts in the space
+// this ray ended in. Both are traced against the whole cone of the upper texel (the centre ray and two rays on its sides), not just along its centre : the rays of a texel are spread over it, and
+// a wall that only the edge of the cone meets is enough to carry the light of the next room.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) writeonly uniform image2D uMergeVis;
+layout(r16f, binding = 1) readonly uniform image2D uVisibility;
+
+#include "../../common/light.glsl"
+#include "../../common/raytracing_types.glsl"
+
+layout(std430, binding = 8)  readonly buffer BVHNodes          { BVHNode bvhNodes[]; };
+layout(std430, binding = 9)  readonly buffer TrianglePositions { TrianglePos triPos[]; };
+layout(std430, binding = 10) readonly buffer TriangleAttribs   { TriangleAttrib triAttrib[]; };
+layout(std430, binding = 11) readonly buffer Materials         { GPUMaterial materials[]; };
+
+#define SHARD_HIT_BACKFACES
+#define SHARD_ALPHA_TEST
+#include "../../common/raytracing_trace.glsl"
+#include "../../common/rc_common.glsl"
+
+uniform int uGrid;
+uniform int uTile;
+uniform float uSpacing;
+uniform float uTMin;
+uniform float uTMax;
+uniform int uBaseX, uBaseY, uBaseZ;
+uniform int uOldBaseX, uOldBaseY, uOldBaseZ;
+uniform bool uReset;
+uniform int uParentGrid;
+uniform int uParentTile;
+uniform float uParentSpacing;
+uniform int uParentBaseX, uParentBaseY, uParentBaseZ;
+uniform int uFrame;
+uniform int uPeriod;
+
+// Is the segment a -> b blocked, or one of two segments to b moved by +-h on one side (the axis alternates) ?
+bool BlockedWide(vec3 a, vec3 b, vec3 u, vec3 v, float h, int axis)
+{
+    vec3 d = b - a;
+    float len = length(d);
+    if (len < 1e-3)
+        return false;
+    if (TraceRayAny(a, d / len, len - 1e-3))
+        return true;
+    for (int i = 0; i < 2; i++)
+    {
+        vec3 e = b + (axis == 0 ? u : v) * (i == 0 ? h : -h) - a;
+        float l = length(e);
+        if (TraceRayAny(a, e / l, l - 1e-3))
+            return true;
+    }
+    return false;
+}
+
+void main()
+{
+    int tpp = uTile * uTile;
+    int probeCount = uGrid * uGrid * uGrid;
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= uint(probeCount * tpp))
+        return;
+
+    int p = int(gid) / tpp;
+    int texelIndex = int(gid) % tpp;
+    ivec3 slot = RC_SlotFromIndex(p, uGrid);
+    ivec3 w = RC_WorldIndex(slot, ivec3(uBaseX, uBaseY, uBaseZ), uGrid);
+    bool fresh = uReset || !RC_InWindow(w, ivec3(uOldBaseX, uOldBaseY, uOldBaseZ), uGrid);
+    if (!fresh && ((p + uFrame) % uPeriod) != 0)
+        return;
+
+    ivec2 d = ivec2(texelIndex % uTile, texelIndex / uTile);
+    vec3 origin = RC_ProbePos(w, uSpacing);
+    vec3 q = origin / uParentSpacing - 0.5;
+    ivec3 b = ivec3(floor(q));
+    ivec3 parentBase = ivec3(uParentBaseX, uParentBaseY, uParentBaseZ);
+    int probeBits = int(imageLoad(uVisibility, ivec2(slot.x + slot.z * uGrid, slot.y)).r + 0.5);   // the upper probes this probe sees
+    float coneHalf = uTMax * 0.7 / float(uParentTile);
+
+    float packedBits[4];
+    for (int k = 0; k < 4; k++)
+    {
+        ivec2 pd = d * 2 + ivec2(k & 1, k >> 1);
+        vec3 dir = OctDecode((vec2(pd) + 0.5) / float(uParentTile) * 2.0 - 1.0);
+        vec3 tu = normalize(abs(dir.y) < 0.9 ? cross(dir, vec3(0.0, 1.0, 0.0)) : cross(dir, vec3(1.0, 0.0, 0.0)));
+        vec3 tv = cross(dir, tu);
+
+        int bits = 0;
+        if (BlockedWide(origin + dir * uTMin, origin + dir * uTMax, tu, tv, coneHalf, (d.x + d.y + k) & 1))
+        {
+            packedBits[k] = 0.0;
+            continue;
+        }
+        bits = 1;
+        vec3 rayEnd = origin + dir * uTMax;
+        for (int i = 0; i < 8; i++)
+        {
+            if ((probeBits & (1 << i)) == 0)
+                continue;
+            ivec3 o = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            ivec3 wp = clamp(b + o, parentBase, parentBase + ivec3(uParentGrid - 1));
+            if (!BlockedWide(rayEnd, RC_ProbePos(wp, uParentSpacing) + dir * uTMax, tu, tv, coneHalf, (d.x + d.y + k + i) & 1))
+                bits |= 2 << i;
+        }
+        packedBits[k] = float(bits);
+    }
+    imageStore(uMergeVis, RC_Texel(slot, uGrid, uTile, d), vec4(packedBits[0], packedBits[1], packedBits[2], packedBits[3]));
+}

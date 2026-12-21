@@ -19,7 +19,7 @@
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
 #include "engine/renderer/features/lighting/ssr_manager.hpp"
 #include "engine/renderer/features/screenspace/screen_space_service.hpp"
-#include "engine/renderer/features/gi/ssgi_manager.hpp"
+#include "engine/renderer/features/gi/rc_manager.hpp"
 #include "engine/renderer/features/lighting/light_culling_manager.hpp"
 #include "engine/renderer/features/temporal/velocity_manager.hpp"
 #include "engine/renderer/features/temporal/taa_manager.hpp"
@@ -377,8 +377,8 @@ namespace Shard::Engine::Rendering{
         m_SSRManager = std::make_shared<SSRManager>();
         m_SSRManager->Init(this, m_ScreenSpace.get());
 
-        m_SSGIManager = std::make_shared<SSGIManager>();
-        m_SSGIManager->Init(this, m_ScreenSpace.get());
+        m_RCManager = std::make_shared<RCManager>();
+        m_RCManager->Init(this, m_ProbeManager);
 
         m_LightCullingManager = std::make_shared<LightCullingManager>();
         m_LightCullingManager->Init(this);
@@ -1952,7 +1952,7 @@ namespace Shard::Engine::Rendering{
             m_SSAOManager->Update(m_SceneDepthRequested);
             m_ScreenSpace->BeginFrame();
             m_SSRManager->Update();
-            m_SSGIManager->Update();
+            m_RCManager->Update();
         }
 
         if(m_ActivePipeline)
@@ -2022,15 +2022,14 @@ namespace Shard::Engine::Rendering{
                 continue;
             }
 
-            if (passName == SSGIManager::kPassName)
+            if (passName == RCManager::kPassName)
             {
-                // Same as the reflections : it reprograms API state, and with partial lighting terms the last full frame stays
                 if (m_DebugView.lightingTerms != LightingTermsAll)
                     continue;
 
                 GpuScope passScope(m_RendererAPI->GetGpuProfiler(), passName.c_str());
                 DebugScope passMarker(m_RendererAPI.get(), passName.c_str());
-                m_SSGIManager->Execute(m_SceneBuffer->GetResolveColorAttachment());
+                m_RCManager->Execute();
                 m_RendererAPI->InvalidateStateCache();
                 continue;
             }

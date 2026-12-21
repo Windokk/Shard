@@ -437,12 +437,6 @@ uniform bool outputDisplayColors;
 uniform bool lightmapEnabled;
 // The world's GI model ignores the lightmaps (off, or a model that does not use them) : false when the uniform is never set
 uniform bool gi_disableLightmap;
-uniform bool ssgi_enabled;
-uniform uvec2 ssgiHandle;
-uniform uvec2 ssgiSkyHandle;
-uniform float ssgiIntensity;
-uniform float ssgiFeedback;     // 0..1 : how much of the indirect diffuse of a surface the rays of the screen-space GI may read back from it
-uniform bool ssgi_worldFallback;
 uniform uvec2 lightmapHandle;
 uniform vec4 lightmapScaleOffset;
 uniform bool lightmapTiled;
@@ -1284,16 +1278,6 @@ vec4 ShadeSurface(vec4 baseColor, float metallicValue, float roughnessValue, vec
 
     vec3 lighting = result + ambientDiffuse + specularIBL + emission;
     float outAlpha = baseColor.a;
-#ifdef SHARD_DEFERRED_LIGHTING
-    // The alpha of the lit colour is the part of it a ray of the screen-space GI may take as the light of this surface : what is not specular and not the flat ambient colour.
-    // Only the colour pyramid reads it (opaque surfaces have no use for their alpha).
-    {
-        const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
-        float total = dot(lighting, kLuma);
-        float indirect = dot(max(ambientDiffuse - ambientConstant, vec3(0.0)), kLuma);
-        outAlpha = total > 1e-4 ? clamp((total - dot(specularIBL, kLuma) - dot(ambientConstant, kLuma) - (1.0 - ssgiFeedback) * indirect) / total, 0.0, 1.0) : 1.0;
-    }
-#endif
 #ifndef SHARD_DEFERRED_LIGHTING
     if (transmissionAmount > 0.0) {
         if (transmissionHandle != uvec2(0)) {

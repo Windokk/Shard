@@ -242,7 +242,7 @@ namespace Shard::Engine::Rendering {
         RendererAPI* api = m_Renderer->GetRendererAPI();
         GpuProfiler* profiler = api->GetGpuProfiler();
 
-        // Built once per frame : the SSGI reads the same chains.
+        // Built once per frame : the other screen-space features read the same chains.
         {
             GpuScope scope(profiler, "SSR Hi-Z");
 

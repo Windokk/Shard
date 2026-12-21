@@ -24,6 +24,15 @@ namespace Shard::Engine::Rendering::Raytracing {
         glm::vec3 boundsMax;
     };
 
+    // Puts a second BVH after a first one in the same arrays (the buffers the shaders read, root at node 0) : `top` replaces node 0 (the parent of both roots), `tail` goes from node
+    // `staticNodes` on : a copy of the static root, then the second BVH's nodes with their indices moved past the static ones. The second BVH's triangles go after the static triangles.
+    struct BVHAppend
+    {
+        BVHNode top;
+        std::vector<BVHNode> tail;
+    };
+    BVHAppend AppendBVH(const BVHNode& staticRoot, uint32_t staticNodes, uint32_t staticTriangles, const std::vector<BVHNode>& second);
+
     class BVHBuilder
     {
         public:

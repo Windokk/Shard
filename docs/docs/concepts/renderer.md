@@ -256,23 +256,32 @@ Limits : the path tracer and the bakes have no fog, a translucent surface takes 
 | Off | The sky and the ambient colour only. |
 | Baked lightmaps | The lightmaps on static models, frozen. |
 | Probe volumes (DDGI) | Probe volumes, with the lightmaps as the base layer. |
-| Screen-space GI | The light of what the camera sees (below). Reads the lightmaps and the probes for what the screen does not see, unless its *Off-screen light* setting is `sky`. |
+| Radiance cascades | Camera-centred 3D cascades traced in the scene (below). Where they do not reach, the probe volumes and the lightmaps light the surface. |
 
 Each model has settings the editor generates (`gi.settings`, saved with the world). `gi.status` says which model is in use, `gi.timings` the GPU time of its passes (with `render.gpu_timers true`). Bakes (lightmaps, probes) work whatever the model.
 
-### Screen-space GI
+### Radiance cascades
 
-Before the forward pass, one cosine-weighted ray per texel (of a fraction of the screen) is marched in the Hi-Z of the prepass depth. What a ray hits is read from the previous frame's colour (reprojected), so it carries the direct light and the earlier bounces. The result is accumulated over about ten frames, filtered by an edge-avoiding a-trous filter, upsampled with the depth and the normals, and read by the surface shader. A ray that leaves the screen, goes beyond *Max distance*, ends in the sky or hits a back face found nothing : the sky lights that share of the surface instead. Glass gets the sky alone.
+A cube of cascades follows the camera. Cascade 0 has the densest probes (every 0.5 m by default) with a few directions each (4x4) and short rays (1 m) ; each cascade above has 2x fewer probes per axis, 4x more directions and rays 4x longer, so together the rays go out to tens of metres. The rays are traced in the scene's BVH (the one the probe volumes use, built once when the model is chosen) and shaded like a probe's : the lights, their shadows, the materials, and the light the surface already gets, read back from the previous frame. A ray that finds nothing in its interval lets the cascade above complete it ; the sky only enters at the last cascade, and a scene with no sky gets none. The cascades are merged from the coarsest to cascade 0, each probe interpolating the 8 probes above it and dropping the ones a wall hides from it ; cascade 0 is projected on L2 spherical harmonics, which the surface shader reads (8 probes, weighted by distance, the side of the surface and what the probe sees in its direction). Nothing depends on the screen : there is no off-screen case, and glass and the forward and deferred pipelines are lit the same way. Models that move (a changed world matrix, or static lighting off) are traced from a second BVH, so they light and shade their surroundings ; a skinned mesh is traced in its bind pose and an instance batch (grass) stays static. Rough surfaces (roughness above 0.2, fully from 0.6) also reflect the cascades' light, blurred by their roughness ; smooth ones keep the sky, the reflection probes and SSR.
+
+Limits : thin walls no longer leak in the test scene (two rooms and a 0.2 m wall, whatever the position of the world against the probes) but a thin wall that moves leaks for up to half a second ; the specular is a soft SH reflection, not a trace.
 
 | Setting | Default | |
 |---|---|---|
-| Quality | high | low / medium / high / ultra : the trace runs at 1/4, 1/2, 1/2 and 1/1 of the screen, with 24 to 96 march steps and 1 to 3 filter passes. About 0.3, 0.45, 0.6 and 2.1 ms at 1280x720 on an RTX 5060. |
-| Off-screen light | world | What lights the part of the hemisphere the screen knows nothing about. `world` : the lightmaps and the probe volumes where the scene has them (the sky elsewhere), blended with the screen's light by the share of rays that found something ; the lightmaps and probes stay active, so their quality and their *Indirect intensity* bound the result. `sky` : the sky, and a surface that sees little of the screen takes the mean of what its rays found. |
-| Intensity | 1 | Scales the light taken from the screen. |
-| Max distance | 12 m | Rays that find nothing before are misses. |
-| Thickness | 0.5 m | How deep a surface is, for the march to go behind it or not. |
+| Quality | medium | The probes of cascade 0 per axis : 16, 24, 32, 48 (the cube stays 16 m wide at the automatic spacing : 1, 0.67, 0.5 and 0.33 m). More probes means more rays : see the timings below. |
+| Cascades | 4 | 2 to 5, within what the grid allows (each cascade halves it). |
+| Cascade 0 spacing | auto | Distance between probes of cascade 0 ; 0 is `16 m / grid`. The cube is `grid x spacing` wide, so a large scene wants more. |
+| Cascade 0 directions | 4 | Texels per side of the direction map of cascade 0 ; each cascade doubles it. |
+| First interval | auto | Length of cascade 0's rays, 0 is twice the spacing (never less than a cell's diagonal) ; each cascade's interval is 4 times the one below. |
+| Bounce gain | 0.9 | Share of the light of a surface that its neighbours read back (below 1). |
+| Intensity | 1 | |
+| Far cascades : trace 1 frame in | 2 | The cascades from the third on change slowly and are traced in turns. |
+| Merge wall rays | 2 | 0 none (cheapest, the light of the next room leaks through walls), 1 each direction checks its own path, 2 also checks that the upper probes are on the same side of a wall. The tests are refreshed every 32 frames, a moving model takes that long to be seen. |
+| Debug view | off | irradiance, confidence (how much of the probes around the pixel are usable), weight. |
 
-Limits : the light comes from the screen only (what is off screen or hidden is the sky), moving objects leave a short trail (the history follows the camera, not the objects), and the colour the rays read includes the ambient colour and the specular, so a coloured room can build up a haze of its own colour. Orthographic cameras and the studio views have no screen-space GI. The Hi-Z and colour pyramids it reads are the ones the reflections use, built once per frame.
+`gi.timings` lists the passes : RC Trace, RC Visibility, RC Merge, RC SH. Worlds that chose the removed screen-space model open with this one and its defaults.
+
+Limits : the BVH is the scene as it was when the model was chosen or when a model was added or removed, so moving objects are not in it (they are lit, they do not light) ; the cascades cover a cube around the camera, and beyond it the probe volumes and the lightmaps of the world, or nothing, light the surface ; a lightmapped surface keeps its lightmap, the cascades only light the dynamic ones ; 16 directions per probe make the shadows of thin things soft ; the shaders are OpenGL, and Vulkan is not checked.
 
 ## Reflection probes
 

@@ -93,9 +93,12 @@ namespace Shard::Engine::Rendering {
         WaitForSceneBuilds();
     }
 
-    void ProbeManager::RebuildScene(const RenderSnapshot& scene)
+    void ProbeManager::RebuildScene(const RenderSnapshot& scene, bool keepOldScene)
     {
-        Raytracing::RaytraceSceneSnapshot snapshot = Raytracing::SceneBuilder::CaptureSnapshot(scene);
+        std::function<bool(const MeshProxy&)> include;
+        if (!m_StaticExcluded.empty())
+            include = [this](const MeshProxy& proxy) { return proxy.instances || !m_StaticExcluded.count(proxy.key); };
+        Raytracing::RaytraceSceneSnapshot snapshot = Raytracing::SceneBuilder::CaptureSnapshot(scene, false, include);
 
         // std::async futures block in their destructor, so park the old build instead of reassigning.
         if (m_PendingSceneBuild.valid())
@@ -126,7 +129,9 @@ namespace Shard::Engine::Rendering {
         else
             m_PendingSceneBuild = std::async(std::launch::async, std::move(buildJob));
 
-        m_SceneBuilt = false;
+        // A rebuild that only follows a change of the world's models leaves the scene traceable meanwhile (it is replaced when the new one is ready)
+        if (!keepOldScene)
+            m_SceneBuilt = false;
     }
 
     void ProbeManager::UploadScene(const Raytracing::RaytraceScene &scene)
@@ -137,20 +142,158 @@ namespace Shard::Engine::Rendering {
             return;
         }
 
-        m_BVHBuffer = StorageBuffer::Create((uint32_t)(scene.bvhNodes.size() * sizeof(Raytracing::BVHNode)));
-        m_BVHBuffer->SetData(scene.bvhNodes.data(), (uint32_t)(scene.bvhNodes.size() * sizeof(Raytracing::BVHNode)));
+        if (m_HaveDynScene)
+        {
+            m_DynTriReserve = std::max<uint32_t>(m_DynTriReserve, uint32_t(m_DynScene.trianglePositions.size()) * 2u);
+            m_DynMatReserve = std::max<uint32_t>(m_DynMatReserve, uint32_t(m_DynScene.materials.size()) * 2u);
+        }
 
-        m_PosBuffer = StorageBuffer::Create((uint32_t)(scene.trianglePositions.size() * sizeof(Raytracing::GPUTrianglePos)));
-        m_PosBuffer->SetData(scene.trianglePositions.data(), (uint32_t)(scene.trianglePositions.size() * sizeof(Raytracing::GPUTrianglePos)));
+        // The buffers have room after the static part for the moving models (ApplyDynamicScene)
+        m_StaticRoot = scene.bvhNodes.front();
+        m_StaticNodes = (uint32_t)scene.bvhNodes.size();
+        m_StaticTris = (uint32_t)scene.trianglePositions.size();
+        m_StaticMats = (uint32_t)scene.materials.size();
+        m_NodeCapacity = m_StaticNodes + 1u + 2u * m_DynTriReserve;
+        m_TriCapacity = m_StaticTris + m_DynTriReserve;
+        m_MatCapacity = m_StaticMats + m_DynMatReserve;
 
-        m_AttribBuffer = StorageBuffer::Create((uint32_t)(scene.triangleAttribs.size() * sizeof(Raytracing::GPUTriangleAttrib)));
-        m_AttribBuffer->SetData(scene.triangleAttribs.data(), (uint32_t)(scene.triangleAttribs.size() * sizeof(Raytracing::GPUTriangleAttrib)));
-
-        m_MatBuffer = StorageBuffer::Create((uint32_t)(scene.materials.size() * sizeof(Raytracing::GPUMaterial)));
-        if (!scene.materials.empty())
-            m_MatBuffer->SetData(scene.materials.data(), (uint32_t)(scene.materials.size() * sizeof(Raytracing::GPUMaterial)));
+        auto make = [](auto capacity, auto stride, const void* data, size_t count)
+        {
+            std::shared_ptr<StorageBuffer> buffer = StorageBuffer::Create(uint32_t(size_t(capacity) * stride));
+            if (count > 0)
+                buffer->SetSubData(data, uint32_t(count * stride), 0);
+            return buffer;
+        };
+        m_BVHBuffer = make(m_NodeCapacity, sizeof(Raytracing::BVHNode), scene.bvhNodes.data(), scene.bvhNodes.size());
+        m_PosBuffer = make(m_TriCapacity, sizeof(Raytracing::GPUTrianglePos), scene.trianglePositions.data(), scene.trianglePositions.size());
+        m_AttribBuffer = make(m_TriCapacity, sizeof(Raytracing::GPUTriangleAttrib), scene.triangleAttribs.data(), scene.triangleAttribs.size());
+        m_MatBuffer = make(m_MatCapacity, sizeof(Raytracing::GPUMaterial), scene.materials.data(), scene.materials.size());
 
         m_SceneBuilt = true;
+
+        if (m_HaveDynScene)
+            ApplyDynamicScene();
+    }
+
+    void ProbeManager::ApplyDynamicScene()
+    {
+        if (!m_SceneBuilt || !m_BVHBuffer)
+            return;
+
+        const Raytracing::RaytraceScene& dyn = m_DynScene;
+        const uint32_t dynTris = m_HaveDynScene ? (uint32_t)dyn.trianglePositions.size() : 0u;
+        if (dynTris == 0)
+        {
+            m_LastDynTris = 0;
+            // Nothing moves : the static root is the root again
+            m_BVHBuffer->SetSubData(&m_StaticRoot, sizeof(Raytracing::BVHNode), 0);
+            return;
+        }
+
+        if (dynTris != m_LastDynTris)
+            DEBUG_INFO("ProbeManager : ", dynTris, " triangle(s) of moving models traced from their own BVH.");
+        m_LastDynTris = dynTris;
+        const uint32_t dynNodes = (uint32_t)dyn.bvhNodes.size();
+        const uint32_t dynMats = (uint32_t)dyn.materials.size();
+
+        // Room : a bigger buffer takes the static part with it (on the GPU, nothing is read back)
+        auto grow = [](std::shared_ptr<StorageBuffer>& buffer, uint32_t keepBytes, uint64_t newBytes)
+        {
+            std::shared_ptr<StorageBuffer> bigger = StorageBuffer::Create((uint32_t)newBytes);
+            bigger->CopyFrom(*buffer, 0, 0, keepBytes);
+            buffer = bigger;
+        };
+        if (m_StaticNodes + 1u + dynNodes > m_NodeCapacity)
+        {
+            m_NodeCapacity = m_StaticNodes + 1u + dynNodes * 2u;
+            grow(m_BVHBuffer, (m_StaticNodes) * (uint32_t)sizeof(Raytracing::BVHNode), uint64_t(m_NodeCapacity) * sizeof(Raytracing::BVHNode));
+        }
+        if (m_StaticTris + dynTris > m_TriCapacity)
+        {
+            m_TriCapacity = m_StaticTris + dynTris * 2u;
+            grow(m_PosBuffer, m_StaticTris * (uint32_t)sizeof(Raytracing::GPUTrianglePos), uint64_t(m_TriCapacity) * sizeof(Raytracing::GPUTrianglePos));
+            grow(m_AttribBuffer, m_StaticTris * (uint32_t)sizeof(Raytracing::GPUTriangleAttrib), uint64_t(m_TriCapacity) * sizeof(Raytracing::GPUTriangleAttrib));
+        }
+        if (m_StaticMats + dynMats > m_MatCapacity)
+        {
+            m_MatCapacity = m_StaticMats + dynMats * 2u;
+            grow(m_MatBuffer, m_StaticMats * (uint32_t)sizeof(Raytracing::GPUMaterial), uint64_t(m_MatCapacity) * sizeof(Raytracing::GPUMaterial));
+        }
+
+        // Nodes : [0] the top, [static count] a copy of the static root, then the moving models' nodes shifted into place
+        const Raytracing::BVHAppend appended = Raytracing::AppendBVH(m_StaticRoot, m_StaticNodes, m_StaticTris, dyn.bvhNodes);
+        const Raytracing::BVHNode& top = appended.top;
+        const std::vector<Raytracing::BVHNode>& tail = appended.tail;
+
+        std::vector<Raytracing::GPUTriangleAttrib> attribs = dyn.triangleAttribs;
+        for (Raytracing::GPUTriangleAttrib& attrib : attribs)
+            attrib.uvMatID.w += float(m_StaticMats);
+
+        m_BVHBuffer->SetSubData(&top, sizeof(top), 0);
+        m_BVHBuffer->SetSubData(tail.data(), (uint32_t)(tail.size() * sizeof(Raytracing::BVHNode)), m_StaticNodes * (uint32_t)sizeof(Raytracing::BVHNode));
+        m_PosBuffer->SetSubData(dyn.trianglePositions.data(), dynTris * (uint32_t)sizeof(Raytracing::GPUTrianglePos), m_StaticTris * (uint32_t)sizeof(Raytracing::GPUTrianglePos));
+        m_AttribBuffer->SetSubData(attribs.data(), dynTris * (uint32_t)sizeof(Raytracing::GPUTriangleAttrib), m_StaticTris * (uint32_t)sizeof(Raytracing::GPUTriangleAttrib));
+        if (dynMats > 0)
+            m_MatBuffer->SetSubData(dyn.materials.data(), dynMats * (uint32_t)sizeof(Raytracing::GPUMaterial), m_StaticMats * (uint32_t)sizeof(Raytracing::GPUMaterial));
+    }
+
+    void ProbeManager::UpdateDynamicScene(const RenderSnapshot& scene, const std::unordered_set<uint64_t>& dynamicKeys)
+    {
+        if (m_PendingDynBuild.valid() && m_PendingDynBuild.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            try
+            {
+                m_DynScene = m_PendingDynBuild.get();
+                m_HaveDynScene = true;
+                ApplyDynamicScene();
+            }
+            catch (const std::exception& e)
+            {
+                DEBUG_ERROR("ProbeManager : the moving models' scene build failed - ", e.what());
+            }
+        }
+
+        // A bake traces the world as it was when it started
+        if (m_PendingDynBuild.valid() || !m_SceneBuilt || m_Bake.active)
+            return;
+
+        uint64_t hash = 1469598103934665603ull;
+        size_t count = 0;
+        for (const MeshProxy& proxy : scene.meshes)
+        {
+            if (proxy.instances || !proxy.mesh || !dynamicKeys.count(proxy.key))
+                continue;
+            ++count;
+            hash = (hash ^ proxy.key) * 1099511628211ull;
+            const uint32_t* words = reinterpret_cast<const uint32_t*>(&proxy.worldMatrix);
+            for (int i = 0; i < 16; ++i)
+                hash = (hash ^ words[i]) * 1099511628211ull;
+        }
+
+        if (count == 0)
+        {
+            if (m_HaveDynScene)
+            {
+                m_DynScene = {};
+                m_HaveDynScene = false;
+                ApplyDynamicScene();
+            }
+            m_DynSubmittedHash = 0;
+            return;
+        }
+        if (hash == m_DynSubmittedHash)
+            return;
+
+        Raytracing::RaytraceSceneSnapshot snapshot = Raytracing::SceneBuilder::CaptureSnapshot(scene, false,
+            [&dynamicKeys](const MeshProxy& proxy) { return !proxy.instances && dynamicKeys.count(proxy.key) != 0; });
+        m_DynSubmittedHash = hash;
+        m_DynBuildHash = hash;
+
+        auto job = [snapshot = std::move(snapshot)]() { return Raytracing::SceneBuilder::BuildFromSnapshot(snapshot); };
+        if (Core::ThreadPool* io = Core::GetEngine().GetThreadPool(Core::PoolKind::IO))
+            m_PendingDynBuild = io->Submit(std::move(job));
+        else
+            m_PendingDynBuild = std::async(std::launch::async, std::move(job));
     }
 
     ProbeManager::VolumeSlot* ProbeManager::FindSlot(uint64_t key)
@@ -455,8 +598,34 @@ namespace Shard::Engine::Rendering {
             }
         }
 
+        // The scene is also built for the radiance cascades, once per request and signature, whether the world has a probe volume or not.
+        bool requestOnly = false;
+        if (m_SceneRequested && !m_SceneRequestServed && !needsScene && !m_SceneBuilding.load(std::memory_order_relaxed))
+        {
+            m_SceneRequestServed = true;
+            needsScene = true;
+            requestOnly = true;
+        }
+
         if (needsScene)
-            RebuildScene(scene);
+            RebuildScene(scene, requestOnly && m_SceneBuilt);
+    }
+
+    void ProbeManager::SetSceneRequested(bool requested, uint64_t signature, std::unordered_set<uint64_t> staticExcluded)
+    {
+        if (requested && (!m_SceneRequested || signature != m_SceneRequestSignature))
+            m_SceneRequestServed = false;
+
+        m_StaticExcluded = std::move(staticExcluded);
+        if (!requested)
+        {
+            m_DynScene = {};
+            m_HaveDynScene = false;
+            m_DynSubmittedHash = 0;
+        }
+
+        m_SceneRequested = requested;
+        m_SceneRequestSignature = signature;
     }
 
     bool ProbeManager::BeginBake(uint64_t key, const RenderSnapshot& scene, const Filesystem::Path& file)

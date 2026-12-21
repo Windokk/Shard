@@ -88,18 +88,22 @@ namespace Shard::Engine::Rendering {
         int volumeCount = 0;                // volumes[0 .. volumeCount) are full, the next ones padding
         std::array<GIVolumeParams, kGIMaxVolumes> volumes;
 
-        // Screen-space GI : the full-resolution (light, share of rays that found some) texture of this frame, as a bindless handle.
-        bool ssgi = false;                  // ssgi_enabled
-        uint64_t ssgiHandle = 0;            // ssgiHandle
-        uint64_t ssgiSkyHandle = 0;         // ssgiSkyHandle : the share of the rays that ended in the sky the screen shows
-        float ssgiIntensity = 1.0f;         // ssgiIntensity
-        bool ssgiWorldFallback = false;     // ssgi_worldFallback : what the screen does not know comes from the lightmaps / probes instead of the sky
+        // Radiance cascades : cascade 0 as SH probes (bindless), see shaders/common/rc_common.glsl
+        bool rc = false;                    // rc_enabled
+        uint64_t rcSHHandle = 0;
+        uint64_t rcDistHandle = 0;
+        int rcGrid = 0;
+        int rcTile = 0;
+        float rcSpacing = 0.0f;
+        glm::ivec3 rcBase = glm::ivec3(0);
+        float rcIntensity = 1.0f;
+        int rcDebug = 0;                    // RCDebug
     };
 
     // Sets the GI uniforms of `shader` and binds the probe state buffers. Same effect as the ddgi_* block scene_binding.cpp had.
     void ApplyGIParams(Shader& shader, const GIParams& params);
 
-    // Per-view passes are added through the render graph ; the real builder is introduced with the first model that needs one (SSGI).
+    // Per-view passes are added through the render graph ; the models schedule their passes themselves for now (RCManager).
     class GIPassBuilder
     {
         public:
@@ -139,7 +143,7 @@ namespace Shard::Engine::Rendering {
 
             virtual ~GIProvider() = default;
 
-            // "off", "baked", "ddgi", "ssgi", "rc"
+            // "off", "baked", "ddgi", "rc"
             virtual const char* GetId() const = 0;
 
             virtual const char* GetDisplayName() const { return GetId(); }

@@ -41,13 +41,21 @@
       "weight": 1.0,
       "enabled": true,
       "generator": {
-        "type": "fbm",
+        "type": "ridged",
         "seed": 15,
-        "wavelength": 200.0,
+        "wavelength": 255.0,
         "amplitude": 80.0,
-        "height": 0.0,
-        "gain": 0.5,
-        "minWavelength": 0.25
+        "height": -59.0,
+        "gain": 0.5450000166893005,
+        "minWavelength": 0.25,
+        "basis": "gradient",
+        "lacunarity": 2.15,
+        "sharpness": 1.9500000476837158,
+        "multifractal": 0.85,
+        "warp": 0.12,
+        "warpScale": 1.2,
+        "twist": 37.0,
+        "erosion": 1.0
       }
     },
     {
@@ -132,36 +140,6 @@
         }
       },
       "value": 1.0
-    },
-    {
-      "id": "spline",
-      "kind": "spline",
-      "target": "height",
-      "name": "spline",
-      "blend": "replace",
-      "weight": 1.0,
-      "enabled": true,
-      "spline": {
-        "width": 10.0,
-        "falloff": 10.0,
-        "closed": false,
-        "clearing": 0.0,
-        "points": [
-          [
-            16.494567955736215,
-            -53.42415731261238
-          ],
-          [
-            35.33358718321948,
-            -10.714322569606505
-          ],
-          [
-            101.23851876768131,
-            11.909683786790547
-          ]
-        ],
-        "material": "sand"
-      }
     }
   ],
   "materials": [

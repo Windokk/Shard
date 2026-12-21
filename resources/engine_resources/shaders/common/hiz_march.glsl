@@ -1,4 +1,4 @@
-// Hierarchical-Z march (Uludag, "Hi-Z Screen-Space Cone-Traced Reflections", GPU Pro 5), shared by the SSR and the SSGI traces.
+// Hierarchical-Z march (Uludag, "Hi-Z Screen-Space Cone-Traced Reflections", GPU Pro 5), used by the SSR trace.
 //
 // The includer declares, before including this file :
 //   sampler2D uHiZ (closest-depth chain, depth.glsl's reversed depth), mat4 uProjection,

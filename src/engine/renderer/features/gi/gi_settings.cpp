@@ -17,6 +17,16 @@ namespace Shard::Engine::Rendering {
         if (json.contains("settings") && json["settings"].is_object())
             gi.settings = json["settings"];
 
+        // The screen-space model was removed : its settings (the blob is shared by the models, kept when another one is chosen) mean nothing to the others, and its
+        // quality / intensity keys would be read as theirs. A world that asked for it gets the radiance cascades with their defaults.
+        const bool legacy = gi.model == "ssgi" || gi.settings.contains("maxDistance") || gi.settings.contains("thickness") || gi.settings.contains("fallback");
+        if (legacy)
+        {
+            gi.settings = nlohmann::json::object();
+            if (gi.model == "ssgi")
+                gi.model = "rc";
+        }
+
         return gi;
     }
 

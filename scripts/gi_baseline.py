@@ -40,8 +40,8 @@ WORLDS = {
     "sponza": {"world": "sponza.world", "views": SPONZA_VIEWS, "project": None},
     "sponza_baked": {"world": "sponza.world", "views": SPONZA_VIEWS, "project": "baked"},
     # SSR is off in the world : this covers the screen-space reflections (Hi-Z, colour pyramid, trace, temporal)
-    # Screen-space GI model (gi.model ssgi) : trace, temporal accumulation, a-trous, upsample
-    "sponza_ssgi": {"world": "sponza.world", "views": SPONZA_VIEWS, "project": None, "commands": ["gi.model ssgi"]},
+    # Radiance cascades model (gi.model rc) : trace, visibility, merge, SH
+    "sponza_rc": {"world": "sponza.world", "views": SPONZA_VIEWS, "project": None, "commands": ["timescale 0", "gi.model rc"]},
     "sponza_ssr": {"world": "sponza.world", "views": SPONZA_VIEWS, "project": "ssr", "commands": ["render.ssr on maxRoughness 1 intensity 1"]},
 }
 SIDES = ["opengl:forward_plus", "opengl:deferred", "vulkan:forward_plus", "vulkan:deferred"]

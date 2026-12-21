@@ -50,7 +50,7 @@ namespace Shard::Engine::Rendering {
     };
 
     // The pyramids the screen-space features share : the compute shaders that build them, and the textures of the main view.
-    // SSR, the occlusion culling and (next) SSGI / radiance cascades build and read their pyramids through it instead of each carrying its own copy.
+    // SSR, the occlusion culling and  build and read their pyramids through it instead of each carrying its own copy.
     // Hi-Z keeps one chain per depth buffer : the culling builds several per frame (a chain per pass, from that pass's depth), the main view's chain is `MainHiZ()`.
     class ScreenSpaceService
     {
@@ -74,7 +74,7 @@ namespace Shard::Engine::Rendering {
 
             void BuildColorPyramid(const ColorPyramid& pyramid, uint32_t sceneColorTexture);
 
-            // The main view's pyramids. Whichever screen-space feature needs them first in the frame builds them (SSR, SSGI), the others read the same textures :
+            // The main view's pyramids. Whichever screen-space feature needs them first in the frame builds them (SSR), the others read the same textures :
             // call Prepare* from the pass, it builds once per frame and returns false when the chain could not be created.
             // The Hi-Z is the closest depth of the prepass, the colour pyramid is the scene colour as the pass runs (after the forward pass : the colour of this frame).
             HiZPyramid& MainHiZ() { return m_MainHiZ; }

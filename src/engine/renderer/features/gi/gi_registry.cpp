@@ -6,6 +6,10 @@ namespace Shard::Engine::Rendering {
 
     std::string ResolveGIModel(const std::string& requested)
     {
+        // The screen-space model was removed : the worlds that asked for it get the radiance cascades, the model that replaced it
+        if (requested == "ssgi")
+            return GIRegistry::Get().Has("rc") ? "rc" : "ddgi";
+
         if (requested == kGIModelAuto || !GIRegistry::Get().Has(requested))
             return "ddgi";
         return requested;

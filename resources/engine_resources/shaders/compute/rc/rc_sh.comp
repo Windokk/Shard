@@ -1,0 +1,68 @@
+#version 430 core
+
+// Radiance cascades : projects the merged radiance of each cascade 0 probe on spherical harmonics, which is what the surfaces (and the next frame's bounces) read. Four texels per probe :
+// (9 texels per probe : L00 rgb with the share of the rays that did not end behind a back face, then L1 y z x, L2 xy yz z2 xz x2-y2), the coefficients L_lm of the radiance, Y_lm included :
+// RC_SampleIrradiance evaluates the cosine-convolved irradiance / pi from them. (L1 alone is too coarse : it lights the surfaces that face away from a bright patch, and the bounces read it back.)
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uMerged;
+layout(r16f, binding = 1) readonly uniform image2D uDist;
+layout(rgba16f, binding = 2) writeonly uniform image2D uSH;
+layout(rgba16f, binding = 3) readonly uniform image2D uNeighbors;
+
+uniform int uGrid;
+uniform int uTile;
+
+#include "../../common/rc_common.glsl"
+
+void main()
+{
+    int p = int(gl_GlobalInvocationID.x);
+    if (p >= uGrid * uGrid * uGrid)
+        return;
+
+    ivec3 slot = RC_SlotFromIndex(p, uGrid);
+
+    vec3 c[9];
+    for (int k = 0; k < 9; k++)
+        c[k] = vec3(0.0);
+    float weightSum = 0.0;
+    float valid = 0.0;
+
+    for (int i = 0; i < uTile * uTile; i++)
+    {
+        ivec2 d = ivec2(i % uTile, i / uTile);
+        vec3 dir = OctDecode((vec2(d) + 0.5) / float(uTile) * 2.0 - 1.0);
+        ivec2 texel = RC_Texel(slot, uGrid, uTile, d);
+
+        // Solid angle of an octahedral texel, up to a constant
+        float l1 = abs(dir.x) + abs(dir.y) + abs(dir.z);
+        float weight = l1 * l1 * l1;
+
+        vec3 radiance = imageLoad(uMerged, texel).rgb * weight;
+        c[0] += radiance * 0.282095;
+        c[1] += radiance * (0.488603 * dir.y);
+        c[2] += radiance * (0.488603 * dir.z);
+        c[3] += radiance * (0.488603 * dir.x);
+        c[4] += radiance * (1.092548 * dir.x * dir.y);
+        c[5] += radiance * (1.092548 * dir.y * dir.z);
+        c[6] += radiance * (0.315392 * (3.0 * dir.z * dir.z - 1.0));
+        c[7] += radiance * (1.092548 * dir.x * dir.z);
+        c[8] += radiance * (0.546274 * (dir.x * dir.x - dir.y * dir.y));
+        weightSum += weight;
+
+        valid += imageLoad(uDist, texel).r < 0.0 ? 0.0 : 1.0;
+    }
+
+    // The weights sum to 4 pi
+    float scale = 12.5663706 / max(weightSum, 1e-5);
+
+    ivec2 t0 = ivec2(slot.x + slot.z * uGrid, slot.y * 9);
+    imageStore(uSH, t0, vec4(c[0] * scale, valid / float(uTile * uTile)));
+
+    // The alpha of the rows 1 to 3 holds the 27 bits of the probe's visibility of its neighbours (rc_visibility.comp)
+    vec3 neighbors = imageLoad(uNeighbors, ivec2(slot.x + slot.z * uGrid, slot.y)).rgb;
+    for (int k = 1; k < 9; k++)
+        imageStore(uSH, t0 + ivec2(0, k), vec4(c[k] * scale, k <= 3 ? neighbors[k - 1] : 0.0));
+}

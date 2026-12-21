@@ -43,7 +43,7 @@ namespace Shard::Engine::Rendering {
     class SubsurfaceBlurManager;
     class TransmissionManager;
     class ScreenSpaceService;
-    class SSGIManager;
+    class RCManager;
 
     /// @todo move this in a "setting manager" system
     struct RendererSettings{
@@ -230,8 +230,8 @@ bool GetCurrentView(RenderView& out) override;
             const std::shared_ptr<SSAOManager> GetSSAOManager() override { return m_SSAOManager; }
             const std::shared_ptr<LightCullingManager> GetLightCullingManager() override { return m_LightCullingManager; }
             const std::shared_ptr<SSRManager>& GetSSRManager() const { return m_SSRManager; }
-            const std::shared_ptr<SSGIManager>& GetSSGIManager() const { return m_SSGIManager; }
-            // The Hi-Z / colour pyramids the screen-space features share (SSR, occlusion culling, later SSGI).
+            const std::shared_ptr<RCManager>& GetRCManager() const { return m_RCManager; }
+            // The Hi-Z / colour pyramids the screen-space features share (SSR, occlusion culling).
             ScreenSpaceService* GetScreenSpaceService() const { return m_ScreenSpace.get(); }
             const std::shared_ptr<VelocityManager>& GetVelocityManager() const { return m_VelocityManager; }
 
@@ -384,7 +384,7 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<SSAOManager> m_SSAOManager;
             std::shared_ptr<ScreenSpaceService> m_ScreenSpace;
             std::shared_ptr<SSRManager> m_SSRManager;
-            std::shared_ptr<SSGIManager> m_SSGIManager;
+            std::shared_ptr<RCManager> m_RCManager;
             std::shared_ptr<VelocityManager> m_VelocityManager;
             std::shared_ptr<TaaManager> m_TaaManager;
             std::shared_ptr<FogManager> m_FogManager;

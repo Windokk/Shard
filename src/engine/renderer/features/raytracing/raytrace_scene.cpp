@@ -211,7 +211,7 @@ namespace Shard::Engine::Rendering::Raytracing {
         return BuildFromSnapshot(CaptureSnapshot(scene));
     }
 
-    RaytraceSceneSnapshot SceneBuilder::CaptureSnapshot(const RenderSnapshot& scene, bool excludeMasked)
+    RaytraceSceneSnapshot SceneBuilder::CaptureSnapshot(const RenderSnapshot& scene, bool excludeMasked, const std::function<bool(const MeshProxy&)>& include)
     {
         RaytraceSceneSnapshot snapshot;
 
@@ -219,6 +219,9 @@ namespace Shard::Engine::Rendering::Raytracing {
 
         for (const MeshProxy& proxy : scene.meshes)
         {
+            if (include && !include(proxy))
+                continue;
+
             const std::shared_ptr<Mesh>& mesh = proxy.mesh;
             if (!mesh)
                 continue;

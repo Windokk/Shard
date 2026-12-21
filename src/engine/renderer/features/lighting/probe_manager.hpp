@@ -17,6 +17,7 @@
 #include "engine/assets/vfs/filesystem.hpp"
 #include "engine/renderer/features/lighting/light_manager.hpp"
 #include "engine/renderer/features/lighting/probe_bake.hpp"
+#include "engine/renderer/features/raytracing/bvh.hpp"
 #include "engine/renderer/features/raytracing/raytrace_scene.hpp"
 #include "engine/renderer/rhi/render_snapshot.hpp"
 
@@ -60,7 +61,7 @@ namespace Shard::Engine::Rendering {
             ProbeManager();
             ~ProbeManager();
 
-            void RebuildScene(const RenderSnapshot& scene);
+            void RebuildScene(const RenderSnapshot& scene, bool keepOldScene = false);
 
             void Sync(const RenderSnapshot& scene);
 
@@ -102,6 +103,22 @@ namespace Shard::Engine::Rendering {
             const char* GetSceneBuildPhase() const { return m_SceneBuildPhase.load(std::memory_order_relaxed); }
 
             bool IsReady() const;
+
+            // Another consumer of the BVH (the radiance cascades) asks for the scene to be built even when no probe volume needs it. It is built once per request ; `signature` changes
+            // (a model added or removed) when the world's geometry did, and the scene is built again.
+            // staticExcluded : the models left out of the static BVH because they move (UpdateDynamicScene traces them from a second one).
+            void SetSceneRequested(bool requested, uint64_t signature = 0, std::unordered_set<uint64_t> staticExcluded = {});
+            bool IsSceneBuilt() const { return m_SceneBuilt; }
+
+            // Called every frame by a consumer of the BVH, with the keys of the models that move : they are rebuilt into a small BVH of their own, on a worker, each time one of them moves,
+            // and appended to the static one (the same buffers, so every trace sees them). Instance batches are not supported.
+            void UpdateDynamicScene(const RenderSnapshot& scene, const std::unordered_set<uint64_t>& dynamicKeys);
+
+            struct SceneBuffers
+            {
+                std::shared_ptr<StorageBuffer> bvh, positions, attribs, materials;
+            };
+            SceneBuffers GetSceneBuffers() const { return SceneBuffers{m_BVHBuffer, m_PosBuffer, m_AttribBuffer, m_MatBuffer}; }
 
             bool IsVolumeReady(int index) const;
             std::shared_ptr<Texture2D> GetIrradianceAtlas(int index) const;
@@ -163,6 +180,8 @@ namespace Shard::Engine::Rendering {
 
             void EnsureShaders();
             void UploadScene(const Raytracing::RaytraceScene& scene);
+            // Writes the moving models after the static BVH : the top node (0) becomes the parent of the static root (moved to the end) and of the root of the moving models' own BVH
+            void ApplyDynamicScene();
 
             VolumeSlot* FindSlot(uint64_t key);
             const VolumeSlot* FindSlot(uint64_t key) const;
@@ -210,6 +229,21 @@ namespace Shard::Engine::Rendering {
             std::unordered_set<std::string> m_BakedRequested;
 
             bool m_SceneBuilt = false;
+            bool m_SceneRequested = false;
+            bool m_SceneRequestServed = false;
+            uint64_t m_SceneRequestSignature = 0;
+            std::unordered_set<uint64_t> m_StaticExcluded;
+
+            // The moving models' BVH, appended to the static one in the same buffers
+            Raytracing::BVHNode m_StaticRoot{};
+            uint32_t m_StaticNodes = 0, m_StaticTris = 0, m_StaticMats = 0;
+            uint32_t m_NodeCapacity = 0, m_TriCapacity = 0, m_MatCapacity = 0;     // elements of the buffers
+            uint32_t m_DynTriReserve = 16384, m_DynMatReserve = 64;
+            Raytracing::RaytraceScene m_DynScene;      // material ids relative to its own list
+            bool m_HaveDynScene = false;
+            uint32_t m_LastDynTris = 0;
+            std::future<Raytracing::RaytraceScene> m_PendingDynBuild;
+            uint64_t m_DynBuildHash = 0, m_DynSubmittedHash = 0;
             std::shared_ptr<StorageBuffer> m_BVHBuffer;
             std::shared_ptr<StorageBuffer> m_PosBuffer;
             std::shared_ptr<StorageBuffer> m_AttribBuffer;
