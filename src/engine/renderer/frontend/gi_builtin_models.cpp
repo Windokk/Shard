@@ -1,4 +1,4 @@
-#include "gi_registry.hpp"
+#include "engine/renderer/features/gi/gi_registry.hpp"
 
 #include "engine/renderer/features/gi/rc_manager.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
