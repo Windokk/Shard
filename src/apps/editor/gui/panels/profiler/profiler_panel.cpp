@@ -30,6 +30,17 @@ namespace Shard::Editor::GUI{
         }
     }
 
+    static float ThreadCategoryMs(const Engine::Debugging::FrameProfile& frame, size_t category, bool renderThread)
+    {
+        const float renderMs = frame.renderCategoryMs[category];
+        return renderThread ? renderMs : std::max(0.0f, frame.categoryMs[category] - renderMs);
+    }
+
+    static bool HasRenderThreadSamples(const Engine::Debugging::FrameProfile& frame)
+    {
+        return std::any_of(frame.renderCategoryMs.begin(), frame.renderCategoryMs.end(), [](float ms){ return ms > 0.0f; });
+    }
+
     void ProfilerPanel::Draw()
     {
         ImGui::Begin("Profiler");
@@ -46,7 +57,7 @@ namespace Shard::Editor::GUI{
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("Refresh interval", &refreshIntervalSeconds, 0.05f, 2.0f, "%.2f s");
 
-        ImGui::Text("Main thread time: %.2f ms", displayedFrame.frameMs);
+        ImGui::Text("Main thread time: %.2f ms", displayedFrame.totalMs);
         ImGui::Text("Render thread time: %.2f ms", displayedFrame.renderMs);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("With a render thread : from the start of the frame on the main thread to the end of its swap on the render thread.\nWithout one (render.thread 0) : time the main thread spent drawing and presenting, already part of the main thread time.");
@@ -66,33 +77,51 @@ namespace Shard::Editor::GUI{
         }
 
         ImGui::Separator();
-        ImGui::TextUnformatted("Breakdown (last frame)");
+        const bool hasRenderThread = HasRenderThreadSamples(displayedFrame);
+
+        ImGui::TextUnformatted("Main thread (last frame)");
         ImGui::TextDisabled("Click a category to expand its sub-counters");
-        DrawBreakdown(displayedFrame);
+        DrawBreakdown(displayedFrame, false);
+        if (hasRenderThread)
+        {
+            ImGui::Separator();
+            ImGui::TextUnformatted("Render thread (last frame)");
+            ImGui::TextDisabled("Runs in parallel with the main thread");
+            DrawBreakdown(displayedFrame, true);
+        }
+
         ImGui::Separator();
-        ImGui::TextUnformatted("History");
-        DrawHistory(*profiler);
+        ImGui::TextUnformatted(hasRenderThread ? "Main thread history" : "History");
+        DrawHistory(*profiler, false);
+        if (hasRenderThread)
+        {
+            ImGui::TextUnformatted("Render thread history");
+            DrawHistory(*profiler, true);
+        }
+        ImGui::TextDisabled("White line = 16.6 ms (60 FPS budget)");
 
         ImGui::End();
     }
 
-    void ProfilerPanel::DrawBreakdown(const FrameProfile& frame)
+    void ProfilerPanel::DrawBreakdown(const FrameProfile& frame, bool renderThread)
     {
+        ImGui::PushID(renderThread);
+
         struct Entry { ProfileCategory category; float ms; };
 
         std::array<Entry, kProfileCategoryCount> entries{};
         for (size_t i = 0; i < kProfileCategoryCount; i++)
-            entries[i] = { static_cast<ProfileCategory>(i), frame.categoryMs[i] };
+            entries[i] = { static_cast<ProfileCategory>(i), ThreadCategoryMs(frame, i, renderThread) };
 
         std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b){
             return a.ms > b.ms;
         });
 
-        // Render thread time (mostly the present, which blocks on vsync/GPU) can exceed the simulation frame. Shares are taken of the larger of the two so they add up to 100%.
+        // Shares are of this thread's own frame.
         float categorySum = 0.0f;
         for (const Entry& entry : entries)
             categorySum += entry.ms;
-        const float denominator = std::max(frame.totalMs, categorySum);
+        const float denominator = std::max(renderThread ? frame.renderMs : frame.totalMs, categorySum);
 
         ImVec2 barPos = ImGui::GetCursorScreenPos();
         ImVec2 barSize = ImVec2(ImGui::GetContentRegionAvail().x, 20.0f);
@@ -140,15 +169,15 @@ namespace Shard::Editor::GUI{
                 ImGui::PopStyleColor();
 
             if (entry.category == ProfileCategory::Waiting && ImGui::IsItemHovered())
-                ImGui::SetTooltip("The simulation thread is idle, waiting for the render thread (vsync / GPU pacing).\nNot work : a frame made of this is limited by the display or the GPU.");
+                ImGui::SetTooltip("The main thread is idle, waiting for the render thread (vsync / GPU pacing).\nNot work : a frame made of this is limited by the display or the GPU.");
             else if (entry.category == ProfileCategory::Presentation && ImGui::IsItemHovered())
                 ImGui::SetTooltip("Handing the picture to the display : it blocks on vsync / the swapchain / the GPU, so it is waiting more than work.\nTaken on the render thread, a frame or so behind : a hitch (a resize, a swapchain rebuild) shows here against a later, shorter frame.");
             else if (entry.category == ProfileCategory::Rendering && ImGui::IsItemHovered())
-                ImGui::SetTooltip("Snapshot extraction (simulation thread) plus the render thread's frame.\nThe render thread runs in parallel : this can exceed what the simulation thread's frame leaves for it.");
+                ImGui::SetTooltip("%s", renderThread ? "Drawing the frame." : "Snapshot extraction, or the whole drawing without a render thread.");
 
-            if (isSelected && entry.category == ProfileCategory::Rendering)
+            if (isSelected && entry.category == ProfileCategory::Rendering && renderThread == HasRenderThreadSamples(frame))
             {
-                float renderingMs = frame.categoryMs[static_cast<size_t>(ProfileCategory::Rendering)];
+                const float renderingMs = frame.categoryMs[static_cast<size_t>(ProfileCategory::Rendering)];
 
                 ImGui::Indent(20.0f);
                 for (size_t s = 0; s < Engine::Debugging::kRenderSubSampleCount; s++)
@@ -164,9 +193,11 @@ namespace Shard::Editor::GUI{
 
             ImGui::PopID();
         }
+
+        ImGui::PopID();
     }
 
-    void ProfilerPanel::DrawHistory(const Profiler& profiler)
+    void ProfilerPanel::DrawHistory(const Profiler& profiler, bool renderThread)
     {
         const auto& history = profiler.GetProfileHistory();
         size_t count = profiler.GetProfileHistoryCount();
@@ -183,8 +214,8 @@ namespace Shard::Editor::GUI{
         {
             float stack = 0.0f;
             for (size_t c = 0; c < kProfileCategoryCount; c++)
-                stack += history[i].categoryMs[c];
-            maxMs = std::max(maxMs, std::max(history[i].totalMs, stack));
+                stack += ThreadCategoryMs(history[i], c, renderThread);
+            maxMs = std::max(maxMs, stack);
         }
         maxMs *= 1.1f;
 
@@ -209,7 +240,7 @@ namespace Shard::Editor::GUI{
             float yBase = p1.y;
             for (size_t c = 0; c < kProfileCategoryCount; c++)
             {
-                float h = (frame.categoryMs[c] / maxMs) * size.y;
+                float h = (ThreadCategoryMs(frame, c, renderThread) / maxMs) * size.y;
                 if (h <= 0.0f)
                     continue;
 
@@ -225,6 +256,5 @@ namespace Shard::Editor::GUI{
         draw->PopClipRect();
 
         ImGui::Dummy(size);
-        ImGui::TextDisabled("White line = 16.6 ms (60 FPS budget)");
     }
 }

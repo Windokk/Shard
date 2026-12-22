@@ -10,8 +10,8 @@ namespace Shard::Editor::GUI{
             void Draw();
 
         private:
-            void DrawBreakdown(const Engine::Debugging::FrameProfile& frame);
-            void DrawHistory(const Engine::Debugging::Profiler& profiler);
+            void DrawBreakdown(const Engine::Debugging::FrameProfile& frame, bool renderThread);
+            void DrawHistory(const Engine::Debugging::Profiler& profiler, bool renderThread);
 
             float refreshIntervalSeconds = 0.25f;
             float timeSinceRefresh = 0.0f;

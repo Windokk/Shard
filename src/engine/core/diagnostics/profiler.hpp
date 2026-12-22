@@ -76,6 +76,8 @@ namespace Shard::Engine::Debugging{
 
     struct FrameProfile {
         std::array<float, kProfileCategoryCount> categoryMs{};
+        // The part of categoryMs taken on the render thread, zero without one. The two threads overlap : main thread = categoryMs - renderCategoryMs.
+        std::array<float, kProfileCategoryCount> renderCategoryMs{};
         std::array<float, kRenderSubSampleCount> renderSubMs{};
         float totalMs = 0.0f;
         float renderMs = 0.0f;

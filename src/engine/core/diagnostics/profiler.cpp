@@ -1,5 +1,7 @@
 #include "profiler.hpp"
 
+#include <algorithm>
+
 #include "engine/core/diagnostics/logger.hpp"
 
 namespace Shard::Engine::Debugging{
@@ -174,6 +176,9 @@ namespace Shard::Engine::Debugging{
         if (render)
         {
             otherThreadMs = render->categoryMs;
+            frame.renderCategoryMs = render->categoryMs;
+            float& renderSideMs = frame.renderCategoryMs[static_cast<size_t>(ProfileCategory::Rendering)];
+            renderSideMs = std::max(0.0f, renderSideMs - render->subSampleCount * m_SampleOverheadMs);
             for (size_t i = 0; i < kProfileCategoryCount; i++)
                 frame.categoryMs[i] += render->categoryMs[i];
             for (size_t i = 0; i < kRenderSubSampleCount; i++)
