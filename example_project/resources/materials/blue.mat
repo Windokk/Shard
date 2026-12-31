@@ -1,0 +1,20 @@
+{
+    "doubleSided": false,
+    "recievesShadows": true,
+    "renderMode": "opaque",
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "metallic": 0.5
+        },
+        {
+            "roughness": 0.5
+        },
+        {
+            "useEnvReflections": false
+        },
+        {
+            "albedo": "textures/generic/blue.png"
+        }
+    ]
+}

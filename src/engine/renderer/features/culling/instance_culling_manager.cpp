@@ -68,17 +68,34 @@ namespace Shard::Engine::Rendering {
 
     void InstanceCullingManager::Generate(const InstanceDraw& instances)
     {
-        if (instances.generated || !instances.set || !instances.set->field || !instances.buffer || !instances.fieldBuffer)
+        const bool own = !instances.generated && instances.set && instances.set->field && instances.fieldBuffer;
+        const bool grouped = instances.pending && !instances.pending->empty();
+        if (!instances.buffer || (!own && !grouped))
             return;
-        instances.generated = true;
+        if (own)
+        {
+            instances.generated = true;
+            Generate(*instances.set->field, *instances.buffer, *instances.fieldBuffer, 0, glm::vec3(0.0f));
+        }
+        if (grouped)
+        {
+            for (const InstanceDraw::PendingField& pending : *instances.pending)
+                Generate(*pending.field, *instances.buffer, *pending.samples, pending.first, pending.offset);
+            instances.pending->clear();
+        }
+    }
+
+    void InstanceCullingManager::Generate(const InstanceField& field, StorageBuffer& transforms, StorageBuffer& samples, uint32_t first, const glm::vec3& offset)
+    {
         if (!m_GeneratePipeline)
             return;
 
-        const InstanceField& field = *instances.set->field;
         GpuScope scope(m_Renderer->GetRendererAPI()->GetGpuProfiler(), "  generate instances");
         m_GeneratePipeline->Bind();
-        instances.buffer->Bind(InstanceDraw::kBinding);
-        instances.fieldBuffer->Bind(kFieldBinding);
+        transforms.Bind(InstanceDraw::kBinding);
+        samples.Bind(kFieldBinding);
+        m_GenerateShader->SetInt("uFirst", int(first));
+        m_GenerateShader->SetVec3("uOffset", offset);
         m_GenerateShader->SetInt("uCells", int(field.cells));
         m_GenerateShader->SetFloat("uHalf", field.halfSize);
         m_GenerateShader->SetFloat("uCell", field.cell);
@@ -234,11 +251,14 @@ namespace Shard::Engine::Rendering {
             m_Shader->SetMat4("uModel", command->modelMatrix);
             for (int i = 0; i < 6; ++i)
                 m_Shader->SetVec4("uPlane" + std::to_string(i), view.hasPlanes ? view.planes[i] : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
-            m_Shader->SetVec4("uEye", glm::vec4(view.eye, view.lodScale * (instances.set && instances.set->motion.wind.x > 0.0f ? view.foliageBias : 1.0f)));
+            m_Shader->SetVec4("uEye", glm::vec4(view.eye, view.lodScale * (instances.set && instances.set->motion.IsFoliage() ? view.foliageBias : 1.0f)));
             m_Shader->SetVec4("uSphere", instances.sphere);
             m_Shader->SetVec4("uLodSizes", glm::vec4(kLodSizes[0], kLodSizes[1], kLodSizes[2], 0.0f));
             m_Shader->SetInt("uCrossfade", view.crossfade ? 1 : 0);
             m_Shader->SetFloat("uThin", view.thinning);
+            // grass only : a tree (hierarchical wind) may have a collider, leaving it out would show
+            const bool grass = instances.set && instances.set->motion.IsFoliage() && instances.set->motion.fade.z < 0.5f;
+            m_Shader->SetFloat("uDensity", grass ? view.foliageDensity : 1.0f);
             float shadowDistance = 0.0f;
             if (view.shadow)
             {

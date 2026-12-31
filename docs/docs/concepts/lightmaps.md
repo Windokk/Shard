@@ -2,7 +2,7 @@
 
 A lightmap stores the diffuse light reaching a surface: sky light, the lights you choose to bake, and the light bouncing between surfaces. It is computed once with the engine's path tracer and saved in a texture mapped onto the surface. At runtime the forward pass only samples it. This gives soft, noise-free shadows, color bleeding and ambient occlusion at a few centimeters per texel, at no per-frame cost.
 
-Lightmaps work next to the real-time GI probes and don't replace them. Moving models are still lit by the probes, and baked models still take their reflections from them.
+Lightmaps work together with the real-time [global illumination](renderer.md#global-illumination) and don't replace it. Moving models are lit by the probe volumes or the radiance cascades, and baked models take their reflections from them.
 
 ## Workflow
 
@@ -24,7 +24,7 @@ Lightmaps work next to the real-time GI probes and don't replace them. Moving mo
 
 3. **Bake.** Go to *World Settings > Rendering > Lightmaps > Bake*, or run `lightmaps.bake` in the console. The bake is spread over several frames with a progress notification, so the editor stays usable. Save the world when it finishes: the world file stores each model's lightmap location, and the pages are written to `lightmaps/<world>.lightmap` in the project.
 
-4. **Iterate.** After changing a light or moving a static model, press *Re-bake*. *Delete* removes the lightmaps and goes back to probe lighting.
+4. **Iterate.** After changing a light or moving a static model, press *Re-bake*. *Delete* removes the lightmaps : static models are then lit like the others.
 
 ## Settings
 

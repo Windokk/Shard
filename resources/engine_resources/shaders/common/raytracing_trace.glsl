@@ -134,8 +134,9 @@ bool IntersectTriangleAny(vec3 ro, vec3 rd, uint triIdx, float maxT)
 #endif
 }
 
-// Fixed stack. Writing past a local array is UB and was seen hanging the driver, so pushes and iterations are capped as a safety net.
-const int BVH_STACK_SIZE = 64;
+// Fixed stack : a traversal keeps one sibling per level at most, and BVHBuilder bounds the depth (kMaxDepth). Writing past a local array is UB and was seen hanging the driver, so pushes and
+// iterations are capped as a safety net. Keep it small : NVIDIA's OpenGL compiler makes a shader with large local arrays several times slower.
+const int BVH_STACK_SIZE = 32;
 
 bool TraceRayAny(vec3 ro, vec3 rd, float maxT)
 {

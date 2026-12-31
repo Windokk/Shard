@@ -1,0 +1,128 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_ARB_bindless_texture : require
+
+// The debug view of the traced scene (TracedSceneView) : primary rays through every pixel, shown, and counted against what the G-buffer holds there.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform writeonly image2D uOutput;
+layout(binding = 0) uniform accelerationStructureEXT uTracedScene;
+#ifdef SHARD_GBUFFER_MS
+layout(binding = 42) uniform sampler2DMS uAlbedo;   // sRGB encoded in a linear texture
+#else
+layout(binding = 42) uniform sampler2D uAlbedo;
+#endif
+
+uniform int uMode;                  // TracedSceneView::Mode
+uniform float uConeSpread;          // the angle a pixel is seen under
+
+#include "../../common/rt_gbuffer.glsl"
+#include "../../common/raytracing_types.glsl"
+#include "../../common/normal_map.glsl"
+
+#define TRACED_GEOMETRY_BINDING 1
+#define TRACED_MATERIAL_BINDING 2
+#define TRACED_SURFACE_COLOR_UNIT 43
+#define TRACED_SURFACE_NORMAL_UNIT 44
+#include "../../common/traced_hit.glsl"
+
+// TracedSceneView::Counter
+layout(std430, binding = 3) buffer Counters { uint counters[]; };
+const uint COUNT_BOTH = 0u;             // a surface in the G-buffer and along the ray
+const uint COUNT_GBUFFER_ONLY = 1u;
+const uint COUNT_TRACED_ONLY = 2u;
+const uint COUNT_NEITHER = 3u;
+const uint COUNT_DEPTH = 4u;            // the two distances differ by more than 1 %
+const uint COUNT_NORMAL = 5u;           // vertex normals more than 5 degrees apart, where the depths agree
+const uint COUNT_SHADING_NORMAL = 6u;   // the same with the normal maps
+const uint COUNT_ALBEDO = 7u;           // a channel more than 0.1 apart
+const uint COUNT_ALBEDO_SUM = 8u;       // of the largest channel difference, in 255ths
+
+const float COS_5_DEGREES = 0.9961947;
+
+vec3 ToLinear(vec3 c)
+{
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+vec3 InstanceColor(uint index)
+{
+    uint h = (index + 1u) * 2654435761u;    // 0 would be black, the colour of nothing
+    return vec3((h >> 8) & 255u, (h >> 16) & 255u, (h >> 24) & 255u) / 255.0;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOutput);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    // Reversed depth : 1 is the near plane. A second depth gives the direction, finite whatever the projection.
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    vec3 nearPoint = PositionFromDepth(uv, 1.0, uInvViewProjection);
+    vec3 direction = normalize(PositionFromDepth(uv, 0.5, uInvViewProjection) - nearPoint);
+
+    // To the far plane, as the raster draws ; very far when there is none
+    float farthest = distance(nearPoint, PositionFromDepth(uv, 0.0, uInvViewProjection));
+    TracedSurface traced = TracePrimary(nearPoint, direction, farthest, uConeSpread);
+
+    PixelSurface drawn;
+    bool hasDrawn = LoadSurface(pixel, size, drawn);
+
+    vec3 difference = vec3(0.0);
+    if (hasDrawn && traced.hit)
+    {
+        atomicAdd(counters[COUNT_BOTH], 1u);
+
+        float drawnDistance = length(drawn.position - uCameraPosition);
+        float tracedDistance = length(traced.position - uCameraPosition);
+        if (abs(drawnDistance - tracedDistance) > 0.01 * drawnDistance)
+        {
+            atomicAdd(counters[COUNT_DEPTH], 1u);
+            difference = vec3(1.0, 0.0, 0.0);
+        }
+        else
+        {
+            // What the rays and the raster see at the same place
+            if (dot(drawn.geometricNormal, traced.normal) < COS_5_DEGREES)
+            {
+                atomicAdd(counters[COUNT_NORMAL], 1u);
+                difference.g = 1.0;
+            }
+            if (dot(drawn.normal, traced.shadingNormal) < COS_5_DEGREES)
+            {
+                atomicAdd(counters[COUNT_SHADING_NORMAL], 1u);
+                difference.g = max(difference.g, 0.5);
+            }
+            vec3 delta = abs(ToLinear(texelFetch(uAlbedo, pixel, 0).rgb) - traced.albedo);
+            float largest = min(max(max(delta.r, delta.g), delta.b), 1.0);
+            atomicAdd(counters[COUNT_ALBEDO_SUM], uint(largest * 255.0 + 0.5));
+            if (largest > 0.1)
+                atomicAdd(counters[COUNT_ALBEDO], 1u);
+            difference.b = largest;
+        }
+    }
+    else if (hasDrawn)
+    {
+        atomicAdd(counters[COUNT_GBUFFER_ONLY], 1u);
+        difference = vec3(1.0, 0.0, 1.0);
+    }
+    else if (traced.hit)
+    {
+        atomicAdd(counters[COUNT_TRACED_ONLY], 1u);
+        difference = vec3(1.0, 1.0, 0.0);
+    }
+    else
+        atomicAdd(counters[COUNT_NEITHER], 1u);
+
+    vec3 color = vec3(0.0);
+    if (uMode == 3)
+        color = difference;
+    else if (traced.hit)
+        color = uMode == 0 ? traced.albedo : uMode == 1 ? traced.shadingNormal * 0.5 + 0.5 : InstanceColor(traced.instance);
+    imageStore(uOutput, pixel, vec4(color, 1.0));
+}

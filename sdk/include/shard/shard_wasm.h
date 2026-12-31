@@ -1,4 +1,4 @@
-/* Sandboxed plugins (tier 2, "abi": "wasm1") : the C ABI, for a module built for wasm32 (docs/design-notes/wasm-sandbox.fr.md).
+/* Sandboxed plugins (tier 2, "abi": "wasm1") : the C ABI, for a module built for wasm32.
  * Experimental : it is not covered by the ABI's compatibility promise yet.
  *
  * A sandboxed plugin is the plugin you would write for the C ABI (shard.h, or shard/game.hpp in C++), compiled to WebAssembly. It can touch

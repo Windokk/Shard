@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstring>
 #include <initializer_list>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI {
 
@@ -235,10 +236,10 @@ namespace Shard::Editor::GUI {
                 return;
 
             ImFont* font = ImGui::GetFont();
-            const float fontSize = std::max(9.0f, size * 0.15f);
+            const float fontSize = std::max(Px(9.0f), size * 0.15f);
             const ImVec2 textSize = font->CalcTextSizeA(fontSize, 1000.0f, 0.0f, text);
-            const ImVec2 pad(3.0f, 1.0f);
-            const ImVec2 b1(max.x - 4.0f, max.y - 4.0f);
+            const ImVec2 pad = Px(3.0f, 1.0f);
+            const ImVec2 b1(max.x - Px(4.0f), max.y - Px(4.0f));
             const ImVec2 b0(b1.x - textSize.x - pad.x * 2.0f, b1.y - textSize.y - pad.y * 2.0f);
             drawList->AddRectFilled(b0, b1, IM_COL32(24, 24, 28, 230));
             drawList->AddText(font, fontSize, ImVec2(b0.x + pad.x, b0.y + pad.y), WithAlpha(accent, 0.95f), text);

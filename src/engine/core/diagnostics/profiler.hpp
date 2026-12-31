@@ -53,6 +53,17 @@ namespace Shard::Engine::Debugging{
         StateBinding,
         DrawElements,
         MultisampleResolve,
+        SceneExtraction,
+        FrameSetup,
+        SceneSync,
+        DrawListSort,
+        ExecutionOrder,
+        PluginFeatures,
+        PassDispatch,
+        PassCacheHash,
+        GpuCullingSetup,
+        PostProcessing,
+        EditorUI,
         COUNT
     };
 
@@ -64,10 +75,21 @@ namespace Shard::Engine::Debugging{
             case RenderSubSample::SSAOUpdate:         return "SSAO";
             case RenderSubSample::LightCullingUpdate: return "Light culling (Forward+)";
             case RenderSubSample::PassSetup:          return "Pass setup";
-            case RenderSubSample::Culling:            return "Culling";
+            case RenderSubSample::Culling:            return "Visibility";
             case RenderSubSample::StateBinding:       return "State binding";
-            case RenderSubSample::DrawElements:       return "glDrawElements";
-            case RenderSubSample::MultisampleResolve: return "MSAA resolve";
+            case RenderSubSample::DrawElements:       return "Draw calls";
+            case RenderSubSample::MultisampleResolve: return "Resolve & tonemap";
+            case RenderSubSample::SceneExtraction:    return "Scene extraction";
+            case RenderSubSample::FrameSetup:         return "Frame begin / end";
+            case RenderSubSample::SceneSync:          return "Scene sync";
+            case RenderSubSample::DrawListSort:       return "Draw list sort";
+            case RenderSubSample::ExecutionOrder:     return "Execution order";
+            case RenderSubSample::PluginFeatures:     return "Plugin features";
+            case RenderSubSample::PassDispatch:       return "Pass dispatch";
+            case RenderSubSample::PassCacheHash:      return "Pass cache hashing";
+            case RenderSubSample::GpuCullingSetup:    return "GPU culling setup";
+            case RenderSubSample::PostProcessing:     return "Post-processing";
+            case RenderSubSample::EditorUI:           return "Editor UI";
             default:                                  return "Unknown";
         }
     }
@@ -78,7 +100,10 @@ namespace Shard::Engine::Debugging{
         std::array<float, kProfileCategoryCount> categoryMs{};
         // The part of categoryMs taken on the render thread, zero without one. The two threads overlap : main thread = categoryMs - renderCategoryMs.
         std::array<float, kProfileCategoryCount> renderCategoryMs{};
+        // Each sub-sample is the time spent in it alone (a nested one pauses its parent), so together they never exceed Rendering.
         std::array<float, kRenderSubSampleCount> renderSubMs{};
+        // The part of renderSubMs taken on the render thread
+        std::array<float, kRenderSubSampleCount> renderThreadSubMs{};
         float totalMs = 0.0f;
         float renderMs = 0.0f;
         float frameMs = 0.0f;
@@ -220,7 +245,16 @@ namespace Shard::Engine::Debugging{
             size_t m_HistoryCount = 0;
 
             std::array<ProfileClock::time_point, kProfileCategoryCount> m_SampleStart{};
-            std::array<ProfileClock::time_point, kRenderSubSampleCount> m_RenderSubSampleStart{};
+
+            // The open sub-samples of one thread, the innermost one is the one being timed
+            struct SubSampleStack {
+                static constexpr size_t kDepth = 8;
+                std::array<RenderSubSample, kDepth> samples{};
+                std::array<float, kDepth> ms{};
+                size_t depth = 0;
+                ProfileClock::time_point since{};
+            };
+            SubSampleStack m_SubSampleStack;
 
             struct RenderSide {
                 std::array<float, kProfileCategoryCount> categoryMs{};
@@ -229,7 +263,7 @@ namespace Shard::Engine::Debugging{
                 ProfileClock::time_point frameStart{};
                 ProfileClock::time_point swapEnd{};
                 std::array<ProfileClock::time_point, kProfileCategoryCount> sampleStart{};
-                std::array<ProfileClock::time_point, kRenderSubSampleCount> subSampleStart{};
+                SubSampleStack subSamples;
             };
             RenderSide m_RenderLocal;
             uint64_t m_RenderFrame = 0;
@@ -254,6 +288,8 @@ namespace Shard::Engine::Debugging{
 
             // Begin/End pair cost measured at startup and subtracted, so only time in the measured code is reported
             float m_SampleOverheadMs = 0.0f;
+            // The part of that cost an empty sub-sample measures itself
+            float m_SubSampleInnerMs = 0.0f;
             uint32_t m_RenderSubSampleCount = 0;
 
             void CalibrateOverhead();

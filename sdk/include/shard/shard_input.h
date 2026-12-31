@@ -3,7 +3,7 @@
  * What the engine's input manager sees this frame, which is also what a recorded run replays : a script that reads input through here
  * behaves in a replay as the game did. The key and button numbers below are part of the ABI (the engine maps them to its own).
  *
- * 1.1 added, from event_count on, what a UI needs and polling cannot say : the events of the frame in the order they happened (key, text,
+ * From event_count on (minor 1) : what a UI needs and polling cannot say, the events of the frame in the order they happened (key, text,
  * mouse, wheel), the modifiers, the window's size, the clipboard, the cursor's shape, an IME's text box, and a way to say that a UI has taken
  * the mouse or the keyboard so that the game stops reacting to it. The events come from the window system, not from the recorded input : a
  * replay does not produce them, so use them for interfaces and never for what the simulation decides.

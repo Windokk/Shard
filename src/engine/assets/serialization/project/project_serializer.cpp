@@ -178,6 +178,9 @@ namespace Shard::Engine::Serialization{
                 if(rendering.contains("ssr") && rendering["ssr"].is_boolean())
                     renderingSettings.ssr = rendering["ssr"];
 
+                if(rendering.contains("giQuality") && rendering["giQuality"].is_number_unsigned())
+                    renderingSettings.giQuality = std::min<uint32_t>(rendering["giQuality"].get<uint32_t>(), 4);
+
                 if(rendering.contains("maxAnisotropy") && rendering["maxAnisotropy"].is_number_unsigned())
                     renderingSettings.maxAnisotropy = std::clamp<uint32_t>(rendering["maxAnisotropy"], 1u, 16u);
 
@@ -362,6 +365,7 @@ namespace Shard::Engine::Serialization{
         data["rendering"]["renderPipeline"] = pro->GetRenderingSettings()->renderPipeline;
         data["rendering"]["ssao"] = pro->GetRenderingSettings()->ssao;
         data["rendering"]["ssr"] = pro->GetRenderingSettings()->ssr;
+        data["rendering"]["giQuality"] = pro->GetRenderingSettings()->giQuality;
         data["rendering"]["maxAnisotropy"] = pro->GetRenderingSettings()->maxAnisotropy;
         {
             const Projects::ShadowSettings& shadows = pro->GetRenderingSettings()->shadows;

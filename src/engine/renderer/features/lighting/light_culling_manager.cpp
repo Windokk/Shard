@@ -74,12 +74,13 @@ namespace Shard::Engine::Rendering {
         if (!cam.valid)
             return;
 
-        auto viewport = renderer->GetViewportFramebuffer();
-        if (!viewport)
+        // The clusters are looked up with the pixel being drawn, so they cover the scene and not the display
+        auto scene = renderer->GetSceneFramebuffer();
+        if (!scene)
             return;
 
-        uint32_t width = viewport->GetWidth();
-        uint32_t height = viewport->GetHeight();
+        uint32_t width = scene->GetWidth();
+        uint32_t height = scene->GetHeight();
         if (width == 0 || height == 0)
             return;
 

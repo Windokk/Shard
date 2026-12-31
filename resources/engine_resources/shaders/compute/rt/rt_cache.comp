@@ -1,0 +1,100 @@
+#version 460
+
+// Hardware ray traced GI, the accumulation in the world (common/rt_cache.glsl). uMode 0 : every pixel adds what its rays found to the cell it lies in. uMode 1 : every cell averages
+// what it was given with what it held, and a cell nothing was added to for long is freed.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "../../common/rt_gbuffer.glsl"
+#include "../../common/rt_cache.glsl"
+
+layout(binding = 42) uniform sampler2D uNoisy;
+
+uniform int uMode;
+uniform int uCacheFrame;        // counts the frames, never wraps within a session
+
+const float MAX_SAMPLES = 1024.0;       // a cell follows a change of light over about this many rays
+const uint MAX_AGE = 900u;              // frames a cell is kept without being seen
+
+void Add()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(uNoisy, 0);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    PixelSurface surface;
+    if (!LoadSurface(pixel, size, surface))
+        return;
+    vec4 light = texelFetch(uNoisy, pixel, 0);
+    if (any(isnan(light)) || any(isinf(light)))
+        return;
+    light = clamp(light, vec4(0.0), vec4(32.0));
+
+    uint level, start;
+    float cell = CacheCellSize(surface.position, level);
+    uint key = CacheKey(surface.position, surface.geometricNormal, cell, level, start);
+
+    // The cell where it already is, else the first free slot after its own
+    uint slot = CACHE_SLOTS;
+    for (uint i = 0u; i < CACHE_PROBES && slot == CACHE_SLOTS; i++)
+        if (cacheCells[(start + i) & (CACHE_SLOTS - 1u)].key == key)
+            slot = (start + i) & (CACHE_SLOTS - 1u);
+    for (uint i = 0u; i < CACHE_PROBES && slot == CACHE_SLOTS; i++)
+    {
+        uint candidate = (start + i) & (CACHE_SLOTS - 1u);
+        uint held = atomicCompSwap(cacheCells[candidate].key, 0u, key);
+        if (held == 0u || held == key)
+            slot = candidate;
+    }
+    if (slot == CACHE_SLOTS)
+        return;
+
+    float brightness = dot(light.rgb, vec3(0.2126, 0.7152, 0.0722));
+    atomicAdd(cacheCells[slot].sumR, uint(light.r * CACHE_LIGHT_SCALE + 0.5));
+    atomicAdd(cacheCells[slot].sumG, uint(light.g * CACHE_LIGHT_SCALE + 0.5));
+    atomicAdd(cacheCells[slot].sumB, uint(light.b * CACHE_LIGHT_SCALE + 0.5));
+    atomicAdd(cacheCells[slot].sumSky, uint(light.a * CACHE_LIGHT_SCALE + 0.5));
+    atomicAdd(cacheCells[slot].sumSquare, uint(brightness * brightness * CACHE_SQUARE_SCALE + 0.5));
+    atomicAdd(cacheCells[slot].count, 1u);
+}
+
+void Resolve()
+{
+    uint slot = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 512u;
+    if (slot >= CACHE_SLOTS || cacheCells[slot].key == 0u)
+        return;
+
+    CacheCell cell = cacheCells[slot];
+    if (cell.count > 0u)
+    {
+        float count = float(cell.count);
+        vec4 added = vec4(cell.sumR, cell.sumG, cell.sumB, cell.sumSky) / (CACHE_LIGHT_SCALE * count);
+        float square = float(cell.sumSquare) / (CACHE_SQUARE_SCALE * count);
+        float samples = min(cell.stats.y + count, MAX_SAMPLES);
+        float alpha = min(count / samples, 1.0);
+        cell.mean = mix(cell.mean, added, alpha);
+        cell.stats = vec4(mix(cell.stats.x, square, alpha), samples, 0.0, 0.0);
+        cell.touched = uint(uCacheFrame);
+        cell.sumR = cell.sumG = cell.sumB = cell.sumSky = cell.sumSquare = cell.count = 0u;
+    }
+    else if (uint(uCacheFrame) - cell.touched > MAX_AGE)
+    {
+        cell.key = 0u;
+        cell.mean = vec4(0.0);
+        cell.stats = vec4(0.0);
+    }
+    else
+    {
+        return;
+    }
+    cacheCells[slot] = cell;
+}
+
+void main()
+{
+    if (uMode == 0)
+        Add();
+    else
+        Resolve();
+}

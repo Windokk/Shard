@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Image regression harness for the GI refactor (docs/design/realtime-gi-roadmap.md, phase -1).
+"""Image regression harness of the global illumination (docs/design/realtime-gi.md, "Validation").
 
   python scripts/gi_baseline.py capture [--tag NAME]     renders the matrix and stores it as the reference NAME (default "main")
   python scripts/gi_baseline.py check   [--tag NAME]     renders the matrix again and compares it with the reference NAME
@@ -12,7 +12,7 @@ engine console). To regenerate a reference for an older commit, check that commi
 
 The matrix is world x api x pipeline (--only filters : "sponza", "vulkan", "deferred", "sponza/opengl.forward_plus"...). --baked adds
 sponza_baked : Sponza with baked lightmaps, in a scratch project outside the repo (python scripts/gi_baked_project.py setup, then bake).
-Limits (--max-mean default 1.0 level of 255, the phase 0 criterion) apply per picture ; a blank picture always fails.
+Limits (--max-mean default 1.0 level of 255) apply per picture ; a blank picture always fails.
 Rendering reuses compare_frames.py, so the pictures are the ones `parity_test.sh` would produce.
 """
 import argparse

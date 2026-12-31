@@ -431,6 +431,7 @@ namespace Shard::Engine{
         m_QualityLevel = quality.presetActive ? int(quality.level) : int(Projects::QualityLevel::High);
 
         m_Context.renderer->SetOcclusionCullingEnabled(quality.rendering.occlusionCulling);
+        m_Context.renderer->SetFoliageQuality(quality.rendering.foliageDensity, quality.rendering.foliageDistance, quality.rendering.foliageDetail);
         m_Context.renderer->SetMultisampleCount(Projects::EffectiveMsaaSamples(quality.rendering));
         m_Context.renderer->SetTaaEnabled(Projects::EffectiveTaa(quality.rendering));
         m_Context.renderer->SetShadowSettings(quality.rendering.shadows);
@@ -598,6 +599,7 @@ namespace Shard::Engine{
                 }
 
                 SHARD_PROFILE_SCOPE(Debugging::ProfileCategory::Rendering);
+                SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::SceneExtraction);
 
                 poseOffsets->clear();
                 if(m_PlayMode && cvPhysicsInterpolate.Get() && c.fixedDeltaTime > 0.0f)

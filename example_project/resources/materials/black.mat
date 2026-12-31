@@ -1,0 +1,29 @@
+{
+    "doubleSided": false,
+    "recievesShadows": true,
+    "renderMode": "opaque",
+    "shader": "shaders/mesh/lit",
+    "uniforms": [
+        {
+            "albedo": "textures/black.png"
+        },
+        {
+            "metallicMap": "textures/white.png"
+        },
+        {
+            "roughnessMap": "textures/grey.png"
+        },
+        {
+            "normalMap": "textures/default_normal.png"
+        },
+        {
+            "metallic": 1.0
+        },
+        {
+            "roughness": 1.0
+        },
+        {
+            "useEnvReflections": false
+        }
+    ]
+}

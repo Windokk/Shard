@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -230,7 +231,7 @@ namespace Shard::Editor::GUI{
         if (!isOpen)
             return;
 
-        ImGui::SetNextWindowSize(ImVec2(960, 620), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Px(960, 620), ImGuiCond_FirstUseEver);
         if (focusRequested)
         {
             ImGui::SetNextWindowFocus();
@@ -243,10 +244,10 @@ namespace Shard::Editor::GUI{
         if (ImGui::Begin(title.c_str(), &isOpen))
         {
             const ImVec2 available = ImGui::GetContentRegionAvail();
-            const float settingsWidth = std::min(330.0f, available.x * 0.45f);
+            const float settingsWidth = std::min(Px(330.0f), available.x * 0.45f);
             const float spacing = ImGui::GetStyle().ItemSpacing.x;
 
-            if (ImGui::BeginChild("##TextureView", ImVec2(std::max(50.0f, available.x - settingsWidth - spacing), 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+            if (ImGui::BeginChild("##TextureView", ImVec2(std::max(Px(50.0f), available.x - settingsWidth - spacing), 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
             {
                 DrawToolbar();
 
@@ -325,7 +326,7 @@ namespace Shard::Editor::GUI{
         ImGui::SameLine();
         static const char* kBackdrops[] = { "Checker", "Black", "Grey", "White" };
         int backdropIndex = int(backdrop);
-        ImGui::SetNextItemWidth(90.0f);
+        ImGui::SetNextItemWidth(Px(90.0f));
         if (ImGui::Combo("##Backdrop", &backdropIndex, kBackdrops, IM_ARRAYSIZE(kBackdrops)))
             backdrop = Backdrop(backdropIndex);
     }
@@ -404,7 +405,7 @@ namespace Shard::Editor::GUI{
 
         if (backdrop == Backdrop::Checker)
         {
-            const float cell = 10.0f;
+            const float cell = Px(10.0f);
             const ImVec2 visibleMin = ImVec2(std::max(areaMin.x, origin.x), std::max(areaMin.y, origin.y));
             const ImVec2 visibleMax = ImVec2(std::min(areaMax.x, canvasMax.x), std::min(areaMax.y, canvasMax.y));
 

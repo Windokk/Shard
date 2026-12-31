@@ -18,6 +18,17 @@ namespace Shard::Editor::GUI{
 
             void SetCategories(std::vector<Category> categories) { m_Categories = std::move(categories); }
 
+            // Shows that category, the search cleared
+            void Select(const std::string& category)
+            {
+                for (size_t i = 0; i < m_Categories.size(); i++)
+                    if (m_Categories[i].name == category)
+                    {
+                        m_Selected = i;
+                        m_Search[0] = '\0';
+                    }
+            }
+
             void DrawSearchBar(float trailingWidth = 0.0f);
 
             void DrawBody();

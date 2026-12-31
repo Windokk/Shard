@@ -11,10 +11,10 @@
             "metallic": 1.0
         },
         {
-            "roughness": 1.0
+            "roughness": 0.0
         },
         {
-            "useEnvReflections": true
+            "useEnvReflections": false
         },
         {
             "metallicMap": "textures/bullet/Bullet_Metallic.png"

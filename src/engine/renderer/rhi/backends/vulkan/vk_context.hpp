@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "vk_common.hpp"
+#include "vk_dlss.hpp"
 
 namespace Shard::Engine::Rendering::VK {
 
@@ -48,6 +49,7 @@ namespace Shard::Engine::Rendering::VK {
         VkCompareOp compareOp = VK_COMPARE_OP_LESS;
         float anisotropy = 1.0f;
         float maxLod = 0.0f;
+        float mipBias = 0.0f;
         VkBorderColor border = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
 
         bool operator==(const SamplerKey& other) const;
@@ -60,6 +62,8 @@ namespace Shard::Engine::Rendering::VK {
         bool blockCompression = false;
         bool conservativeRaster = false;
         bool memoryBudget = false;
+        bool rayQuery = false;      // acceleration structures and ray queries (optional : nothing else needs them)
+        uint32_t scratchAlignment = 256;   // of the scratch memory of an acceleration structure build
         bool debugUtils = false;
         bool nullDescriptor = false;
         bool samplerAnisotropy = false;
@@ -101,6 +105,7 @@ namespace Shard::Engine::Rendering::VK {
             const VkPhysicalDeviceProperties& GetProperties() const { return m_Properties; }
             const VkPhysicalDeviceLimits& GetLimits() const { return m_Properties.limits; }
             const Capabilities& GetCaps() const { return m_Caps; }
+            RayReconstruction& GetRayReconstruction() { return m_RayReconstruction; }
             bool HasSurface() const { return m_Surface != VK_NULL_HANDLE; }
 
             static constexpr uint32_t kSlots = 4;
@@ -148,6 +153,10 @@ namespace Shard::Engine::Rendering::VK {
             uint32_t GetUniformRingGeneration() const { return m_UniformRingGeneration; }
 
             VkSampler GetSampler(const SamplerKey& key);
+
+            // Of the textures that follow it (TextureResource::followsMipBias), the ones already there included
+            void SetMipBias(float bias);
+            float GetMipBias() const { return m_MipBias; }
 
             bool AllocStaging(VkDeviceSize size, VkBuffer& buffer, VkDeviceSize& offset, void*& mapped);
 
@@ -218,6 +227,7 @@ namespace Shard::Engine::Rendering::VK {
             VkPipelineCache m_PipelineCache = VK_NULL_HANDLE;
             VkPhysicalDeviceProperties m_Properties{};
             Capabilities m_Caps;
+            RayReconstruction m_RayReconstruction;
 
             std::array<Slot, kSlots> m_Slots;
             uint32_t m_Current = 0;
@@ -247,6 +257,7 @@ namespace Shard::Engine::Rendering::VK {
             static constexpr uint32_t kUniformTailPadding = 64u * 1024u;
 
             std::unordered_map<SamplerKey, VkSampler, SamplerKeyHash> m_Samplers;
+            float m_MipBias = 0.0f;
 
             VkDescriptorSetLayout m_BindlessLayout = VK_NULL_HANDLE;
             VkDescriptorPool m_BindlessPool = VK_NULL_HANDLE;

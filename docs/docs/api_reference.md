@@ -54,7 +54,7 @@ Strings are `ShardStr` : UTF-8, not necessarily zero terminated, valid for the d
 
 Shard C ABI : base types, versions and rules. Compiles as C11 and as C++17.
 
-These headers ARE the ABI (see `docs/design-notes/c-abi-sdk.fr.md`, section 3). The rules :
+These headers ARE the ABI. The rules :
 
 * plain C : no classes, references, overloads or `enum class`; no `int`, `long`, `bool` or `size_t` inside a struct
 * every struct that crosses the boundary starts with `uint32_t structSize`; fields are only ever added at the END
@@ -243,7 +243,7 @@ SHARD_PLUGIN_EXPORT ShardResult shard_plugin_entry(const ShardHostApi* host, Sha
 
 ### shard_plugin.h
 
-Interface `"shard.plugin"` 1.2 : who the plugin is, as the host read it from the manifest, and where it runs. Thread : any. 1.1 added host and `has_permission` : ask for minor 1 (`query_interface`(`SHARD_IFACE_PLUGIN`, 1, 1, ...)) to call them. 1.2 added `random_stream` : ask for minor 2.
+Interface `"shard.plugin"` 1.2 : who the plugin is, as the host read it from the manifest, and where it runs. Thread : any. host and `has_permission` need minor 1 : ask for it (`query_interface`(`SHARD_IFACE_PLUGIN`, 1, 1, ...)) to call them. `random_stream` needs minor 2.
 
 | | Value | |
 |---|---|---|
@@ -347,7 +347,7 @@ ShardResult set_string(ShardPluginCtx ctx, ShardCVar cvar, ShardStr value);
 
 ### shard_commands.h
 
-Interface `"shard.commands"` 1.1 : console commands. The command is removed with the plugin (disable or unload). 1.1 added `execute`: running a command of the console (the engine's, a plugin's) from code -- what a UI button, a graph node or a script does.
+Interface `"shard.commands"` 1.1 : console commands. The command is removed with the plugin (disable or unload). `execute` (minor 1) : running a command of the console (the engine's, a plugin's) from code -- what a UI button, a graph node or a script does.
 
 | | Value | |
 |---|---|---|
@@ -1822,17 +1822,17 @@ This interface exists only in the editor : in the player, in headless runs and i
 
 Widgets that take a value change it in place and return `SHARD_TRUE` on the frame the user changed it. A label may carry a hidden id after `"##"` (`"Speed##enemy1"`), as in ImGui, to tell apart two widgets with the same text.
 
-1.1 added to `ShardUiApi` (from `text_disabled` on) : more text, vectors, multiline text, groups, children, disabled sections, tabs, tables, menus, popups, item queries, and to `ShardEditorApi` (from `add_menu_item` on) : menu items, toolbar buttons, inspectors, gizmos, the selection, notifications.
+Minor 1, in `ShardUiApi` from `text_disabled` on : more text, vectors, multiline text, groups, children, disabled sections, tabs, tables, menus, popups, item queries ; in `ShardEditorApi` from `add_menu_item` on : menu items, toolbar buttons, inspectors, gizmos, the selection, notifications.
 
-1.2 added to `ShardUiApi` (from `draw_line` on) what a node editor, a timeline or a curve editor needs : a draw list (lines, shapes, Bezier curves, text, clipping) in the window's coordinates, the cursor and mouse queries to build interactions on top of it, hit areas, images, and drag and drop ; and to `ShardEditorApi` (from `undo_push` on) : the undo history, opening an asset of a plugin's type with a double click, and the entries of the content browser's `"Create"` menu. A graph editor (visual scripting, behaviour trees, animation graphs) is made of exactly these.
+Minor 2, in `ShardUiApi` from `draw_line` on : what a node editor, a timeline or a curve editor needs, a draw list (lines, shapes, Bezier curves, text, clipping) in the window's coordinates, the cursor and mouse queries to build interactions on top of it, hit areas, images, and drag and drop ; in `ShardEditorApi` from `undo_push` on : the undo history, opening an asset of a plugin's type with a double click, and the entries of the content browser's `"Create"` menu. A graph editor (visual scripting, behaviour trees, animation graphs) is made of exactly these.
 
-1.3 added to `ShardEditorApi` (from `add_actor_template` on) : entries of the Create menus, of the content browser's and the world tree's context menus.
+Minor 3, in `ShardEditorApi` from `add_actor_template` on : entries of the Create menus, of the content browser's and the world tree's context menus.
 
-1.4 added to `ShardEditorApi` (from `add_drop_handler` on) : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content browser or the Properties panel), and custom asset editors (a window the editor manages for each open asset of a plugin's extension, with a dirty mark, Ctrl+S and close handling).
+Minor 4, in `ShardEditorApi` from `add_drop_handler` on : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content browser or the Properties panel), and custom asset editors (a window the editor manages for each open asset of a plugin's extension, with a dirty mark, Ctrl+S and close handling).
 
-1.5 added to `ShardEditorApi` (from `add_viewport_tool` on) : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons, wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers.
+Minor 5, in `ShardEditorApi` from `add_viewport_tool` on : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons, wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers.
 
-1.6 added to `ShardUiApi` (`asset_field`, `set_keyboard_focus_here`) : the field the editor picks an asset with, the one of its Properties panel, and typing into a field as soon as it appears.
+Minor 6, in `ShardUiApi` (`asset_field`, `set_keyboard_focus_here`) : the field the editor picks an asset with, the one of its Properties panel, and typing into a field as soon as it appears.
 
 | | Value | |
 |---|---|---|
@@ -2537,7 +2537,7 @@ Interface `"shard.input"` 1.1 : keyboard, mouse and gamepads, polled ; and the w
 
 What the engine's input manager sees this frame, which is also what a recorded run replays : a script that reads input through here behaves in a replay as the game did. The key and button numbers below are part of the ABI (the engine maps them to its own).
 
-1.1 added, from `event_count` on, what a UI needs and polling cannot say : the events of the frame in the order they happened (key, text, mouse, wheel), the modifiers, the window's size, the clipboard, the cursor's shape, an IME's text box, and a way to say that a UI has taken the mouse or the keyboard so that the game stops reacting to it. The events come from the window system, not from the recorded input : a replay does not produce them, so use them for interfaces and never for what the simulation decides.
+From `event_count` on (minor 1) : what a UI needs and polling cannot say, the events of the frame in the order they happened (key, text, mouse, wheel), the modifiers, the window's size, the clipboard, the cursor's shape, an IME's text box, and a way to say that a UI has taken the mouse or the keyboard so that the game stops reacting to it. The events come from the window system, not from the recorded input : a replay does not produce them, so use them for interfaces and never for what the simulation decides.
 
 thread : script, for every function (`shard_actors.h` says where that is).
 
@@ -3023,11 +3023,11 @@ Interface `"shard.physics"` 1.3 : the rigid bodies of actors, ray casts and volu
 
 A body is the engine's `"physics_body"` component of an actor (add it with `shard.actors`' `add_component`, its shape and mass are fields of the component). These functions move and push the body of an actor : its handle is the actor's. Positions, directions and velocities are in the world, in the units of the project (one unit is one metre unless the project says otherwise), forces in newtons and impulses in newton seconds. Contacts are not asked for here : a script is told about them (on\_contact\_\* in `shard_scripts.h`).
 
-1.1 added, from `raycast_all` on : queries that return every hit (rays, overlaps of a sphere, a box and a capsule, sphere and box sweeps) with a filter (layers, an actor to ignore, a tag), and colliders the plugin builds from triangles or boxes (a voxel chunk, a navigation obstacle, a heightfield cut into a mesh) that exist in the physics world without an actor. A hit on one of them reports its `collider` and `userData`.
+From `raycast_all` on (minor 1) : queries that return every hit (rays, overlaps of a sphere, a box and a capsule, sphere and box sweeps) with a filter (layers, an actor to ignore, a tag), and colliders the plugin builds from triangles or boxes (a voxel chunk, a navigation obstacle, a heightfield cut into a mesh) that exist in the physics world without an actor. A hit on one of them reports its `collider` and `userData`.
 
-1.2 added `SHARD_COLLIDER_HEIGHTFIELD` : a regular grid of heights (a terrain tile) stored as 2 bytes a sample instead of the ~30 a mesh needs, with holes and a material index per cell, that Jolt ray casts and contacts walk with its min / max blocks. The fields it reads sit at the end of `ShardColliderDesc`, so a plugin built for 1.1 keeps working.
+`SHARD_COLLIDER_HEIGHTFIELD` (minor 2) : a regular grid of heights (a terrain tile) stored as 2 bytes a sample instead of the ~30 a mesh needs, with holes and a material index per cell, that Jolt ray casts and contacts walk with its min / max blocks. The fields it reads sit at the end of `ShardColliderDesc`, so a plugin built for 1.1 keeps working.
 
-1.3 added the double precision queries, the `*_d` functions : the same queries with positions given and reported as doubles, for a world too large for a float (at the radius of the Earth two neighbouring floats are half a metre apart). Prefer them ; the float ones are the same queries, rounded.
+The double precision queries, the `*_d` functions (minor 3) : the same queries with positions given and reported as doubles, for a world too large for a float (at the radius of the Earth two neighbouring floats are half a metre apart). Prefer them ; the float ones are the same queries, rounded.
 
 thread : script (`shard_actors.h` says where that is). `SHARD_E_NOT_FOUND` : the actor has no physics body, or it has no live body yet. `SHARD_E_UNSUPPORTED` : this host has no physics (an offline tool).
 
@@ -4559,7 +4559,7 @@ ShardResult latch_release(ShardPluginCtx ctx, ShardLatch latch);
 
 ### shard_wasm.h
 
-Sandboxed plugins (tier 2, `"abi"`: `"wasm1"`) : the C ABI, for a module built for wasm32 (`docs/design-notes/wasm-sandbox.fr.md`). Experimental : it is not covered by the ABI's compatibility promise yet.
+Sandboxed plugins (tier 2, `"abi"`: `"wasm1"`) : the C ABI, for a module built for wasm32. Experimental : it is not covered by the ABI's compatibility promise yet.
 
 A sandboxed plugin is the plugin you would write for the C ABI (`shard.h`, or `shard/game.hpp` in C++), compiled to WebAssembly. It can touch nothing but its own memory and what the host gives it : no files, no network, no clock, no randomness of the system. It loads without a signature or a consent, because it cannot do more than the host lets it : the interfaces below, filtered by the `"permissions"` of its manifest. Its time (budgets.frameMs per frame) and its memory (budgets.memoryMB) are bounded ; a trap (a division by zero, an access out of its memory, an `unreachable`), an exhausted budget or an import used wrongly stops the plugin, never the engine.
 

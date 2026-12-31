@@ -118,6 +118,29 @@ namespace Shard::Engine::Rendering {
 
     enum class DepthSweep : uint8_t { None = 0, Prepass, Equal };
 
+    // How far under the output's size a rebuilt picture is rendered
+    enum class ReconstructionQuality : int { Native = 0, Quality, Balanced, Performance, UltraPerformance };
+
+    // What ray reconstruction (DLSS) is handed every frame. Textures by their handle : the inputs at the render size, the output (a storage texture) at its own.
+    struct RayReconstructionFrame
+    {
+        uint32_t color = 0;                 // noisy linear HDR
+        uint32_t depth = 0;                 // reversed hardware depth
+        uint32_t velocity = 0;              // uv(current) - uv(previous), without the jitter
+        uint32_t diffuseAlbedo = 0;
+        uint32_t specularAlbedo = 0;
+        uint32_t normalRoughness = 0;       // world normal, roughness in alpha
+        uint32_t specularDistance = 0;
+        uint32_t output = 0;
+        uint32_t renderWidth = 0, renderHeight = 0;
+        uint32_t outputWidth = 0, outputHeight = 0;
+        glm::vec2 jitter = glm::vec2(0.0f); // how far the picture moved, in render pixels (rows as they are stored)
+        glm::mat4 worldToView = glm::mat4(1.0f);
+        glm::mat4 viewToClip = glm::mat4(1.0f);     // without the jitter
+        ReconstructionQuality quality = ReconstructionQuality::Quality;
+        bool reset = false;                 // nothing of the previous frames may be used
+    };
+
     class Shader;
     class GpuProfiler;
     struct RenderView;
@@ -278,7 +301,6 @@ namespace Shard::Engine::Rendering {
             virtual bool IsDepthPrepassCandidate(const DrawCommand& command, const RenderPass& pass) { (void)command; (void)pass; return false; }
 
             virtual bool SupportsBlockCompression() { return false; }
-
             virtual GpuProfiler* GetGpuProfiler() { return nullptr; }
 
             virtual void PersistCaches() {}
@@ -289,6 +311,21 @@ namespace Shard::Engine::Rendering {
             // Dedicated video memory in MB, 0 when the API cannot tell (or the memory is shared with the system)
             virtual uint64_t GetDedicatedVideoMemoryMB() { return 0; }
             virtual GpuMemory::Status QueryGpuMemory() { return {}; }
+
+            // New methods go here : native plugins call the ones above by their place in this list.
+
+            virtual bool SupportsBindlessTextures() { return false; }
+            // Hardware ray tracing from any shader : acceleration structures (RaytracingScene) and GL_EXT_ray_query. Vulkan only.
+            virtual bool SupportsRayQuery() { return false; }
+
+            // Added to the mip level the project's textures are sampled at : negative while the scene is drawn small and rebuilt at the display's size
+            virtual void SetTextureMipBias(float bias) { (void)bias; }
+
+            // NVIDIA DLSS Ray Reconstruction, in builds made with SHARD_DLSS on a GPU and a driver that have it. False : nothing was written.
+            virtual bool SupportsRayReconstruction() const { return false; }
+            virtual bool ReconstructRays(const RayReconstructionFrame& frame) { (void)frame; return false; }
+            // Before the program ends : NGX must go while the GPU is idle and the device still there
+            virtual void ShutdownRayReconstruction() {}
 
         protected:
             API api = API::OpenGL;

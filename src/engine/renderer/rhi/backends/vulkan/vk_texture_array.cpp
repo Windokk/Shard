@@ -31,6 +31,11 @@ namespace Shard::Engine::Rendering {
         else if (SupportsColorAttachment(format))
             info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(Context::Get().GetPhysicalDevice(), format, &properties);
+        if (specs.storage && !depth && (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+            info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+
         Image& image = m_Resource.image;
         if (!image.Create(info))
         {
@@ -56,6 +61,7 @@ namespace Shard::Engine::Rendering {
             image.TransitionToResting(cmd);
         });
 
+        m_Resource.followsMipBias = true;
         m_Resource.SetSampler(MakeSamplerKey(specs, image.mips));
 
         m_GpuBytes = int64_t(image.width) * int64_t(image.height) * int64_t(image.layers) * int64_t(TexelSize(format));
@@ -139,6 +145,15 @@ namespace Shard::Engine::Rendering {
     {
         if (VKRendererAPI* api = VKRendererAPI::Get())
             api->BindTextureUnit(slot, m_Resource.GetId());
+    }
+
+    bool VKTexture2DArray::BindImage(uint32_t unit, TextureAccess access) const
+    {
+        VKRendererAPI* api = VKRendererAPI::Get();
+        if (!api || !(m_Resource.image.usage & VK_IMAGE_USAGE_STORAGE_BIT))
+            return false;
+        api->BindStorageImage(unit, m_Resource.GetId(), access, 0);
+        return true;
     }
 
 }

@@ -12,24 +12,24 @@
  * Widgets that take a value change it in place and return SHARD_TRUE on the frame the user changed it. A label may carry a hidden id after
  * "##" ("Speed##enemy1"), as in ImGui, to tell apart two widgets with the same text.
  *
- * 1.1 added to ShardUiApi (from text_disabled on) : more text, vectors, multiline text, groups, children, disabled sections, tabs, tables, menus,
- * popups, item queries, and to ShardEditorApi (from add_menu_item on) : menu items, toolbar buttons, inspectors, gizmos, the selection, notifications.
+ * Minor 1, in ShardUiApi from text_disabled on : more text, vectors, multiline text, groups, children, disabled sections, tabs, tables, menus,
+ * popups, item queries ; in ShardEditorApi from add_menu_item on : menu items, toolbar buttons, inspectors, gizmos, the selection, notifications.
  *
- * 1.2 added to ShardUiApi (from draw_line on) what a node editor, a timeline or a curve editor needs : a draw list (lines, shapes, Bezier curves,
+ * Minor 2, in ShardUiApi from draw_line on : what a node editor, a timeline or a curve editor needs, a draw list (lines, shapes, Bezier curves,
  * text, clipping) in the window's coordinates, the cursor and mouse queries to build interactions on top of it, hit areas, images, and drag and
- * drop ; and to ShardEditorApi (from undo_push on) : the undo history, opening an asset of a plugin's type with a double click, and the entries
+ * drop ; in ShardEditorApi from undo_push on : the undo history, opening an asset of a plugin's type with a double click, and the entries
  * of the content browser's "Create" menu. A graph editor (visual scripting, behaviour trees, animation graphs) is made of exactly these.
  *
- * 1.3 added to ShardEditorApi (from add_actor_template on) : entries of the Create menus, of the content browser's and the world tree's context menus.
+ * Minor 3, in ShardEditorApi from add_actor_template on : entries of the Create menus, of the content browser's and the world tree's context menus.
  *
- * 1.4 added to ShardEditorApi (from add_drop_handler on) : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content
+ * Minor 4, in ShardEditorApi from add_drop_handler on : drop hooks (a plugin takes what is dropped on the viewport, the world tree, the content
  * browser or the Properties panel), and custom asset editors (a window the editor manages for each open asset of a plugin's extension, with
  * a dirty mark, Ctrl+S and close handling).
  *
- * 1.5 added to ShardEditorApi (from add_viewport_tool on) : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons,
+ * Minor 5, in ShardEditorApi from add_viewport_tool on : viewport tools, a mode of the viewport where the mouse (a ray under the cursor, buttons,
  * wheel, modifiers) goes to a plugin, which draws its cursor over the viewport : sculpting and painting brushes, path and spline drawers.
  *
- * 1.6 added to ShardUiApi (asset_field, set_keyboard_focus_here) : the field the editor picks an asset with, the one of its Properties panel, and typing into
+ * Minor 6, in ShardUiApi (asset_field, set_keyboard_focus_here) : the field the editor picks an asset with, the one of its Properties panel, and typing into
  * a field as soon as it appears. */
 #ifndef SHARD_EDITOR_H
 #define SHARD_EDITOR_H

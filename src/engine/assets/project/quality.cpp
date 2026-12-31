@@ -58,11 +58,15 @@ namespace Shard::Engine::Projects{
                 {
                     QualityPreset& q = p[size_t(QualityLevel::UltraLow)];
                     q.level = QualityLevel::UltraLow;
+                    q.foliageDensity = 0.4f;
+                    q.foliageDistance = 0.4f;
+                    q.foliageDetail = 0.5f;
                     q.msaaSamples = 1;
                     q.occlusionCulling = true;
                     q.maxAnisotropy = 1;
                     q.ssao = false;
                     q.ssr = false;
+                    q.giQuality = 0;
                     q.directionalResolution = 512;
                     q.cascades = 2;
                     q.directionalFilterRadius = 0;
@@ -80,10 +84,14 @@ namespace Shard::Engine::Projects{
                 {
                     QualityPreset& q = p[size_t(QualityLevel::Low)];
                     q.level = QualityLevel::Low;
+                    q.foliageDensity = 0.6f;
+                    q.foliageDistance = 0.6f;
+                    q.foliageDetail = 0.65f;
                     q.msaaSamples = 1;
                     q.maxAnisotropy = 4;
                     q.ssao = false;
                     q.ssr = false;
+                    q.giQuality = 1;
                     q.directionalResolution = 1024;
                     q.cascades = 2;
                     q.directionalFilterRadius = 1;
@@ -101,9 +109,13 @@ namespace Shard::Engine::Projects{
                 {
                     QualityPreset& q = p[size_t(QualityLevel::Medium)];
                     q.level = QualityLevel::Medium;
+                    q.foliageDensity = 0.8f;
+                    q.foliageDistance = 0.8f;
+                    q.foliageDetail = 0.8f;
                     q.msaaSamples = 2;
                     q.maxAnisotropy = 8;
                     q.ssr = false;
+                    q.giQuality = 2;
                     q.directionalResolution = 1024;
                     q.cascades = 3;
                     q.directionalFilterRadius = 1;
@@ -157,6 +169,7 @@ namespace Shard::Engine::Projects{
 
         std::atomic<bool> g_AllowSSAO{true};
         std::atomic<bool> g_AllowSSR{true};
+        std::atomic<uint32_t> g_MaxGI{4};
         std::atomic<uint32_t> g_MaxAnisotropy{16};
     }
 
@@ -398,6 +411,10 @@ namespace Shard::Engine::Projects{
         rendering.maxAnisotropy = preset.maxAnisotropy;
         rendering.ssao = preset.ssao;
         rendering.ssr = preset.ssr;
+        rendering.giQuality = preset.giQuality;
+        rendering.foliageDensity = preset.foliageDensity;
+        rendering.foliageDistance = preset.foliageDistance;
+        rendering.foliageDetail = preset.foliageDetail;
 
         ShadowSettings& shadows = rendering.shadows;
         shadows.enabled = preset.shadowsEnabled;
@@ -462,6 +479,7 @@ namespace Shard::Engine::Projects{
         }
         g_AllowSSAO.store(quality.rendering.ssao, std::memory_order_relaxed);
         g_AllowSSR.store(quality.rendering.ssr, std::memory_order_relaxed);
+        g_MaxGI.store(std::min<uint32_t>(quality.rendering.giQuality, 4), std::memory_order_relaxed);
         g_MaxAnisotropy.store(std::clamp<uint32_t>(quality.rendering.maxAnisotropy, 1, 16), std::memory_order_relaxed);
     }
 
@@ -481,6 +499,7 @@ namespace Shard::Engine::Projects{
 
     bool QualityAllowsSSAO() { return g_AllowSSAO.load(std::memory_order_relaxed); }
     bool QualityAllowsSSR() { return g_AllowSSR.load(std::memory_order_relaxed); }
+    uint32_t QualityMaxGI() { return g_MaxGI.load(std::memory_order_relaxed); }
     uint32_t QualityMaxAnisotropy() { return g_MaxAnisotropy.load(std::memory_order_relaxed); }
 
     std::vector<std::string> DescribeQuality(const EffectiveQuality& quality)
@@ -499,6 +518,10 @@ namespace Shard::Engine::Projects{
         lines.push_back("Anisotropy cap : " + std::to_string(r.maxAnisotropy) + "x");
         lines.push_back("SSAO : " + std::string(r.ssao ? "allowed" : "off"));
         lines.push_back("SSR : " + std::string(r.ssr ? "allowed" : "off"));
+        static const char* kGIQuality[] = { "off", "up to low", "up to medium", "up to high", "as the world asks" };
+        lines.push_back("Dynamic GI : " + std::string(kGIQuality[std::min<uint32_t>(r.giQuality, 4)]));
+        const auto percent = [](float v) { return std::to_string(int(v * 100.0f + 0.5f)) + "%"; };
+        lines.push_back("Grass : density " + percent(r.foliageDensity) + ", distance " + percent(r.foliageDistance) + ", detail " + percent(r.foliageDetail));
         lines.push_back("Shadows : " + std::string(onOff(s.enabled)));
         lines.push_back("Sun shadow map : " + std::to_string(s.directionalResolution) + " x " + std::to_string(s.CascadeCount()) + " cascades, filter radius " + std::to_string(s.directionalFilterRadius));
         lines.push_back("Sun casters : " + std::string(s.directionalDoubleSided ? "double-sided" : "single-sided") + ", conservative raster " + onOff(s.directionalConservativeRaster));

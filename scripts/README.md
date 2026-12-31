@@ -50,6 +50,21 @@ Compares pictures. Three commands (`--help` after one lists its options); `diff`
 - `--pipeline forward_plus`, `--api vulkan`, `--command "<console command>"`, `--width`/`--height`, `--spp`, `--bounces`, `--warmup`, `--block` (area size in pixels), `--out`
 - `--reuse`: recompute the report from the pictures already in `--out`
 
+### `gi_baseline.py`
+Image regression check of the global illumination : renders a matrix (world x API x pipeline x views) and compares it with a stored reference, with a limit per picture (`--max-mean`, 1 level of 255 by default ; a blank picture fails).
+- `python scripts/gi_baseline.py capture [--tag NAME]` stores the reference (`main` by default), `check` renders again and compares, `selfcheck` renders twice to measure the run to run noise, `list` shows the references
+- `--only` filters the cells (`sponza`, `vulkan`, `sponza/opengl.forward_plus`...), `--baked` adds Sponza with baked lightmaps, `--build` picks another build folder
+- The references are outside the repository : `$SHARD_GI_BASELINE_DIR`, `~/shard_gi_baselines` by default
+
+### `gi_baked_project.py`
+Builds, outside the repository, the copy of the example project that `gi_baseline.py --baked` uses : `setup` creates it (`--ssr` for the variant with screen-space reflections allowed), `bake` bakes Sponza's lightmaps in it, `path` prints its project file. The checkout is not touched.
+
+### `rc_leak/`
+Light leak check of the radiance cascades : `leak.world` is two closed rooms split by a 0.2 m wall, with a lamp in one only. `run.sh` renders the other room and prints its mean level (0 to 255), where 0 is no leak. Its header says where to run it from.
+
+### `mean_level.py`
+Prints the mean level of a `.png`.
+
 ### `reference_views.json`
 The views `compare_frames.py` takes of each world (position, point looked at, vertical field of view). Keep them fixed, so the measurements stay comparable from one change to the next.
 
@@ -83,4 +98,4 @@ Generates what a sandboxed (tier 2, WebAssembly) plugin and the host agree on, f
 - `src/engine/plugins/wasm/wasm_layout_gen.hpp`: the wasm32 layout of every struct (4-byte pointers), the permissions and the interfaces the sandbox offers;
 - `src/engine/plugins/wasm/wasm_imports_gen.cpp`: the host's side, for functions whose arguments are numbers, strings, buffers and plain structs. Functions that take callbacks or hand out pointers into host memory are written by hand (the `MANUAL` list, whose completeness the generator checks).
 
-`python scripts/gen_wasm_imports.py` writes the three files; `--check` fails if one is out of date (test `Wasm.GeneratedImports`). See `docs/design-notes/wasm-sandbox.fr.md`.
+`python scripts/gen_wasm_imports.py` writes the three files; `--check` fails if one is out of date (test `Wasm.GeneratedImports`).

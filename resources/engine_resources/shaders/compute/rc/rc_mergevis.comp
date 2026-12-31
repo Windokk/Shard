@@ -3,7 +3,7 @@
 
 // Radiance cascades : the wall tests of the merge (rc_merge.comp), kept apart because they only depend on the geometry : a texel looks again every few frames, a new probe at once.
 // For each of the 4 upper rays a texel covers, 9 bits in one half float (exact up to 2048) : bit 0, the cone is open over the interval ; bit 1 + i, the ray of upper probe i starts in the space
-// this ray ended in. Both are traced against the whole cone of the upper texel (the centre ray and two rays on its sides), not just along its centre : the rays of a texel are spread over it, and
+// this ray ended in. Both are traced against the whole cone of the upper texel (the centre ray and four rays on its sides), not just along its centre : the rays of a texel are spread over it, and
 // a wall that only the edge of the cone meets is enough to carry the light of the next room.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -30,7 +30,11 @@ uniform float uSpacing;
 uniform float uTMin;
 uniform float uTMax;
 uniform int uBaseX, uBaseY, uBaseZ;
-uniform int uOldBaseX, uOldBaseY, uOldBaseZ;
+uniform int uValidLoX, uValidLoY, uValidLoZ;
+uniform int uValidHiX, uValidHiY, uValidHiZ;
+uniform int uValidParentX, uValidParentY, uValidParentZ;
+uniform int uSlice;
+uniform int uSlices;
 uniform bool uReset;
 uniform int uParentGrid;
 uniform int uParentTile;
@@ -39,8 +43,8 @@ uniform int uParentBaseX, uParentBaseY, uParentBaseZ;
 uniform int uFrame;
 uniform int uPeriod;
 
-// Is the segment a -> b blocked, or one of two segments to b moved by +-h on one side (the axis alternates) ?
-bool BlockedWide(vec3 a, vec3 b, vec3 u, vec3 v, float h, int axis)
+// Is the segment a -> b blocked, or one of the four segments to b moved by +-h along u or v ?
+bool BlockedWide(vec3 a, vec3 b, vec3 u, vec3 v, float h)
 {
     vec3 d = b - a;
     float len = length(d);
@@ -48,9 +52,9 @@ bool BlockedWide(vec3 a, vec3 b, vec3 u, vec3 v, float h, int axis)
         return false;
     if (TraceRayAny(a, d / len, len - 1e-3))
         return true;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 4; i++)
     {
-        vec3 e = b + (axis == 0 ? u : v) * (i == 0 ? h : -h) - a;
+        vec3 e = b + (i < 2 ? u : v) * ((i & 1) == 0 ? h : -h) - a;
         float l = length(e);
         if (TraceRayAny(a, e / l, l - 1e-3))
             return true;
@@ -70,15 +74,21 @@ void main()
     int texelIndex = int(gid) % tpp;
     ivec3 slot = RC_SlotFromIndex(p, uGrid);
     ivec3 w = RC_WorldIndex(slot, ivec3(uBaseX, uBaseY, uBaseZ), uGrid);
-    bool fresh = uReset || !RC_InWindow(w, ivec3(uOldBaseX, uOldBaseY, uOldBaseZ), uGrid);
-    if (!fresh && ((p + uFrame) % uPeriod) != 0)
-        return;
-
-    ivec2 d = ivec2(texelIndex % uTile, texelIndex / uTile);
     vec3 origin = RC_ProbePos(w, uSpacing);
     vec3 q = origin / uParentSpacing - 0.5;
     ivec3 b = ivec3(floor(q));
     ivec3 parentBase = ivec3(uParentBaseX, uParentBaseY, uParentBaseZ);
+
+    // The same turns as rc_visibility.comp, whose bits this pass reads
+    ivec3 validParent = ivec3(uValidParentX, uValidParentY, uValidParentZ);
+    ivec3 last = ivec3(uParentGrid - 1);
+    bool stale = any(lessThan(w, ivec3(uValidLoX, uValidLoY, uValidLoZ))) || any(greaterThanEqual(w, ivec3(uValidHiX, uValidHiY, uValidHiZ)))
+        || clamp(b, parentBase, parentBase + last) != clamp(b, validParent, validParent + last)
+        || clamp(b + 1, parentBase, parentBase + last) != clamp(b + 1, validParent, validParent + last);
+    if (!uReset && (stale ? (slot.x + slot.y + slot.z) % uSlices != uSlice : (int(gl_WorkGroupID.x) + uFrame) % uPeriod != 0))
+        return;
+
+    ivec2 d = ivec2(texelIndex % uTile, texelIndex / uTile);
     int probeBits = int(imageLoad(uVisibility, ivec2(slot.x + slot.z * uGrid, slot.y)).r + 0.5);   // the upper probes this probe sees
     float coneHalf = uTMax * 0.7 / float(uParentTile);
 
@@ -91,7 +101,7 @@ void main()
         vec3 tv = cross(dir, tu);
 
         int bits = 0;
-        if (BlockedWide(origin + dir * uTMin, origin + dir * uTMax, tu, tv, coneHalf, (d.x + d.y + k) & 1))
+        if (BlockedWide(origin + dir * uTMin, origin + dir * uTMax, tu, tv, coneHalf))
         {
             packedBits[k] = 0.0;
             continue;
@@ -104,7 +114,7 @@ void main()
                 continue;
             ivec3 o = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
             ivec3 wp = clamp(b + o, parentBase, parentBase + ivec3(uParentGrid - 1));
-            if (!BlockedWide(rayEnd, RC_ProbePos(wp, uParentSpacing) + dir * uTMax, tu, tv, coneHalf, (d.x + d.y + k + i) & 1))
+            if (!BlockedWide(rayEnd, RC_ProbePos(wp, uParentSpacing) + dir * uTMax, tu, tv, coneHalf))
                 bits |= 2 << i;
         }
         packedBits[k] = float(bits);

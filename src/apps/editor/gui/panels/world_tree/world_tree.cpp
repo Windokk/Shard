@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -702,10 +703,10 @@ namespace Shard::Editor::GUI{
         {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide, 1.0f, ColumnName);
-            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 110.0f, ColumnType);
-            ImGui::TableSetupColumn("Components", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide | ImGuiTableColumnFlags_NoSort, 180.0f, ColumnComponents);
-            ImGui::TableSetupColumn("Children", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 64.0f, ColumnChildren);
-            ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 56.0f, ColumnId);
+            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, Px(110.0f), ColumnType);
+            ImGui::TableSetupColumn("Components", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide | ImGuiTableColumnFlags_NoSort, Px(180.0f), ColumnComponents);
+            ImGui::TableSetupColumn("Children", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, Px(64.0f), ColumnChildren);
+            ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, Px(56.0f), ColumnId);
             ImGui::TableHeadersRow();
             headerHeight = ImGui::TableGetHeaderRowHeight();
 
@@ -924,12 +925,12 @@ namespace Shard::Editor::GUI{
                     ImDrawList* overlay = ImGui::GetForegroundDrawList();
                     if (zone == Zone::Into)
                     {
-                        overlay->AddRect(rowMin, rowMax, accent, 0.0f, 0, 1.5f);
+                        overlay->AddRect(rowMin, rowMax, accent, 0.0f, 0, Px(1.5f));
                     }
                     else
                     {
                         const float lineY = (zone == Zone::After || anchor != row.actor) ? rowMax.y : rowMin.y;
-                        overlay->AddLine(ImVec2(rowMin.x, lineY), ImVec2(rowMax.x, lineY), accent, 2.5f);
+                        overlay->AddLine(ImVec2(rowMin.x, lineY), ImVec2(rowMax.x, lineY), accent, Px(2.5f));
                     }
                 }
 
@@ -1016,17 +1017,17 @@ namespace Shard::Editor::GUI{
         }
 
         if (primary)
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(rowMin.x, rowMin.y), ImVec2(rowMin.x + 3.0f, rowMax.y),
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(rowMin.x, rowMin.y), ImVec2(rowMin.x + Px(3.0f), rowMax.y),
                                                       ImGui::GetColorU32(ImGuiCol_PlotHistogram));
 
-        const ImVec2 arrowPos(cellPos.x + row.depth * kIndent, cellPos.y);
+        const ImVec2 arrowPos(cellPos.x + row.depth * Px(kIndent), cellPos.y);
         if (row.hasChildren)
         {
             ImGui::SetCursorScreenPos(arrowPos);
             const bool toggled = ImGui::InvisibleButton("##arrow", ImVec2(lineHeight, lineHeight));
             const bool arrowHovered = ImGui::IsItemHovered();
 
-            ImGui::RenderArrow(ImGui::GetWindowDrawList(), ImVec2(arrowPos.x + 1.0f, arrowPos.y),
+            ImGui::RenderArrow(ImGui::GetWindowDrawList(), ImVec2(arrowPos.x + Px(1.0f), arrowPos.y),
                                ImGui::GetColorU32(arrowHovered ? ImGuiCol_Text : ImGuiCol_TextDisabled),
                                row.open ? ImGuiDir_Down : ImGuiDir_Right, 1.0f);
 
@@ -1050,7 +1051,7 @@ namespace Shard::Editor::GUI{
         }
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        float x = arrowPos.x + lineHeight + 2.0f;
+        float x = arrowPos.x + lineHeight + Px(2.0f);
 
         IconInfo icon;
         if (isFolder)
@@ -1063,7 +1064,7 @@ namespace Shard::Editor::GUI{
             icon.color = (icon.color & 0x00FFFFFFu) | 0x70000000u;
 
         drawList->AddText(ImVec2(x, cellPos.y), icon.color, icon.icon);
-        x += ImGui::CalcTextSize(icon.icon).x + 6.0f;
+        x += ImGui::CalcTextSize(icon.icon).x + Px(6.0f);
 
         if (renaming)
         {
@@ -1077,7 +1078,7 @@ namespace Shard::Editor::GUI{
             {
                 char count[32];
                 snprintf(count, sizeof(count), "(%d)", row.count);
-                drawList->AddText(ImVec2(x + ImGui::CalcTextSize(row.label.c_str()).x + 6.0f, cellPos.y),
+                drawList->AddText(ImVec2(x + ImGui::CalcTextSize(row.label.c_str()).x + Px(6.0f), cellPos.y),
                                   ImGui::GetColorU32(ImGuiCol_TextDisabled), count);
             }
         }
@@ -1832,7 +1833,7 @@ namespace Shard::Editor::GUI{
 
     void WorldTree::DrawRenameBox(float width)
     {
-        ImGui::SetNextItemWidth(std::max(width - 4.0f, 40.0f));
+        ImGui::SetNextItemWidth(std::max(width - Px(4.0f), Px(40.0f)));
         if (renameNeedsFocus)
         {
             ImGui::SetKeyboardFocusHere();

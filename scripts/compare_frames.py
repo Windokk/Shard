@@ -354,7 +354,8 @@ def player_env(build):
 def write_commands(path, out, args, views, render_reference):
     """The console script the player runs : "<frame> <command>" lines (see EngineCreationSettings::scriptFile)"""
     settle = 8          # render thread lags the simulation
-    view_settle = 30
+    view_settle = max(30, args.accumulate + settle)
+    term_settle = settle + args.accumulate      # path traced : a change of camera or term restarts the average
     lines = ["0 timescale 0"]
     if args.pipeline:
         lines.append(f"0 render.pipeline {args.pipeline}")
@@ -377,7 +378,7 @@ def write_commands(path, out, args, views, render_reference):
         for term in TERMS:
             frame += 1
             lines.append(f"{frame} render.lighting_terms {term}")
-            frame += settle
+            frame += term_settle
             lines.append(f'{frame} render.screenshot "{folder}/raster.{term}.hdr"')
         frame += 1
         lines.append(f"{frame} render.lighting_terms all")
@@ -417,6 +418,8 @@ def run_player(args, out, views, render_reference):
                                    stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
         for line in process.stdout:
             log.write(line)
+            if "cannot run on this GPU or backend" in line:
+                failures.append(line.strip())
             if "Script @" in line:
                 if args.verbose or " FAILED" in line or "raytrace.render" in line or "render.camera" in line:
                     print("  " + line.strip()[:220])
@@ -462,13 +465,15 @@ def reference_main(argv):
                              "repeatable ; default : the world's views in scripts/reference_views.json, else its camera")
     parser.add_argument("--project", default=os.path.join(ROOT, "example_project", "example_project.json"))
     parser.add_argument("--build", default=os.path.join(ROOT, "build"), help="build folder holding ShardGame")
-    parser.add_argument("--api", default="opengl", choices=["opengl", "vulkan"])
-    parser.add_argument("--pipeline", default=None, help="render pipeline to compare (render.pipeline : deferred, forward_plus...) ; the project's by default")
+    parser.add_argument("--api", default=None, choices=["opengl", "vulkan"], help="default : opengl ; vulkan for the path-traced pipeline")
+    parser.add_argument("--pipeline", default=None, help="render pipeline to compare (render.pipeline : deferred, forward+, path-traced) ; the project's by default")
+    parser.add_argument("--accumulate", type=int, default=None,
+                        help="frames waited after each change of view or term, for a pipeline that averages them (default : 512 for path-traced, else 0)")
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--spp", type=int, default=256, help="samples per pixel of the reference")
     parser.add_argument("--bounces", type=int, default=6)
-    parser.add_argument("--warmup", type=int, default=900, help="frames before the first capture : live GI probes need ~800 in a Debug build")
+    parser.add_argument("--warmup", type=int, default=None, help="frames before the first capture (default 900 : live GI probes need ~800 in a Debug build ; 120 for path-traced)")
     parser.add_argument("--block", type=int, default=8, help="size in pixels of the areas compared (they average the reference's noise away)")
     parser.add_argument("--range", type=float, default=2.0, help="stops at which the error map saturates")
     parser.add_argument("--timeout", type=int, default=3600, help="seconds the player may take")
@@ -480,6 +485,13 @@ def reference_main(argv):
                         help="console command run at the start, before the captures (repeatable), e.g. --command \"render.msaa off\"")
     parser.add_argument("--verbose", action="store_true", help="print every console command the player runs")
     args = parser.parse_args(argv)
+
+    traced = args.pipeline == "path-traced"
+    args.api = args.api or ("vulkan" if traced else "opengl")
+    if traced and args.api != "vulkan":
+        sys.exit("[ERROR] the path-traced pipeline needs --api vulkan")
+    args.accumulate = args.accumulate if args.accumulate is not None else (512 if traced else 0)
+    args.warmup = args.warmup if args.warmup is not None else (120 if traced else 900)
 
     world_name = os.path.splitext(os.path.basename(args.world))[0]
     out = os.path.abspath(args.out or os.path.join(args.build, "reference_compare", world_name)).replace("\\", "/")

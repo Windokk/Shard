@@ -44,7 +44,7 @@
         "type": "ridged",
         "seed": 15,
         "wavelength": 255.0,
-        "amplitude": 80.0,
+        "amplitude": 95.0,
         "height": -59.0,
         "gain": 0.5450000166893005,
         "minWavelength": 0.25,
@@ -118,15 +118,6 @@
       }
     },
     {
-      "id": "sculpt",
-      "kind": "sculpt",
-      "target": "height",
-      "name": "sculpt",
-      "blend": "add",
-      "weight": 1.0,
-      "enabled": true
-    },
-    {
       "id": "scatter",
       "kind": "flat",
       "target": "scatter",
@@ -140,6 +131,15 @@
         }
       },
       "value": 1.0
+    },
+    {
+      "id": "sculpt",
+      "kind": "sculpt",
+      "target": "height",
+      "name": "sculpt",
+      "blend": "add",
+      "weight": 1.0,
+      "enabled": true
     }
   ],
   "materials": [
@@ -153,7 +153,7 @@
     {
       "id": "rocks_ground",
       "tiling": 2.0,
-      "heightBlend": 1.0,
+      "heightBlend": 0.6990000009536743,
       "detail": 4.0,
       "color": [
         0.4285714030265808,
@@ -198,15 +198,15 @@
         90.0
       ],
       "scale": [
-        0.800000011920929,
-        13.489999771118164
+        1.190000057220459,
+        6.21999979019165
       ],
-      "alignToNormal": 1.0,
-      "maxDistance": 500.0,
+      "alignToNormal": 0.0,
+      "maxDistance": 441.0,
       "seed": 0,
       "castShadows": false,
-      "wind": 1.0,
-      "fade": 407.0,
+      "wind": 0.0,
+      "fade": 300.0,
       "meshMaterials": [
         "materials/landscape/scatter/Grass.mat"
       ],
@@ -216,6 +216,6 @@
     }
   ],
   "render": {
-    "foliageBudget": 253500
+    "foliageBudget": 293500
   }
 }

@@ -50,6 +50,7 @@ namespace Shard::Engine::Rendering{
 
             GpuProfiler* GetGpuProfiler() override;
             bool SupportsBlockCompression() override;
+            bool SupportsBindlessTextures() override;
             void SetDepthSweep(DepthSweep sweep) override;
             bool IsDepthPrepassCandidate(const DrawCommand& command, const RenderPass& pass) override;
             void InvalidateStateCache() override;
@@ -110,6 +111,8 @@ namespace Shard::Engine::Rendering{
             void DrawSurface(const DrawCommand& command, const std::shared_ptr<Pipeline>& pipeline);
 
             void ExecuteDepthOnlyDraw(const DrawCommand& command);
+            // Turns the shader's depthPrepass switch on, until the depth sweep ends
+            void EnableDepthPrepassSwitch(const std::shared_ptr<Shader>& shader);
 
             DepthSweep m_Sweep = DepthSweep::None;
             std::vector<std::shared_ptr<Shader>> m_PrepassShaders;

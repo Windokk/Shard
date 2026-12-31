@@ -68,24 +68,25 @@ namespace Shard::Engine::Rendering {
             buffer = Framebuffer::Create(target);
     }
 
-    void TaaManager::Update(bool active, uint32_t width, uint32_t height)
+    void TaaManager::Update(bool active, uint32_t width, uint32_t height, uint32_t upscalerPhases)
     {
-        m_Active = active && m_Material && width > 0 && height > 0;
+        const bool sized = width > 0 && height > 0;
+        m_Active = active && upscalerPhases == 0 && m_Material && sized;
+        m_Jittered = m_Active || (upscalerPhases > 0 && sized);
         m_Jitter = glm::vec2(0.0f);
 
         if (!m_Active)
-        {
             m_HaveHistory = false;
+        if (!m_Jittered)
             return;
-        }
 
-        const uint32_t sample = m_Frame++ % kJitterSamples + 1;
+        const uint32_t sample = m_Frame++ % (upscalerPhases > 0 ? upscalerPhases : kJitterSamples) + 1;
         m_Jitter = glm::vec2((Halton(sample, 2) - 0.5f) * 2.0f / float(width), (Halton(sample, 3) - 0.5f) * 2.0f / float(height));
     }
 
     glm::mat4 TaaManager::JitterProjection(const glm::mat4& projection) const
     {
-        return m_Active ? glm::translate(glm::mat4(1.0f), glm::vec3(m_Jitter, 0.0f)) * projection : projection;
+        return m_Jittered ? glm::translate(glm::mat4(1.0f), glm::vec3(m_Jitter, 0.0f)) * projection : projection;
     }
 
     uint32_t TaaManager::Resolve(uint32_t color, uint32_t velocity, uint32_t depth, bool historyValid, float exposure, uint32_t width, uint32_t height)

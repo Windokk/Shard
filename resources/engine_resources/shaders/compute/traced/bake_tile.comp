@@ -1,0 +1,47 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+// The vertices of one tile of a tiled surface, for the traced scene (TracedScene) : what common/tiled_surface.glsl gives the raster's vertex shader, written to a
+// buffer around the tile's middle point, without geomorphing. The vertices written are position, uv, normal, tangent : 11 words.
+
+layout(local_size_x = 64) in;
+
+#define TILED_SURFACE
+#define TILED_INSTANCE 0
+#include "../../common/tiled_surface.glsl"
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint words[]; };
+
+uniform int uGridAddressLow;        // the grid mesh's vertices : (u, v, skirt) first
+uniform int uGridAddressHigh;
+uniform int uTargetAddressLow;
+uniform int uTargetAddressHigh;
+uniform int uGridStride;            // in 32-bit words
+uniform int uVertexCount;
+
+void Write3(Words data, uint word, vec3 value)
+{
+    data.words[word] = floatBitsToUint(value.x);
+    data.words[word + 1u] = floatBitsToUint(value.y);
+    data.words[word + 2u] = floatBitsToUint(value.z);
+}
+
+void main()
+{
+    uint vertex = gl_GlobalInvocationID.x;
+    if (vertex >= uint(uVertexCount))
+        return;
+
+    Words grid = Words(uvec2(uGridAddressLow, uGridAddressHigh));
+    Words target = Words(uvec2(uTargetAddressLow, uTargetAddressHigh));
+    uint from = vertex * uint(uGridStride);
+    TiledVertex tiled = TiledSurfaceVertex(vec3(uintBitsToFloat(grid.words[from]), uintBitsToFloat(grid.words[from + 1u]), uintBitsToFloat(grid.words[from + 2u])));
+
+    uint to = vertex * 11u;
+    Write3(target, to, tiled.position);
+    target.words[to + 3u] = floatBitsToUint(tiled.texCoord.x);
+    target.words[to + 4u] = floatBitsToUint(tiled.texCoord.y);
+    Write3(target, to + 5u, tiled.normal);
+    Write3(target, to + 8u, tiled.tangent);
+}

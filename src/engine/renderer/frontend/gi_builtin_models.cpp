@@ -1,8 +1,11 @@
 #include "engine/renderer/features/gi/gi_registry.hpp"
 
+#include "engine/assets/project/quality.hpp"
 #include "engine/renderer/features/gi/rc_manager.hpp"
+#include "engine/renderer/features/gi/rt_manager.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
+#include "engine/renderer/rhi/renderer_api.hpp"
 #include "engine/renderer/rhi/resources/texture/texture.hpp"
 
 namespace Shard::Engine::Rendering {
@@ -85,7 +88,7 @@ namespace Shard::Engine::Rendering {
 
         // Probe volumes (ProbeManager), with the lightmaps as the base layer on the models that have one. Where no volume exists the sky lights the surface :
         // this is also what the "auto" setting resolves to, which is the behaviour before the switchable GI.
-        class DDGIProvider final : public GIProvider
+        class DDGIProvider : public GIProvider
         {
             public:
                 const char* GetId() const override { return "ddgi"; }
@@ -112,9 +115,157 @@ namespace Shard::Engine::Rendering {
                         BindProbeVolumes(*m_Probes, params);
                 }
 
-            private:
+            protected:
 
                 std::shared_ptr<ProbeManager> m_Probes;
+        };
+
+#ifdef SHARD_HAS_RTXGI
+        // The same probe volumes and the same lookup in lit.frag, the live volumes updated by the NVIDIA RTXGI-DDGI SDK : its blending, relocation and classification shaders.
+        // Vulkan only.
+        class RTXGIProvider final : public DDGIProvider
+        {
+            public:
+                const char* GetId() const override { return "rtxgi"; }
+                const char* GetDisplayName() const override { return "Probe volumes (NVIDIA RTXGI)"; }
+                const char* GetShaderDefine() const override { return "SHARD_GI_MODEL_RTXGI"; }
+
+                bool Supports(const GIRendererCaps& caps) const override
+                {
+                    return !caps.headless && caps.bindlessTextures && caps.compute &&
+                           RendererAPI::Current() && RendererAPI::Current()->GetAPI() == RendererAPI::API::Vulkan;
+                }
+
+                void Activate(Renderer& renderer) override
+                {
+                    DDGIProvider::Activate(renderer);
+                    if (m_Probes)
+                        m_Probes->SetRTXGI(true);
+                }
+
+                void Deactivate(Renderer& renderer) override
+                {
+                    if (m_Probes)
+                        m_Probes->SetRTXGI(false);
+                    DDGIProvider::Deactivate(renderer);
+                }
+        };
+#endif
+
+        // Hardware ray traced GI, per pixel (RTManager) : Vulkan on a GPU with ray queries, with the deferred pipeline. Anywhere else the model behaves as ddgi, so that
+        // a world that asks for it is still lit.
+        class RTProvider final : public DDGIProvider
+        {
+            public:
+                const char* GetId() const override { return "rt"; }
+                const char* GetDisplayName() const override { return "Ray traced (hardware)"; }
+                const char* GetShaderDefine() const override { return "SHARD_GI_MODEL_RT"; }
+                GICapabilities GetCapabilities() const override
+                {
+                    GICapabilities caps = DDGIProvider::GetCapabilities();
+                    const bool traces = Traces();
+                    caps.needsGBuffer = traces;
+                    caps.needsVelocity = traces;
+                    caps.providesOcclusion = traces;
+                    return caps;
+                }
+                GIUsage GetUsage() const override { return GIUsage{true, !Traces()}; }
+
+                bool Supports(const GIRendererCaps& caps) const override
+                {
+                    return !caps.headless && caps.rayQuery && caps.bindlessTextures && caps.compute && caps.deferred;
+                }
+
+                void Activate(Renderer& renderer) override
+                {
+                    DDGIProvider::Activate(renderer);
+                    m_Renderer = &renderer;
+                    m_Manager = renderer.GetRTManager();
+                    if (m_Manager)
+                    {
+                        m_Manager->SetSettings(m_Settings);
+                        m_Manager->SetActive(true);
+                    }
+                    if (!Traces())
+                        DEBUG_WARNING(std::string("GI model \"rt\" : ") + Reason() + ". The probe volumes light the world instead.");
+                }
+
+                void Deactivate(Renderer& renderer) override
+                {
+                    if (m_Manager)
+                        m_Manager->SetActive(false);
+                    m_Manager.reset();
+                    m_Renderer = nullptr;
+                    DDGIProvider::Deactivate(renderer);
+                }
+
+                void InvalidateHistory() override
+                {
+                    if (m_Manager)
+                        m_Manager->InvalidateHistory();
+                }
+
+                void Bind(const GIViewContext& view, GIParams& params) override
+                {
+                    if (!Traces())
+                    {
+                        DDGIProvider::Bind(view, params);
+                        return;
+                    }
+
+                    GIProvider::Bind(view, params);
+                    // The result is that of the camera's pixels : another view (a probe capture) has the world's own GI
+                    if (view.studio || !m_Renderer->IsMainView())
+                        return;
+
+                    params.rtHandle = m_Manager->GetResultHandle();
+                    params.rt = params.rtHandle != 0;
+                    params.rtIntensity = m_Manager->GetSettings().intensity;
+                    params.rtDebug = m_Manager->GetSettings().debug == RTDebug::Off ? 0 : 1;
+                }
+
+                nlohmann::json GetSettings() const override { return m_Settings.ToJson(); }
+
+                void SetSettings(const nlohmann::json& settings) override
+                {
+                    m_Settings = RTSettings::FromJson(settings);
+                    if (m_Manager)
+                        m_Manager->SetSettings(m_Settings);
+                }
+
+                std::vector<GISettingDesc> DescribeSettings() const override { return RTSettings::Describe(); }
+
+                GIStats GetStats() const override
+                {
+                    GIStats stats;
+                    stats.vramBytes = m_Manager ? m_Manager->GetVramBytes() : 0;
+                    stats.gpuMs = m_Manager ? m_Manager->GetGpuMs() : 0.0f;
+
+                    RTSettings effective;
+                    if (!Traces())
+                        stats.note = std::string(Reason()) + " : probe volumes";
+                    else if (m_Settings.Capped(Projects::QualityMaxGI(), effective) &&
+                             (effective.bounces != m_Settings.bounces || effective.samples != m_Settings.samples || effective.filterPasses != m_Settings.filterPasses))
+                        stats.note = "Quality preset : fewer paths or bounces";
+                    return stats;
+                }
+
+            private:
+
+                bool Traces() const { return m_Manager && m_Manager->IsUsable(); }
+
+                const char* Reason() const
+                {
+                    if (!m_Manager || !m_Manager->IsSupported())
+                        return "needs the Vulkan backend and a GPU with ray queries";
+                    if (Projects::QualityMaxGI() == 0)
+                        return "the quality preset allows no dynamic GI";
+                    return "needs the deferred pipeline";
+                }
+
+                Renderer* m_Renderer = nullptr;
+                std::shared_ptr<RTManager> m_Manager;
+                RTSettings m_Settings;
         };
 
         // 3D radiance cascades : camera-centred cascades traced in the BVH, merged top-down, read as SH probes. No screen-space data. Where the cascades do not reach (and on the models that have a
@@ -186,6 +337,9 @@ namespace Shard::Engine::Rendering {
                     params.rcBase = read.base;
                     params.rcIntensity = m_Settings.intensity;
                     params.rcDebug = int(m_Settings.debug);
+                    params.rcFarGrid = read.farGrid;
+                    params.rcFarSpacing = read.farSpacing;
+                    params.rcFarBase = read.farBase;
                 }
 
                 nlohmann::json GetSettings() const override { return m_Settings.ToJson(); }
@@ -203,6 +357,15 @@ namespace Shard::Engine::Rendering {
                 {
                     GIStats stats;
                     stats.vramBytes = m_Manager ? m_Manager->GetVramBytes() : 0;
+                    stats.gpuMs = m_Manager ? m_Manager->GetGpuMs() : 0.0f;
+
+                    RCSettings effective;
+                    if (!m_Settings.Capped(Projects::QualityMaxGI(), effective))
+                        stats.note = "Off : the quality preset allows no dynamic GI";
+                    else if (effective.quality != m_Settings.quality)
+                        stats.note = std::string("Quality preset : runs at ") + RCQualityName(effective.quality);
+                    else if (m_Manager && m_Manager->GetThrottle() > 0)
+                        stats.note = "GPU budget : level " + std::to_string(m_Manager->GetThrottle()) + " of " + std::to_string(RCSettings::kMaxThrottle) + ", the probes are traced less often";
                     return stats;
                 }
 
@@ -230,6 +393,14 @@ namespace Shard::Engine::Rendering {
 
         registry.RegisterModel("ddgi", "Probe volumes (DDGI), the lightmaps as the base layer where a model has one",
             []() { return std::make_unique<DDGIProvider>(); });
+
+        registry.RegisterModel("rt", "Hardware ray traced per pixel : ray queries in acceleration structures (Vulkan, deferred ; else probe volumes)",
+            []() { return std::make_unique<RTProvider>(); });
+
+#ifdef SHARD_HAS_RTXGI
+        registry.RegisterModel("rtxgi", "Probe volumes updated by NVIDIA RTXGI-DDGI (Vulkan only)",
+            []() { return std::make_unique<RTXGIProvider>(); });
+#endif
     }
 
 }

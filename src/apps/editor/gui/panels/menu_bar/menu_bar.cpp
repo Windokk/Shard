@@ -15,6 +15,7 @@
 #include "ImGuizmo.h"
 
 #include <cstring>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -340,7 +341,7 @@ namespace Shard::Editor::GUI{
             openAboutPopup = false;
         }
 
-        ImGui::SetNextWindowSize(ImVec2(360, 0));
+        ImGui::SetNextWindowSize(Px(360, 0));
         if (ImGui::BeginPopupModal("About Shard##MenuBar", nullptr, ImGuiWindowFlags_NoResize))
         {
             ImGui::TextUnformatted("Shard");
@@ -349,7 +350,7 @@ namespace Shard::Editor::GUI{
             ImGui::Separator();
             ImGui::Spacing();
 
-            if (ImGui::Button("OK", ImVec2(120, 0)))
+            if (ImGui::Button("OK", Px(120, 0)))
                 ImGui::CloseCurrentPopup();
 
             ImGui::EndPopup();

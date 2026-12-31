@@ -97,6 +97,27 @@ namespace Shard::Engine::Rendering{
         }
     }
 
+    uint64_t Material::GetLookHash() const
+    {
+        const auto mix = [](uint64_t hash, const void* data, size_t size) {
+            for (size_t i = 0; i < size; i++)
+                hash = (hash ^ static_cast<const uint8_t*>(data)[i]) * 1099511628211ULL;
+            return hash;
+        };
+        const auto start = [&mix](const std::string& name) { return mix(1469598103934665603ULL, name.data(), name.size()); };
+
+        uint64_t hash = mix(start(""), &m_Revision, sizeof(m_Revision));
+        const Shader* shader = m_Shader.get();
+        hash = mix(hash, &shader, sizeof(shader));
+
+        // Summed : the maps have no order of their own
+        for (const auto& [name, texture] : m_SamplersParameters)
+            hash += mix(start(name), &texture, sizeof(texture));
+        for (const auto& [name, value] : m_ScalarParameters)
+            hash += std::visit([&](const auto& held) { return mix(start(name), &held, sizeof(held)); }, value);
+        return hash;
+    }
+
     void Material::PreloadDefaultTextures()
     {
         if (RendererAPI::Current() && RendererAPI::Current()->GetAPI() == RendererAPI::API::OpenGL)

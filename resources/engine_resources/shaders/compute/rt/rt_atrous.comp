@@ -1,0 +1,81 @@
+#version 460
+
+// Hardware ray traced GI, second half of the denoiser : an edge-avoiding "à trous" filter. Each pass averages the neighbours at `uStep` pixels that belong to the same
+// surface and whose brightness differs by no more than the noise explains.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform writeonly image2D uOutput;
+
+#include "../../common/rt_gbuffer.glsl"
+
+layout(binding = 42) uniform sampler2D uInput;
+layout(binding = 43) uniform sampler2D uMoments;
+
+uniform int uStep;          // pixels between two taps ; 0 : a copy
+
+float Brightness(vec3 color)
+{
+    return dot(color, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOutput);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    vec4 center = texelFetch(uInput, pixel, 0);
+    PixelSurface surface;
+    if (uStep == 0 || !LoadSurface(pixel, size, surface))
+    {
+        imageStore(uOutput, pixel, center);
+        return;
+    }
+
+    // How noisy it is around here : from the neighbourhood, a pixel alone may have found the same thing every time
+    vec2 sums = vec2(0.0);
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+            sums += texelFetch(uMoments, clamp(pixel + ivec2(x, y), ivec2(0), size - 1), 0).xy;
+    sums /= 9.0;
+    float variance = max(sums.y - sums.x * sums.x, 0.0);
+    float frames = texelFetch(uMoments, pixel, 0).z;
+    // With too few frames to tell the noise from the picture, the brightness decides nothing
+    float tolerance = frames < 4.0 ? 1e4 : 4.0 * sqrt(variance / frames) + 1e-3;
+
+    float brightness = Brightness(center.rgb);
+    float planeTolerance = 0.002 * distance(surface.position, uCameraPosition) + 0.005;
+
+    vec4 sum = center;
+    float total = 1.0;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            ivec2 tap = pixel + ivec2(x, y) * uStep;
+            if ((x == 0 && y == 0) || any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size)))
+                continue;
+
+            PixelSurface other;
+            if (!LoadSurface(tap, size, other))
+                continue;
+
+            vec4 value = texelFetch(uInput, tap, 0);
+            float weight = (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5);
+            weight *= pow(max(dot(surface.normal, other.normal), 0.0), 32.0);
+            weight *= exp(-abs(dot(surface.geometricNormal, other.position - surface.position)) / planeTolerance);
+            weight *= exp(-abs(Brightness(value.rgb) - brightness) / tolerance);
+
+            // False for a weight of 0 and for an invalid one, which would turn the whole sum invalid
+            if (!(weight > 0.0))
+                continue;
+
+            sum += value * weight;
+            total += weight;
+        }
+    }
+
+    imageStore(uOutput, pixel, sum / total);
+}

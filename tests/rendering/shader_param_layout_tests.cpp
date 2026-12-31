@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include "engine/renderer/rhi/shader/glsl_preprocessor.hpp"
 #include "engine/renderer/rhi/shader/shader_param_layout.hpp"
+
+#include <map>
 
 using namespace Shard::Engine::Rendering;
 
@@ -41,4 +44,22 @@ TEST(ShaderParamLayout, IgnoresOtherLinesAndHandlesArrays)
     EXPECT_EQ(entries[0].name, "weights");
     EXPECT_EQ(entries[0].group, "G");
     EXPECT_EQ(entries[1].name, "offset");
+}
+
+TEST(ShaderParamLayout, LitShaderGroupsItsParameters)
+{
+    const std::string path = std::string(SHARD_SOURCE_DIR) + "/resources/engine_resources/shaders/mesh/lit.frag";
+    std::map<std::string, std::string> groups;
+    for (const auto& entry : ParseShaderParamLayout(ResolveGLSLIncludes(Shard::Engine::Filesystem::Path(path))))
+        groups[entry.name] = entry.group;
+
+    for (const char* name : { "instanceVariation", "foliageNormal", "foliageGradient", "foliageRootShade", "foliageGroundBlend" })
+        EXPECT_EQ(groups.at(name), "Foliage") << name;
+    EXPECT_EQ(groups.at("rc_intensity"), "RC");
+    EXPECT_EQ(groups.at("ssrIntensity"), "SSR");
+    EXPECT_EQ(groups.at("clearcoat"), "Clear coat");
+    EXPECT_EQ(groups.at("emissive"), "Emissive");
+    EXPECT_EQ(groups.at("translucency"), "");
+    EXPECT_EQ(groups.at("albedo"), "");
+    EXPECT_EQ(groups.at("normalStrength"), "");
 }

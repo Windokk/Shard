@@ -25,6 +25,7 @@ uniform int uFirstDraw;
 uniform int uFirstVisible;
 uniform int uCrossfade;
 uniform float uThin;
+uniform float uDensity;             // share of the batch's instances drawn at any distance, what stays grows to cover
 uniform float uShadowDistance;      // above 0 : the view is a shadow map and nothing farther than this from the camera is drawn in it
 uniform int uImpostor;              // 0 : the last level is a mesh ; 1 : a baked billboard ; 2 : a billboard and the view is a shadow map, which leaves it out
 uniform float uImpostorSize;        // projected radius under which the billboard takes over
@@ -36,6 +37,15 @@ void Emit(int lod, uint value)
     for (int s = 1; s < uSubmeshes; s++)
         atomicAdd(drawArgs[(draw + s) * 5 + 1], 1u);
     instanceVisible[uFirstVisible + lod * uCount + int(index)] = value;
+}
+
+// A number in [0, 1[ of an instance's own, from where it stands : what it decides stays the same wherever the instance is in the buffer
+float Draw(vec3 position, uint salt)
+{
+    uint state = (floatBitsToUint(position.x) ^ salt) * 747796405u + 2891336453u;
+    state = (state ^ floatBitsToUint(position.z)) * 277803737u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return float(((word >> 22u) ^ word) >> 8u) * (1.0 / 16777216.0);
 }
 
 bool Outside(vec4 plane, vec3 centre, float radius)
@@ -75,11 +85,13 @@ void main()
         return;
 
     uint grow = 0u;
+    float keep = uDensity;
     if (uThin > 0.0 && instanceFade.y > 0.0)
+        keep *= 1.0 - uThin * smoothstep(instanceFade.y * 0.3, instanceFade.y, distance(uEye.xyz, object[3].xyz));
+    if (keep < 1.0)
     {
         // farther away fewer instances stay, each a little larger : the same instances every frame, so nothing flickers
-        float keep = 1.0 - uThin * smoothstep(instanceFade.y * 0.3, instanceFade.y, distance(uEye.xyz, object[3].xyz));
-        if (fract(float(i) * 0.7548776662 + 0.5698402909) > keep)
+        if (Draw(stored[3].xyz, 0x68E31DA4u) > keep)
             return;
         grow = min(7u, uint((inversesqrt(keep) - 1.0) / 0.12 + 0.5));
     }
@@ -90,7 +102,7 @@ void main()
     if (uEye.w > 0.0 && uLods > 1)
     {
         // spread the switch distance from an instance to the next, so that no ring shows
-        float spread = 0.85 + 0.3 * fract(float(i) * 0.618034);
+        float spread = 0.85 + 0.3 * Draw(stored[3].xyz, 0xB5297A4Du);
         float size = radius * uEye.w * spread / max(distance(uEye.xyz, centre), 1e-3);
         float sizes[3] = float[3](uLodSizes.x, uLodSizes.y, uImpostor != 0 ? max(uImpostorSize, uLodSizes.z) : uLodSizes.z);
         for (int k = 0; k < uLods - 1; k++)

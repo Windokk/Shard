@@ -8,6 +8,7 @@
 #include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/rhi/render_thread.hpp"
 #include "engine/renderer/rhi/shader/shader.hpp"
+#include "engine/renderer/rhi/shader/glsl_preprocessor.hpp"
 
 #include "engine/core/diagnostics/logger.hpp"
 
@@ -22,6 +23,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include "apps/editor/gui/ui_scale.hpp"
+#include "apps/editor/gui/IconsLucide.h"
 
 using namespace nlohmann;
 
@@ -81,14 +84,17 @@ namespace Shard::Editor::GUI{
 
         layout.clear();
         groupOrder.clear();
+        materialUniforms.clear();
         if(!shader)
             return;
+        materialUniforms = shader->GetMaterialUniforms();
 
         Filesystem::Path fragment(shader->GetFragmentShaderName());
         if(!fragment.Exists())
             return;
 
-        layout = Engine::Rendering::ParseShaderParamLayout(fragment.ReadFile());
+        // with its includes : they declare groups too
+        layout = Engine::Rendering::ParseShaderParamLayout(Engine::Rendering::ResolveGLSLIncludes(fragment));
         for(const auto& entry : layout)
             if(!entry.group.empty() && std::find(groupOrder.begin(), groupOrder.end(), entry.group) == groupOrder.end())
                 groupOrder.push_back(entry.group);
@@ -303,7 +309,7 @@ namespace Shard::Editor::GUI{
         if(!isOpen)
             return;
 
-        ImGui::SetNextWindowSize(ImVec2(420, 480), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Px(420, 480), ImGuiCond_FirstUseEver);
         if(focusRequested){
             ImGui::SetNextWindowFocus();
             focusRequested = false;
@@ -325,7 +331,7 @@ namespace Shard::Editor::GUI{
             }
 
             static const char* kModes[] = {"Opaque", "Masked", "Translucent"};
-            ImGui::SetNextItemWidth(160);
+            ImGui::SetNextItemWidth(Px(160));
             modified |= ImGui::Combo("Render Mode", &renderModeIndex, kModes, IM_ARRAYSIZE(kModes));
 
             modified |= ImGui::Checkbox("Receives Shadows", &receivesShadows);
@@ -338,8 +344,11 @@ namespace Shard::Editor::GUI{
 
             ImGui::Separator();
             ImGui::Text("Parameters");
-            ImGui::SameLine(ImGui::GetWindowWidth() - 118);
-            if(ImGui::Button("+ Add Parameter"))
+            const char* addLabel = "+ Add Parameter";
+            const float addWidth = ImGui::CalcTextSize(addLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - addWidth));
+            if(ImGui::Button(addLabel))
                 ImGui::OpenPopup("AddMaterialParameter");
 
             modified |= DrawAddParameterPopup();
@@ -419,7 +428,7 @@ namespace Shard::Editor::GUI{
         if(ImGui::BeginTable("##MaterialParams", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)){
             ImGui::TableSetupColumn("##Name", ImGuiTableColumnFlags_WidthStretch, 80.0f);
             ImGui::TableSetupColumn("##Value", ImGuiTableColumnFlags_WidthStretch, 110.0f);
-            ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed, 24.0f);
+            ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
 
             for(int i : indices){
                 ImGui::PushID(i);
@@ -436,8 +445,10 @@ namespace Shard::Editor::GUI{
                 modified |= DrawParam(params[i]);
 
                 ImGui::TableSetColumnIndex(2);
-                if(ImGui::SmallButton("x"))
+                if(ImGui::Button(ICON_LC_TRASH_2 "##Remove", ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight())))
                     removeIndex = i;
+                if(ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Remove parameter");
 
                 ImGui::PopID();
             }
@@ -514,7 +525,7 @@ namespace Shard::Editor::GUI{
         if(existing)
             value = existing->kind == MatParamKind::Int ? float(existing->intValue) : existing->floatValue;
 
-        ImGui::SetNextItemWidth(160);
+        ImGui::SetNextItemWidth(Px(160));
         if(ImGui::SliderFloat(masked ? "Alpha Cutoff" : "Opacity", &value, 0.0f, 1.0f)){
             if(!existing){
                 params.push_back(MatParam{name, MatParamKind::Float});
@@ -583,12 +594,14 @@ namespace Shard::Editor::GUI{
                 "ssaoEnabled", "ssaoIntensity", "ssaoTextureHandle",
                 "transmissionHandle", "transmissionViewProjection", "transmissionMaxLod",
                 "noiseFrame", "contactDirection", "ambientColor", "skyIntensity", "excludedLightingTerms",
+                "ignoreShadows", "uFoliageCheap",
                 "objID", "uInvViewProjection",
                 "opacity", "opacityMask", "alphaCutoff",
             };
             static const char* kPrefixes[] = {
                 "ddgi_", "ibl_", "rp_", "dirLight", "dirCascade", "dirShadow", "spotLight", "spotShadow",
                 "pointLight", "pointShadow", "shadow", "cluster", "light",
+                "uInstance", "uInteractor", "uWind", "uImpostor",
             };
 
             // Reflection may report arrays as "name[0]".
@@ -611,7 +624,7 @@ namespace Shard::Editor::GUI{
             return entry ? GroupIndex(entry->group) : -1;
         };
 
-        for(auto& [name, info] : shader->GetActiveUniformsMap()){
+        for(auto& [name, info] : materialUniforms){
             if(alreadyUsed(name) || isInternal(name))
                 continue;
 

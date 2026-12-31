@@ -144,13 +144,19 @@ namespace Shard::Engine::Rendering {
 
             virtual void SetUVec2(const std::string& name, uint32_t x, uint32_t y) = 0;
 
-            // Fragment stage has a `depthPrepass` switch that returns before shading, so it can be drawn twice.
+            // Fragment stage has a `depthPrepass` switch that returns before shading, so it can be drawn twice. With `masked` set it must first discard
+            // exactly what the shaded draw discards.
             bool SupportsDepthPrepass()
             {
                 if (m_DepthPrepassSupport < 0)
                     m_DepthPrepassSupport = GetActiveUniformsMap().find("depthPrepass") != GetActiveUniformsMap().end() ? 1 : 0;
                 return m_DepthPrepassSupport == 1;
             }
+
+            // The engine's surface shader (mesh/lit.frag) has a program of its own for the depth sweep of its masked materials,
+            // GetVariant("SHARD_DEPTH_ONLY") : the crossfade of the LODs and the alpha test, nothing else.
+            // With OpenGL, whose driver may read another mip level in another program, the shaded sweep then leaves the alpha test out.
+            bool HasDepthOnlyVariant();
 
             // A failed recompile leaves the old program running. Graphics thread.
             virtual bool Reload() { return false; }
@@ -162,6 +168,11 @@ namespace Shard::Engine::Rendering {
                 const std::vector<std::string>& defines = {});
 
             std::shared_ptr<Shader> GetVariant(const std::string& define);
+
+            // What a material of this shader may set : the program's own uniforms, and those only its instanced variant reads (the lit shader's foliage
+            // settings). Compiles that variant the first time it is needed. Any thread.
+            bool HasMaterialUniform(const std::string& name);
+            std::unordered_map<std::string, UniformInfo> GetMaterialUniforms();
 
             const std::vector<std::string>& GetDefines() const { return m_Defines; }
 
@@ -181,6 +192,7 @@ namespace Shard::Engine::Rendering {
         protected:
 
             int m_DepthPrepassSupport = -1;
+            int m_DepthOnlyVariantSupport = -1;
 
             Filesystem::AssetID m_AssetID;
 

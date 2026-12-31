@@ -244,7 +244,7 @@ Everything a plugin registers goes through its `PluginContext`. The context tags
 
 | Accessor | Registers |
 |---|---|
-| `Components()` | component types. `Register<T>(name)` or `Register(name, factory)` ; `AdoptStaticRegistrars()` takes the types the old `REGISTER_COMPONENT` macros declared in the library |
+| `Components()` | component types. `Register<T>(name)` or `Register(name, factory)` ; `AdoptStaticRegistrars()` takes the types declared with the `REGISTER_COMPONENT` macros in the library |
 | `Systems()` | ECS systems, with the usual phase, `Reads`, `Writes`, `After`, `Before`. Names become `<plugin id>/<name>`, and `./x` in `After`/`Before` means this plugin's `x` |
 | `Events()` | event subscriptions (`Subscribe<T>`, `SubscribeToWorld<T>`) and `Emit<T>` |
 | `Commands()` | console commands |
@@ -303,7 +303,7 @@ Pass the base type explicitly when you add something that derives from it (`Add<
 
 #### Post-processing from a render feature
 
-A feature that overrides `HasPostProcess()` to return true is run on the linear HDR scene, after the multisample resolve and before the tonemap. `PostProcess(renderer, ctx)` reads `ctx.inputColor` (and `ctx.depth`) and draws into `ctx.output` with `renderer.DrawFullscreen(material, ctx.output)`. Effects run by increasing `PostProcessOrder()`, each one reading what the previous wrote ; the tonemap reads the last. Without an effect the frame is drawn as before. There is no stage after the tonemap yet.
+A feature that overrides `HasPostProcess()` to return true is run on the linear HDR scene, after the multisample resolve and before the tonemap. `PostProcess(renderer, ctx)` reads `ctx.inputColor` (and `ctx.depth`) and draws into `ctx.output` with `renderer.DrawFullscreen(material, ctx.output)`. Effects run by increasing `PostProcessOrder()`, each one reading what the previous wrote ; the tonemap reads the last. Without an effect the frame is drawn as before. There is no stage after the tonemap.
 
 #### Drawing with ImGui
 
@@ -390,7 +390,7 @@ The library exports its entry point with `SHARD_PLUGIN(Class)`, or `SHARD_PLUGIN
 
 A plugin can also be compiled into the executable : declare it with `SHARD_STATIC_PLUGIN(Class, "<manifest json>")` (or `PluginManager::AddStaticPlugin` before startup) and give its manifest `"linkage": "static"`. It goes through the same resolution, lifecycle and registration as a library. A static library may drop a translation unit nothing references, so reference the plugin explicitly if you declare it that way.
 
-Libraries that predate this (they export `InitializeSingletons` and `RegisterGameComponents`) still load, as a code module, with a warning. They get no build check and cannot be reloaded.
+A library that exports `InitializeSingletons` and `RegisterGameComponents` instead of a plugin entry point loads as a code module, with a warning. It gets no build check and cannot be reloaded.
 
 ## The C ABI and the SDK
 
@@ -429,7 +429,7 @@ Not by itself. The SDK is made of templates and small inline functions, which th
 What can cost is C++ convenience used in the middle of a hot loop. These are things a C programmer would see as expensive, and the SDK makes them easy to write without noticing :
 
 * Anything that allocates (`std::string`, `std::vector`) inside the per-entity function.
-* A call that may throw an exception, made for every entity. The compiler has to keep the loop ready to unwind, which blocks some optimisations. `SystemCtx::Emit` was one of these : written inside a loop over 100 000 entities it made the system 1.4 to 1.7 times slower than the same system inside the engine. The SDK now keeps it out of line and takes a `std::string_view` (no temporary string), which brings it to about 1.1.
+* A call that may throw an exception, made for every entity. The compiler has to keep the loop ready to unwind, which blocks some optimisations. `SystemCtx::Emit` is kept out of line and takes a `std::string_view` (no temporary string) to limit this.
 * A call made once per entity that could be made once per frame (reading `s.DeltaTime()` inside the loop instead of before it).
 
 The rule of thumb : in the function given to `Each`, do the arithmetic on the component, and call anything else only when something happens (an event, a destroy, a log line). Everything outside a system's loop (`OnLoad`, console commands, editor panels, one event per frame) is not measurable. Numbers, for a trivial system on 100 000 entities : same as the engine when the loop is clean, 1.1 times with an `Emit` that fires rarely. A sandboxed (WASM) plugin is a different case : the same loop runs about 20 times slower, which is the price of the isolation, see [the sandbox](#trust-levels).
@@ -513,34 +513,37 @@ A plugin asks for interfaces by name and version : `host->query_interface("shard
 | `shard.plugin` 1.2 | the plugin's id, version and folder. The host it runs in and its permissions (1.1). Random streams (1.2) |
 | `shard.cvars` 1.0 | console and config variables |
 | `shard.commands` 1.1 | console commands. Running a console line (1.1) |
-| `shard.components` 1.4 | component types described field by field, each one an ECS component and an actor component. Blobs (1.1), text and asset fields (1.2), actor references and plugin-owned strings in scripts (1.3), `on_added` / `on_removed` / `on_changed` (1.4) |
+| `shard.components` 1.5 | component types described field by field, each one an ECS component and an actor component. Blobs (1.1), text and asset fields (1.2), actor references and plugin-owned strings in scripts (1.3), `on_added` / `on_removed` / `on_changed` (1.4). Field hints, display names and categories (1.5) |
 | `shard.ecs` 1.1 | queries by chunk, component access and structural changes, from inside a system. Moving the actor behind an entity (1.1) |
 | `shard.systems` 1.0 | systems in the scheduler's phases, with their reads, writes and order |
 | `shard.events` 1.1 | events by name, carrying bytes. C++ code reaches the same channel. Describing a payload for the tools (1.1) |
 | `shard.hooks` 1.0 | the engine's hooks, by name, cancellable |
 | `shard.services` 1.0 | tables of functions that plugins offer each other, by name and version |
-| `shard.extensions` 1.0 | asset validators, asset types and asset importers |
+| `shard.extensions` 1.1 | asset validators, asset types and asset importers. Name, colour and icon of an asset type (1.1) |
 | `shard.content` 1.0 | module content : `mod://` addresses, logical paths, reading files |
 | `shard.state` 1.0 | what a plugin keeps across a hot reload, as JSON text |
-| `shard.scripts` 1.2 | script types : classes of the plugin that live on actors. Physics contacts (1.1), edit mode and field changes (1.2) |
+| `shard.scripts` 1.3 | script types : classes of the plugin that live on actors. Physics contacts (1.1), edit mode and field changes (1.2). Display names, categories and field hints (1.3) |
 | `shard.actors` 1.2 | the actors of a world : pose, hierarchy, tags, creating and finding them, the engine's components as JSON. Stable ids, bounds, finding in a sphere or a box (1.2) |
 | `shard.input` 1.1 | keyboard, mouse and gamepads. The events of the frame, clipboard, cursor shape, text input, capturing the input (1.1) |
-| `shard.physics` 1.2 | velocities, forces, impulses, gravity and ray casts. Every hit of a ray, overlaps, sweeps, static colliders without an actor (1.1), terrain tiles as height fields (1.2) |
+| `shard.physics` 1.3 | velocities, forces, impulses, gravity and ray casts. Every hit of a ray, overlaps, sweeps, static colliders without an actor (1.1), terrain tiles as height fields (1.2), double precision queries (1.3) |
+| `shard.collision` 1.0 | collision profiles, overlap and hit events, temporary changes, why two actors collide or not |
+| `shard.ragdoll` 1.0 | bodies joined by limited joints, made by a plugin |
 | `shard.audio` 1.0 | the sound of an actor, one shot sounds |
-| `shard.worlds` 1.1 | loading a world, spawning a prefab by name. The loaded worlds (1.1) |
-| `shard.editor` 1.5 | panels, menu items, toolbar buttons, inspectors, viewport gizmos, the selection and notifications of the editor, with a wide set of widgets. A drawing canvas, undo entries, asset openers and templates (1.2), actor templates for the world tree's Create menus and context-menu actions on assets and actors (1.3), drop hooks and asset editor windows (1.4), viewport tools that give the mouse of the viewport to a plugin : brushes, path drawers, listed as modes in the dropdown of the viewport toolbar (1.5). Only the editor offers it ; a sandboxed plugin needs the permission `editor` |
+| `shard.timers` 1.0 | delays, repeating timers, coroutines and event latches, run in the fixed step |
+| `shard.worlds` 1.2 | loading a world, spawning a prefab by name. The loaded worlds (1.1). Prefab instances, found and destroyed as a whole (1.2) |
+| `shard.editor` 1.6 | panels, menu items, toolbar buttons, inspectors, viewport gizmos, the selection and notifications of the editor, with a wide set of widgets. A drawing canvas, undo entries, asset openers and templates (1.2), actor templates for the world tree's Create menus and context-menu actions on assets and actors (1.3), drop hooks and asset editor windows (1.4), viewport tools that give the mouse of the viewport to a plugin : brushes, path drawers, listed as modes in the dropdown of the viewport toolbar (1.5). The asset picker field (1.6). Only the editor offers it ; a sandboxed plugin needs the permission `editor` |
 | `shard.jobs` 1.0 | the engine's worker threads : jobs, parallel loops, posting back to the main thread |
 | `shard.time` 1.0 | frame, fixed step and simulation time, the time scale, a hash of the simulation state |
-| `shard.assets` 1.0 | assets by path or id : listing, reading and writing files, the triangles of a mesh, the pixels of an image |
+| `shard.assets` 1.1 | assets by path or id : listing, reading and writing files, the triangles of a mesh, the pixels of an image. The skeleton and skin weights of a mesh (1.1) |
 | `shard.reflect` 1.0 | the component and event types with their fields, and functions plugins register and call by name |
 | `shard.net` 1.0 | UDP and TCP sockets, polled at the start of the frame (permission `net`) |
-| `shard.render` 1.0 | meshes, textures, materials, objects, instance and sprite batches, a 2D overlay, the camera |
+| `shard.render` 1.5 | meshes, textures, materials, objects, instance and sprite batches, a 2D overlay, the camera. 16 bit textures (1.1), texture arrays (1.2), wind and fade of instance batches (1.3), foliage interactors (1.4), impostors, wind zones and per-instance data (1.5) |
 | `shard.debug` 1.0 | lines, shapes and texts shown for a duration |
 | `shard.experimental.world_ecs` 0.1 | the engine's entities from the main thread, outside systems (experimental, see below) |
 
 The lifecycle callbacks are those of `IPlugin`, plus the frame, content and world callbacks of `EnginePlugin` and `IModule`, and `on_tool_task` of `ToolPlugin`.
 
-The C ABI has no render pipelines or features of its own (a plugin draws objects, sprites and a 2D overlay into the engine's frame, see below), no ImGui itself (a plugin draws with the editor's widgets, see below), no physics joints or shapes beyond the body component's fields and the static colliders of `shard.physics`, and no audio mixing or effects. The engine components that have no interface of their own can still be read and changed as JSON through `shard.actors`. A plugin that needs more is written in C++ against the engine.
+The C ABI has no render pipelines or features of its own (a plugin draws objects, sprites and a 2D overlay into the engine's frame, see below), no ImGui itself (a plugin draws with the editor's widgets, see below), no physics joints outside `shard.ragdoll`, no physics shapes beyond the body component's fields and the static colliders of `shard.physics`, and no audio mixing or effects. The engine components that have no interface of their own can still be read and changed as JSON through `shard.actors`. A plugin that needs more is written in C++ against the engine.
 
 ### Scripts, actors and input
 
@@ -597,7 +600,7 @@ void Turret::OnFixedTick(float)
 
 **Audio** (`shard.audio`). `play`, `pause` and `set_volume` act on the `audio` component of an actor. `play_one_shot` plays a clip of the project once, from a place in the world or flat, with no actor, and frees itself when it ends. A host with no sound device accepts every call and plays nothing.
 
-**Worlds and prefabs** (`shard.worlds`). `load_world` asks for a world by its path in the project. The load is a request : it runs in the background and the world is swapped in at the start of a later frame, so the script that asked keeps running with everything it holds until then. `is_loading` and `loaded_count` tell where it is. `spawn_prefab` builds an actor from a JSON file of the plugin's content, by `mod://` address, logical path (`prefabs/crate.json`) or bare name (`crate`), under a parent or at the root of the world. Before this, a plugin had to pass the actor's JSON itself.
+**Worlds and prefabs** (`shard.worlds`). `load_world` asks for a world by its path in the project. The load is a request : it runs in the background and the world is swapped in at the start of a later frame, so the script that asked keeps running with everything it holds until then. `is_loading` and `loaded_count` tell where it is. `spawn_prefab` builds an actor from a JSON file of the plugin's content, by `mod://` address, logical path (`prefabs/crate.json`) or bare name (`crate`), under a parent or at the root of the world.
 
 **Panels in the editor** (`shard.editor`). ImGui has no stable ABI, so a plugin never calls it. It adds a panel, a window of the editor's Window menu, and draws its contents with the widgets `ShardUiApi` offers : text, buttons, checkboxes, sliders, drags, text boxes, colour pickers, combos, trees, progress bars and plots. The draw function runs every frame the window is open, on the editor's main thread, and only then may it use the widgets. Only the editor offers `shard.editor`. In the player, in a headless run and in the offline tools the interface is not found, the panel is not added, and the same plugin loads everywhere. A plugin whose `hosts` include `engine` is loaded by the editor like by the player, and `editor` alone limits it to the editor.
 
@@ -624,9 +627,9 @@ The widgets of `Ui` go from text, buttons and sliders to tabs, tables, menus, po
 
 A call into a script goes through the plugin like any other. The plugin is named as the one running, so a crash is blamed on it. An exception is caught, and an error returned counts as an error of the plugin : at the tenth, the engine fails the plugin, as it does for a system. When the plugin is disabled or unloaded, its scripts stop being called, so a world that still holds them never calls into a library that has left.
 
-### Bigger systems (ABI 1.7)
+### Building blocks for bigger systems
 
-ABI 1.7 adds what a particle system, AI and navigation, voxels, a runtime UI, animation, networking or a visual scripting editor are built from. None of them is in the engine ; each is a plugin made of these pieces, through the C++ headers `shard/cpp/jobs.hpp`, `time.hpp`, `assets.hpp`, `reflect.hpp`, `net.hpp`, `render.hpp` and `debug.hpp` (all included by `shard/game.hpp`).
+A particle system, AI and navigation, voxels, a runtime UI, animation, networking or a visual scripting editor are not in the engine ; each is a plugin made of these pieces (ABI 1.7 or later), through the C++ headers `shard/cpp/jobs.hpp`, `time.hpp`, `assets.hpp`, `reflect.hpp`, `net.hpp`, `render.hpp` and `debug.hpp` (all included by `shard/game.hpp`).
 
 | A plugin that makes... | ...is built on |
 |---|---|
@@ -634,7 +637,7 @@ ABI 1.7 adds what a particle system, AI and navigation, voxels, a runtime UI, an
 | AI and navigation | `Assets::ReadMesh` (the triangles to build a navigation mesh), `Physics::Raycast*`, `Overlap*` and `Sweep*` (visibility, steering), `Collider` (obstacles), `Debug` (paths, volumes), `Scene::FindInSphere` |
 | voxels | `Mesh` made by a `MeshBuilder` (`dynamic`, updated when a chunk changes), `Collider::Mesh` or `Collider::Boxes` for the same chunk, `Texture` for an atlas, `Jobs` to mesh chunks off the main thread |
 | a runtime UI | `Overlay::Add` and its `Canvas` (premultiplied-alpha triangles, scissor, textures) ; `Input::Events`, `Modifiers`, `Clipboard`, `CursorShape`, `Capture` to receive input and to keep it from the game |
-| animation | a skinned `Mesh` (joints and weights) with `RenderObject::SetBonePose` (skinning is done on the CPU for now), `Time::Now()`, `Actor::StableId` to save a rig |
+| animation | a skinned `Mesh` (joints and weights) with `RenderObject::SetBonePose` (skinned on the GPU), `Time::Now()`, `Actor::StableId` to save a rig |
 | networking | `Net::OpenUdp` / `Connect` / `Listen`, `Time::Hash()` to compare the simulation with a peer's, `Time::Now().fixedStep` as the tick number, `Jobs::PostMain` to hand a result back |
 | visual scripting | `Reflect::Types` and `Functions` for the nodes, `Reflect::AddFunction` to add some, `Commands::Execute`, `Ui` canvas methods for the graph, `Editor::PushUndo`, `Editor::AddAssetOpener` and `AddAssetTemplate` for a graph asset |
 
@@ -650,7 +653,7 @@ Shard::Jobs::Run([chunk] {
 });
 ```
 
-What to know. Everything a plugin creates (meshes, textures, objects, batches, overlays, sockets, colliders, jobs) belongs to it and goes with it ; the handle classes of the C++ layer release theirs. Creating and updating a resource only records it (any thread, so a job can build a mesh) : the GPU copy is made by the thread that draws, a frame later. An object whose mesh was destroyed is not drawn. Texture arrays : a `ShardTextureDesc` with `layers` above 1 (up to 2048), updated one layer at a time and sampled by a material with a `sampler2DArray` (`Texture::CreateArray`). Limits of the first version : a 2D clip mask is its bounding rectangle (no stencil), sprites and overlays are drawn on OpenGL and on Vulkan (on Vulkan an overlay packs its geometries again every frame), the debug shapes ignore the depth test, and a skinned mesh is skinned on the CPU. A sandboxed plugin (tier 2) has `Jobs`, `Time`, `Assets` (with `fs.read:project`, and `fs.write:project` to write) and `Debug` ; `Jobs` runs on the main thread, one job after the other (no parallelism, see [Trust levels](#trust-levels)), so it is for splitting work into steps rather than for speed. It does not offer `Render`, `Net` and `Reflect` yet, nor `Overlay`, the sockets or the render objects they are made of.
+What to know. Everything a plugin creates (meshes, textures, objects, batches, overlays, sockets, colliders, jobs) belongs to it and goes with it ; the handle classes of the C++ layer release theirs. Creating and updating a resource only records it (any thread, so a job can build a mesh) : the GPU copy is made by the thread that draws, a frame later. An object whose mesh was destroyed is not drawn. Texture arrays : a `ShardTextureDesc` with `layers` above 1 (up to 2048), updated one layer at a time and sampled by a material with a `sampler2DArray` (`Texture::CreateArray`). Limits : a 2D clip mask is its bounding rectangle (no stencil), an overlay packs its geometries again every frame on Vulkan, the debug shapes ignore the depth test, and a project shader without a `SKINNED` variant draws a skinned mesh in its bind pose. A sandboxed plugin (tier 2) has `Jobs`, `Time`, `Assets` (with `fs.read:project`, and `fs.write:project` to write) and `Debug` ; `Jobs` runs on the main thread, one job after the other (no parallelism, see [Trust levels](#trust-levels)), so it is for splitting work into steps rather than for speed. It does not offer `Render`, `Net` and `Reflect`, nor `Overlay`, the sockets or the render objects they are made of.
 
 ### Components across the ABI
 
@@ -831,7 +834,7 @@ Everything is checked when the pack loads ; a pack with a file that doesn't have
 |---|---|---|
 | 0 | first-party code : the engine's modules, your game | native, in the process, built with the engine |
 | 1 | a third-party native plugin | native, in the process. Has to be signed by a trusted publisher, or allowed by the project |
-| 2 | a sandboxed plugin | **experimental** : a WebAssembly module (`"abi": "wasm1"`) compiled and run by [Wasmtime](https://wasmtime.dev/). It sees only its own memory, its callbacks share a budget of time per frame (`budgets.frameMs`) and its memory a ceiling (`budgets.memoryMB`) ; a trap or an exhausted budget stops the plugin, not the engine. It needs no signature, and has no files, network, clock or randomness of the system : `shard.time` gives it the time of the simulation, never the machine's. It is the plugin you write for the C ABI (or the C++ SDK, `shard/game.hpp`), compiled for wasm32. It is offered `shard.plugin`, `commands`, `cvars`, `components`, `ecs`, `systems`, `events`, `state`, `actors`, `scripts`, `input`, `physics`, `audio`, `worlds`, `timers`, `time`, `jobs`, `debug`, `content`, `assets` and `editor`, with the `permissions` of its manifest deciding which (`fs.read:content`, `fs.read:project` and `fs.write:project`, `input`, `physics`, `audio`, `editor`, `worlds.load`, `actors.spawn`, `time.control` for pausing the game or changing its tick rate ; `time`, `jobs` and `debug` need none). Not offered yet : `render`, `net`, `reflect`, `hooks`, `services`, `extensions` and the experimental interfaces. `shard.jobs` has no parallelism : a module is one thread's, so its jobs run one after the other on the main thread, in the order they were submitted and inside the frame's budget (when it waits for one, else at the end of the frame), which also keeps a replay identical whatever the number of cores ; a job that needs the cores belongs in a native plugin. Build it with `shard_sdk_add_plugin(... TARGET wasm)` and a wasi-sdk 34 or later (`SHARD_WASM_TOOLCHAIN`) ; what differs from a native plugin is in `shard/shard_wasm.h` |
+| 2 | a sandboxed plugin | **experimental** : a WebAssembly module (`"abi": "wasm1"`) compiled and run by [Wasmtime](https://wasmtime.dev/). It sees only its own memory, its callbacks share a budget of time per frame (`budgets.frameMs`) and its memory a ceiling (`budgets.memoryMB`) ; a trap or an exhausted budget stops the plugin, not the engine. It needs no signature, and has no files, network, clock or randomness of the system : `shard.time` gives it the time of the simulation, never the machine's. It is the plugin you write for the C ABI (or the C++ SDK, `shard/game.hpp`), compiled for wasm32. It is offered `shard.plugin`, `commands`, `cvars`, `components`, `ecs`, `systems`, `events`, `state`, `actors`, `scripts`, `input`, `physics`, `audio`, `worlds`, `timers`, `time`, `jobs`, `debug`, `content`, `assets` and `editor`, with the `permissions` of its manifest deciding which (`fs.read:content`, `fs.read:project` and `fs.write:project`, `input`, `physics`, `audio`, `editor`, `worlds.load`, `actors.spawn`, `time.control` for pausing the game or changing its tick rate ; `time`, `jobs` and `debug` need none). Not offered : `render`, `net`, `reflect`, `hooks`, `services`, `extensions` and the experimental interfaces. `shard.jobs` has no parallelism : a module is one thread's, so its jobs run one after the other on the main thread, in the order they were submitted and inside the frame's budget (when it waits for one, else at the end of the frame), which also keeps a replay identical whatever the number of cores ; a job that needs the cores belongs in a native plugin. Build it with `shard_sdk_add_plugin(... TARGET wasm)` and a wasi-sdk 34 or later (`SHARD_WASM_TOOLCHAIN`) ; what differs from a native plugin is in `shard/shard_wasm.h` |
 | 3 | a datapack | no code, validated against the formats above |
 
 A native plugin can do anything the process can. The `permissions` list tells the user what the plugin means to do, but nothing holds it to that. Install native plugins only from publishers you trust. What Shard checks is who made the files, not what they do.

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstring>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -77,7 +78,7 @@ namespace Shard::Editor::GUI{
         if(!isOpen)
             return;
 
-        ImGui::SetNextWindowSize(ImVec2(420, 400), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Px(420, 400), ImGuiCond_FirstUseEver);
         if(focusRequested){
             ImGui::SetNextWindowFocus();
             focusRequested = false;

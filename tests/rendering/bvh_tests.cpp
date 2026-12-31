@@ -137,3 +137,38 @@ TEST(BVHBuilder, AppendedBVHReachesEveryTriangleOfBoth) {
     // Node 0 is the only one of the static array that changed
     EXPECT_EQ(nodes[staticNodes].leftFirst, staticRoot.leftFirst);
 }
+
+// The traversal stack of the shaders has room for kMaxDepth levels and the node AppendBVH puts above : no tree may be deeper, however lopsided the splits the surface area heuristic picks
+TEST(BVHBuilder, DepthStaysUnderTheShaderStack) {
+    // triangles spread exponentially : every best split peels a few off the far end
+    std::vector<BVHPrimitive> prims(20000);
+    for (size_t i = 0; i < prims.size(); ++i) {
+        const float x = std::pow(1.004f, float(i));
+        prims[i].centroid = glm::vec3(x, 0.0f, 0.0f);
+        prims[i].boundsMin = prims[i].centroid - glm::vec3(x * 0.001f);
+        prims[i].boundsMax = prims[i].centroid + glm::vec3(x * 0.001f);
+    }
+    Shard::Tests::TestEngineContext context;
+    Shard::Engine::Core::SetEngine(&context);
+    std::vector<uint32_t> order;
+    const std::vector<BVHNode> nodes = BVHBuilder::Build(prims, order);
+    Shard::Engine::Core::SetEngine(nullptr);
+
+    uint32_t deepest = 0, reached = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> stack{{0u, 0u}};
+    while (!stack.empty()) {
+        const auto [index, depth] = stack.back();
+        stack.pop_back();
+        deepest = std::max(deepest, depth);
+        const BVHNode& node = nodes[index];
+        if (node.triCount > 0) {
+            reached += node.triCount;
+            continue;
+        }
+        stack.push_back({node.leftFirst, depth + 1});
+        stack.push_back({node.leftFirst + 1, depth + 1});
+    }
+    EXPECT_EQ(reached, prims.size());
+    EXPECT_LE(deepest, BVHBuilder::kMaxDepth);
+    static_assert(BVHBuilder::kMaxDepth + 1 <= 32, "BVH_STACK_SIZE of raytracing_trace.glsl");
+}

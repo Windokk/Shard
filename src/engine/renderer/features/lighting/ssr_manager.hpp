@@ -14,6 +14,7 @@ namespace Shard::Engine::Rendering {
     class ComputeShader;
     class ComputePipeline;
     class ScreenSpaceService;
+    class RCManager;
     struct RenderPass;
 
     // Screen-space reflections: Hi-Z, colour pyramid of last frame, hierarchical march. Deferred with temporal filtering traces GGX rays from the G-buffer normals and roughness, then reuses and accumulates them; otherwise mirror rays, and lit.frag picks the pyramid level by roughness.
@@ -26,6 +27,9 @@ namespace Shard::Engine::Rendering {
             void Init(IRenderContext* renderer, ScreenSpaceService* screenSpace);
 
             bool IsReady() const { return m_Ready; }
+
+            // Who traces the rays the screen cannot answer (stochastic reflections only) ; it decides itself whether it can
+            void SetMissTracer(RCManager* tracer) { m_MissTracer = tracer; }
 
             void Update();
 
@@ -44,6 +48,7 @@ namespace Shard::Engine::Rendering {
             bool m_Ready = false;
 
             ScreenSpaceService* m_ScreenSpace = nullptr;
+            RCManager* m_MissTracer = nullptr;
 
             std::shared_ptr<ComputeShader> m_TraceShader, m_ResolveShader;
             std::shared_ptr<ComputePipeline> m_TracePipeline, m_ResolvePipeline;
@@ -54,6 +59,7 @@ namespace Shard::Engine::Rendering {
             std::weak_ptr<RenderPass> m_GBufferPass;
             std::shared_ptr<Texture2D> m_Surface;
             std::shared_ptr<Texture2D> m_Radiance;
+            std::shared_ptr<Texture2D> m_Traced;        // trace size : the light of the misses traced by m_MissTracer
             std::shared_ptr<Texture2D> m_Accumulated[2];
             uint64_t m_AccumulatedHandle[2] = {0, 0};
             uint32_t m_Frame = 0;

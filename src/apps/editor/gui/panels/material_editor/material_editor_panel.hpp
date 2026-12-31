@@ -83,5 +83,6 @@ namespace Shard::Editor::GUI{
             std::vector<MatParam> params;
             std::vector<Engine::Rendering::ShaderParamLayoutEntry> layout;
             std::vector<std::string> groupOrder;
+            std::unordered_map<std::string, Engine::Rendering::UniformInfo> materialUniforms;   // of the shader, its instanced variant's included
     };
 }

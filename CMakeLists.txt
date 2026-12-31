@@ -91,22 +91,11 @@ endif()
 set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
 add_subdirectory(submodules/jolt/Build SYSTEM)
 
-file(GLOB COACD_SOURCES CONFIGURE_DEPENDS
-    "${Shard_SOURCE_DIR}/submodules/coacd/src/*.cpp"
-    "${Shard_SOURCE_DIR}/submodules/coacd/src/btConvexHull/*.cpp"
-    "${Shard_SOURCE_DIR}/submodules/coacd/src/quickhull/*.cpp")
-list(FILTER COACD_SOURCES EXCLUDE REGEX ".*preprocess.*")
-add_library(CoACD STATIC ${COACD_SOURCES} "${Shard_SOURCE_DIR}/submodules/coacd/public/coacd.cpp")
-target_include_directories(CoACD PUBLIC "${Shard_SOURCE_DIR}/submodules/coacd/public")
-target_include_directories(CoACD PRIVATE "${Shard_SOURCE_DIR}/submodules/coacd/3rd/cdt/CDT/include" "${Shard_SOURCE_DIR}/cmake/coacd_shim")
-target_compile_definitions(CoACD PUBLIC COACD_STATIC PRIVATE WITH_3RD_PARTY_LIBS=0 WITH_STD_THREADS=1)
-target_compile_features(CoACD PRIVATE cxx_std_20)
-set_target_properties(CoACD PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-target_compile_options(CoACD PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-w> $<$<CXX_COMPILER_ID:MSVC>:/W0 /bigobj>)
-find_package(Threads REQUIRED)
-target_link_libraries(CoACD PRIVATE Threads::Threads)
-
 add_subdirectory(src/apps/tools/reflect)
+
+include(${Shard_SOURCE_DIR}/cmake/ShardRTXGI.cmake)
+include(${Shard_SOURCE_DIR}/cmake/ShardDLSS.cmake)
+include(${Shard_SOURCE_DIR}/cmake/ShardRTXDI.cmake)
 
 add_subdirectory(src/engine)
 add_subdirectory(src/apps/tools/shaderc)
@@ -114,7 +103,7 @@ add_subdirectory(src/apps/tools/shardpkg)
 add_subdirectory(src/apps/tools/shard_cli)
 add_subdirectory(src/apps/tools/asset_validator)
 add_subdirectory(src/apps/tools/cooker)
-add_subdirectory(src/apps/game)
+add_subdirectory(src/apps/game-module)
 add_subdirectory(src/apps/editor)
 add_subdirectory(src/apps/player)
 add_subdirectory(src/apps/headless)
@@ -124,6 +113,8 @@ add_custom_target(ShardResources ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${Shard_SOURCE_DIR}/resources/editor_resources ${CMAKE_BINARY_DIR}/editor_resources
     VERBATIM
 )
+shard_rtxgi_shaders(ShardResources)
+shard_rtxdi_shaders(ShardResources)
 foreach(_app ShardEditor ShardGame ShardHeadless)
     add_dependencies(${_app} ShardResources)
 endforeach()

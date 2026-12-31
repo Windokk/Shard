@@ -6,6 +6,7 @@
 #include "engine/renderer/features/gi/gi_provider.hpp"
 #include "engine/renderer/features/gi/gi_registry.hpp"
 #include "engine/renderer/features/gi/rc_manager.hpp"
+#include "engine/renderer/features/lighting/probe_manager.hpp"
 
 using namespace Shard::Engine::Rendering;
 
@@ -166,6 +167,123 @@ TEST(RCSettings, DescriptionMatchesTheJsonKeys)
         written.insert(it.key());
 
     EXPECT_EQ(described, written);
+}
+
+TEST(RCSettings, TheQualityPresetCapsTheQualityAndNeverRaisesIt)
+{
+    RCSettings asked;
+    asked.quality = RCQuality::High;
+    asked.intensity = 2.0f;
+
+    RCSettings effective;
+    EXPECT_FALSE(asked.Capped(0, effective)) << "0 : no dynamic GI";
+    ASSERT_TRUE(asked.Capped(1, effective));
+    EXPECT_EQ(effective.quality, RCQuality::Low);
+    EXPECT_EQ(effective.intensity, 2.0f);
+    ASSERT_TRUE(asked.Capped(2, effective));
+    EXPECT_EQ(effective.quality, RCQuality::Medium);
+    ASSERT_TRUE(asked.Capped(4, effective));
+    EXPECT_EQ(effective.quality, RCQuality::High);
+
+    asked.quality = RCQuality::Low;
+    ASSERT_TRUE(asked.Capped(4, effective));
+    EXPECT_EQ(effective.quality, RCQuality::Low) << "a cap is not a value : it raises nothing";
+}
+
+TEST(RCSettings, TracedReflectionsAreOnByDefaultAndOffOnTheLowestCap)
+{
+    RCSettings asked;
+    EXPECT_TRUE(asked.reflections);
+
+    RCSettings effective;
+    ASSERT_TRUE(asked.Capped(1, effective));
+    EXPECT_FALSE(effective.reflections) << "a ray per pixel is not for the lowest preset";
+    ASSERT_TRUE(asked.Capped(2, effective));
+    EXPECT_TRUE(effective.reflections);
+
+    asked.reflections = false;
+    EXPECT_FALSE(RCSettings::FromJson(asked.ToJson()).reflections);
+    ASSERT_TRUE(asked.Capped(4, effective));
+    EXPECT_FALSE(effective.reflections) << "a cap turns nothing on";
+}
+
+TEST(RCSettings, TheBudgetTracesTheRaysLessOften)
+{
+    RCSettings settings;
+    settings.gpuBudget = 2.0f;
+
+    for (int level = 1; level <= RCSettings::kMaxThrottle; level++)
+        EXPECT_LT(settings.RaysPerFrame(level), settings.RaysPerFrame(level - 1)) << "level " << level;
+    EXPECT_EQ(settings.Stride(0, 0), 1);
+    EXPECT_EQ(settings.Stride(0, RCSettings::kMaxThrottle - 1), 1) << "cascade 0 goes last";
+
+    EXPECT_EQ(settings.NextThrottle(0, 1.0f), 0);
+    EXPECT_EQ(settings.NextThrottle(0, 3.0f), 1);
+    EXPECT_EQ(settings.NextThrottle(RCSettings::kMaxThrottle, 30.0f), RCSettings::kMaxThrottle);
+    EXPECT_EQ(settings.NextThrottle(2, 0.0f), 2) << "no measure : nothing changes";
+    EXPECT_EQ(settings.NextThrottle(2, 0.1f), 1) << "one level at a time";
+    EXPECT_EQ(settings.NextThrottle(2, 1.99f), 2) << "the level below would not fit";
+
+    settings.gpuBudget = 0.0f;
+    EXPECT_EQ(settings.NextThrottle(3, 30.0f), 0) << "no budget, no throttle";
+}
+
+TEST(RCSettings, TheFarFieldCoversMoreThanTheCascades)
+{
+    RCSettings settings;
+    ASSERT_GT(settings.FarGrid(), 0) << "there by default";
+    EXPECT_FLOAT_EQ(settings.FarSpacing() * float(settings.FarGrid()), settings.farExtent);
+    EXPECT_LE(settings.FarGrid(), settings.Grid()) << "it shares cascade 0's atlases";
+
+    for (RCQuality quality : {RCQuality::Low, RCQuality::Medium, RCQuality::High, RCQuality::Ultra})
+    {
+        settings.quality = quality;
+        EXPECT_LE(settings.FarGrid(), std::min(settings.Grid(), 24));
+    }
+
+    settings.farExtent = 0.0f;
+    EXPECT_EQ(settings.FarGrid(), 0);
+    settings.farExtent = 8.0f;
+    EXPECT_EQ(settings.FarGrid(), 0) << "inside the cascades : nothing to add";
+
+    const RCSettings without = settings;
+    settings.farExtent = 64.0f;
+    EXPECT_FALSE(settings.SameLayout(without));
+    EXPECT_EQ(RCSettings::FromJson(settings.ToJson()).farExtent, 64.0f);
+}
+
+TEST(RCWindow, FollowsTheCameraWithSomeSlack)
+{
+    const auto base = [](float x, float y, float z, const glm::ivec3& previous, bool reset)
+    {
+        return RCManager::WindowBase(glm::vec3(x, y, z), 0.5f, 24, previous, reset);
+    };
+
+    const glm::ivec3 start = base(4.1f, 0.25f, -0.25f, glm::ivec3(0), true);
+    EXPECT_EQ(start, glm::ivec3(8 - 12, 0 - 12, -1 - 12));
+
+    // Back and forth across the boundary at x = 4 : the window stays
+    for (float x : {3.999f, 4.001f, 3.9f, 4.1f})
+        EXPECT_EQ(base(x, 0.25f, -0.25f, start, false), start) << x;
+
+    // A quarter of a cell past the centre cell [4, 4.5) it follows, on that axis only
+    EXPECT_EQ(base(3.8f, 0.25f, -0.25f, start, false), start + glm::ivec3(-1, 0, 0));
+    EXPECT_EQ(base(4.1f, 0.25f, 0.2f, start, false), start + glm::ivec3(0, 0, 1));
+
+    // A jump takes it straight there
+    EXPECT_EQ(base(100.1f, 0.25f, -0.25f, start, false).x, 200 - 12);
+}
+
+TEST(RCSceneContent, AModelThatStartsMovingIsNotAChange)
+{
+    const std::vector<uint64_t> before{1, 2, 3};
+    EXPECT_TRUE(SameSceneContent(before, before, {}));
+    EXPECT_FALSE(SameSceneContent(before, {1, 3}, {})) << "removed";
+    EXPECT_FALSE(SameSceneContent(before, {1, 2, 3, 4}, {})) << "added";
+    EXPECT_FALSE(SameSceneContent({}, before, {})) << "the first build";
+    EXPECT_TRUE(SameSceneContent(before, before, {2}));
+    EXPECT_TRUE(SameSceneContent(before, {1, 2, 3, 4}, {4})) << "a moving model spawned";
+    EXPECT_TRUE(SameSceneContent({1, 2, 3, 4}, before, {4})) << "and gone";
 }
 
 TEST(RCProvider, IsRegisteredAndDeclaresWhatItNeeds)

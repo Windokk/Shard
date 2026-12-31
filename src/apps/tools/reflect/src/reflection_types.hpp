@@ -60,7 +60,9 @@ enum class TypeID : uint16_t {
 
     Tag,
     TagContainer,
-    TagQuery
+    TagQuery,
+
+    BVec3
 };
 
 struct EnumValueInfo {
@@ -112,6 +114,7 @@ static TypeID GetTypeIDFromString(std::string typeName) {
         {"glm::vec2", TypeID::Vec2},
         {"glm::vec3", TypeID::Vec3},
         {"glm::vec4", TypeID::Vec4},
+        {"glm::bvec3", TypeID::BVec3},
 
         {"glm::ivec2", TypeID::IVec2},
         {"glm::ivec3", TypeID::IVec3},
@@ -184,6 +187,7 @@ static std::string GetStringFromTypeID(TypeID type) {
         case TypeID::Vec2: return "Vec2";
         case TypeID::Vec3: return "Vec3";
         case TypeID::Vec4: return "Vec4";
+        case TypeID::BVec3: return "BVec3";
 
         case TypeID::IVec2: return "IVec2";
         case TypeID::IVec3: return "IVec3";
@@ -238,6 +242,7 @@ inline size_t GetTypeSize(TypeID type) {
         case TypeID::Vec2: return sizeof(float) * 2;
         case TypeID::Vec3: return sizeof(float) * 3;
         case TypeID::Vec4: return sizeof(float) * 4;
+        case TypeID::BVec3: return sizeof(bool) * 3;
         case TypeID::IVec2: return sizeof(int) * 2;
         case TypeID::IVec3: return sizeof(int) * 3;
         case TypeID::IVec4: return sizeof(int) * 4;

@@ -22,6 +22,7 @@ namespace Shard::Engine::Serialization
             case TypeID::Vec2: return "vec2";
             case TypeID::Vec3: return "vec3";
             case TypeID::Vec4: return "vec4";
+            case TypeID::BVec3: return "bvec3";
             case TypeID::IVec2: return "ivec2";
             case TypeID::IVec3: return "ivec3";
             case TypeID::IVec4: return "ivec4";

@@ -29,6 +29,7 @@ namespace Shard::Engine::Rendering {
         bool bindlessTextures = false;
         bool compute = false;
         bool raytracing = false;     // persistent BVH available
+        bool rayQuery = false;       // hardware ray tracing from shaders (RendererAPI::SupportsRayQuery)
         bool deferred = false;       // the active pipeline writes a G-buffer
         bool headless = false;       // null RHI : no model runs
     };
@@ -98,6 +99,15 @@ namespace Shard::Engine::Rendering {
         glm::ivec3 rcBase = glm::ivec3(0);
         float rcIntensity = 1.0f;
         int rcDebug = 0;                    // RCDebug
+        int rcFarGrid = 0;                  // the far field, 0 : none
+        float rcFarSpacing = 0.0f;
+        glm::ivec3 rcFarBase = glm::ivec3(0);
+
+        // Hardware ray traced GI : the indirect light of each pixel (bindless), read by the deferred lighting only, see compute/rt/
+        bool rt = false;                    // rt_enabled
+        uint64_t rtHandle = 0;
+        float rtIntensity = 1.0f;
+        int rtDebug = 0;                    // 1 : the indirect light alone
     };
 
     // Sets the GI uniforms of `shader` and binds the probe state buffers. Same effect as the ddgi_* block scene_binding.cpp had.
@@ -128,6 +138,7 @@ namespace Shard::Engine::Rendering {
     {
         float gpuMs = 0.0f;
         uint64_t vramBytes = 0;
+        std::string note;               // one line the editor shows under the figures (a cap, a fallback), usually empty
     };
 
     // Which data the surface shaders may read under a model : the lightmaps of the static models, the probe volumes. (Driven on the CPU : the shader keeps one code path.)
@@ -135,6 +146,16 @@ namespace Shard::Engine::Rendering {
     {
         bool lightmaps = true;
         bool probes = true;
+    };
+
+    // The model in use, as the render thread last published it (Renderer::GetGIStatus). The other threads read this copy, never the GIProvider : a switch destroys it.
+    struct GIStatus
+    {
+        std::string requested;      // what the world asks for, "auto" included
+        std::string id;             // the model in use, empty before the first frame
+        std::string displayName;
+        GIStats stats;
+        GIUsage usage;
     };
 
     class GIProvider

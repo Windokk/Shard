@@ -1,5 +1,5 @@
 /* Interface "shard.commands" 1.1 : console commands. The command is removed with the plugin (disable or unload).
- * 1.1 added `execute`: running a command of the console (the engine's, a plugin's) from code -- what a UI button, a graph node or a script does. */
+ * `execute` (minor 1) : running a command of the console (the engine's, a plugin's) from code -- what a UI button, a graph node or a script does. */
 #ifndef SHARD_COMMANDS_H
 #define SHARD_COMMANDS_H
 

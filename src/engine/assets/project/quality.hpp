@@ -59,6 +59,10 @@ namespace Shard::Engine::Projects{
         uint32_t maxAnisotropy = 16;
         bool ssao = true;                       // allowed : a world still switches it off for itself
         bool ssr = true;
+        uint32_t giQuality = 4;                 // see RenderingSettings
+        float foliageDensity = 1.0f;            // see RenderingSettings
+        float foliageDistance = 1.0f;
+        float foliageDetail = 1.0f;
 
         bool shadowsEnabled = true;
         uint32_t directionalResolution = 2048;
@@ -112,6 +116,7 @@ namespace Shard::Engine::Projects{
     // The project's switches for the features a world turns on itself. Thread safe, cheap.
     bool QualityAllowsSSAO();
     bool QualityAllowsSSR();
+    uint32_t QualityMaxGI();
     uint32_t QualityMaxAnisotropy();
 
     // One line per setting the preset sets, "name : value", for the log, the console and the editor

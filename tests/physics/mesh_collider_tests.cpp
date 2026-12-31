@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <Jolt/Physics/Collision/CollidePointResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -87,6 +89,27 @@ namespace {
         }
         soup.submeshCount = 1;
         return soup;
+    }
+
+    int PieceCount(const JPH::Shape& shape)
+    {
+        if (shape.GetSubType() != JPH::EShapeSubType::StaticCompound)
+            return 1;
+        return int(static_cast<const JPH::CompoundShape&>(shape).GetNumSubShapes());
+    }
+
+    bool Contains(const JPH::Shape& shape, glm::vec3 point)
+    {
+        JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> collector;
+        shape.CollidePoint(JPH::Vec3(point.x, point.y, point.z) - shape.GetCenterOfMass(), JPH::SubShapeIDCreator(), collector);
+        return collector.HadHit();
+    }
+
+    JPH::ShapeRefC Decompose(const TriangleSoup& soup, int maxHulls = 16)
+    {
+        MeshColliderSettings settings;
+        settings.maxHulls = maxHulls;
+        return BuildMeshShape(soup, settings, MeshApproximation::Hulls, nullptr);
     }
 
     class MeshColliders : public ::testing::Test {
@@ -282,6 +305,88 @@ TEST_F(MeshColliders, DecompositionBuildsAConcaveBody)
     EXPECT_NEAR(box.GetExtent().GetY(), 1.5f, 0.1f);
     ASSERT_EQ(shape->GetSubType(), JPH::EShapeSubType::StaticCompound);
     EXPECT_GE(static_cast<const JPH::CompoundShape*>(shape.GetPtr())->GetNumSubShapes(), 2u);
+}
+
+TEST_F(MeshColliders, DecompositionCutsAnLIntoItsTwoArms)
+{
+    JPH::ShapeRefC shape = Decompose(soups[2]);
+    ASSERT_TRUE(shape);
+    EXPECT_EQ(PieceCount(*shape), 2);
+    EXPECT_TRUE(Contains(*shape, { 0.5f, 2.5f, 0.5f }));
+    EXPECT_TRUE(Contains(*shape, { 2.5f, 0.5f, 0.5f }));
+    EXPECT_FALSE(Contains(*shape, { 1.8f, 1.8f, 0.5f }));
+}
+
+TEST_F(MeshColliders, DecompositionKeepsAClosedBoxWhole)
+{
+    TriangleSoup box;
+    AddBox(box, { -1, -1, -1 }, { 1, 1, 1 }, 0);
+    JPH::ShapeRefC shape = Decompose(box);
+    ASSERT_TRUE(shape);
+    EXPECT_EQ(PieceCount(*shape), 1);
+}
+
+TEST_F(MeshColliders, DecompositionSeparatesLooseParts)
+{
+    TriangleSoup soup;
+    AddBox(soup, { -3, 0, 0 }, { -2, 1, 1 }, 0);
+    AddBox(soup, { 2, 0, 0 }, { 3, 1, 1 }, 0);
+    JPH::ShapeRefC shape = Decompose(soup);
+    ASSERT_TRUE(shape);
+    EXPECT_EQ(PieceCount(*shape), 2);
+    EXPECT_FALSE(Contains(*shape, { 0.0f, 0.5f, 0.5f }));
+}
+
+TEST_F(MeshColliders, DecompositionHollowsAnOpenMesh)
+{
+    TriangleSoup open;
+    AddQuad(open, { -1, -1, -1 }, { 1, -1, -1 }, { 1, -1, 1 }, { -1, -1, 1 }, 0);
+    AddQuad(open, { -1, -1, -1 }, { -1, 1, -1 }, { 1, 1, -1 }, { 1, -1, -1 }, 0);
+    AddQuad(open, { -1, -1, 1 }, { 1, -1, 1 }, { 1, 1, 1 }, { -1, 1, 1 }, 0);
+    AddQuad(open, { -1, -1, -1 }, { -1, -1, 1 }, { -1, 1, 1 }, { -1, 1, -1 }, 0);
+    AddQuad(open, { 1, -1, -1 }, { 1, 1, -1 }, { 1, 1, 1 }, { 1, -1, 1 }, 0);
+    JPH::ShapeRefC shape = Decompose(open);
+    ASSERT_TRUE(shape);
+    EXPECT_GE(PieceCount(*shape), 3);
+    EXPECT_LE(PieceCount(*shape), 16);
+    EXPECT_FALSE(Contains(*shape, { 0.0f, 0.0f, 0.0f }));
+    EXPECT_FALSE(Contains(*shape, { 0.0f, 0.8f, 0.0f }));
+    EXPECT_TRUE(Contains(*shape, { 0.0f, -1.0f, 0.0f }));
+}
+
+TEST_F(MeshColliders, DecompositionKeepsToItsPieceBudget)
+{
+    TriangleSoup soup;
+    for (int i = 0; i < 12; ++i)
+        AddBox(soup, { float(i) * 4.0f, 0, 0 }, { float(i) * 4.0f + 1.0f, 1, 1 }, 0);
+    JPH::ShapeRefC all = Decompose(soup, 16);
+    ASSERT_TRUE(all);
+    EXPECT_EQ(PieceCount(*all), 12);
+
+    JPH::ShapeRefC few = Decompose(soup, 5);
+    ASSERT_TRUE(few);
+    EXPECT_EQ(PieceCount(*few), 5);
+    EXPECT_NEAR(few->GetLocalBounds().GetExtent().GetX(), 22.5f, 0.1f);
+
+    TriangleSoup many;
+    for (int x = 0; x < 6; ++x)
+        for (int y = 0; y < 6; ++y)
+            for (int z = 0; z < 6; ++z)
+                AddBox(many, glm::vec3(x, y, z) * 4.0f, glm::vec3(x, y, z) * 4.0f + glm::vec3(1.0f), 0);
+    JPH::ShapeRefC clustered = Decompose(many, 8);
+    ASSERT_TRUE(clustered);
+    EXPECT_GE(PieceCount(*clustered), 2);
+    EXPECT_LE(PieceCount(*clustered), 8);
+}
+
+TEST_F(MeshColliders, DecompositionThickensAFlatMesh)
+{
+    std::string error;
+    JPH::ShapeRefC shape = BuildMeshShape(soups[1], SettingsFor(1, MeshApproximation::Hulls), MeshApproximation::Hulls, &error);
+    ASSERT_TRUE(shape) << error;
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_NEAR(shape->GetLocalBounds().GetExtent().GetX(), 10.0f, 0.1f);
+    EXPECT_GT(shape->GetLocalBounds().GetExtent().GetY(), 0.0f);
 }
 
 TEST_F(MeshColliders, TrianglesComeBackInTheSpaceOfTheMesh)

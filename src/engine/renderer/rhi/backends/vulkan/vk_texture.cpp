@@ -282,6 +282,7 @@ namespace Shard::Engine::Rendering {
             });
         }
 
+        m_Resource.followsMipBias = true;
         m_Resource.SetSampler(MakeSamplerKey(m_Specifications, image.mips));
         m_Resource.PublishBindless();
 
@@ -363,6 +364,7 @@ namespace Shard::Engine::Rendering {
         });
         vmaDestroyBuffer(context.GetAllocator(), staging.buffer, staging.allocation);
 
+        m_Resource.followsMipBias = true;
         m_Resource.SetSampler(MakeSamplerKey(m_Specifications, levels));
         m_Resource.PublishBindless();
 

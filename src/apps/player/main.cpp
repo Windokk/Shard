@@ -5,6 +5,7 @@
 #include "engine/game_module.hpp"
 #include "engine/plugins/manager.hpp"
 #include "engine/platform/windowing/sdl/sdl_platform.hpp"
+#include "engine/platform/hardware/prefer_discrete_gpu.hpp"
 #include "apps/player/player_window.hpp"
 
 using namespace Shard;
@@ -302,9 +303,8 @@ int main(int argc, char* argv[]) {
     int frames = 0;
     std::vector<float> frameTimes;
     Engine::Debugging::FrameProfile profileSum;
-    std::map<std::string, double> gpuSums;
+    std::map<std::string, std::vector<float>> gpuSamples;     // the time of each pass, one value a measured frame
     uint64_t gpuSeen = 0;
-    uint64_t gpuFrames = 0;
     while (!Engine::Core::GetEngine().ShouldEnd()) {
         if (maxFrames >= 0 && frames >= maxFrames) break;
         const auto frameStart = std::chrono::steady_clock::now();
@@ -320,8 +320,9 @@ int main(int argc, char* argv[]) {
             for (size_t c = 0; c < Engine::Debugging::kRenderSubSampleCount; c++) profileSum.renderSubMs[c] += p.renderSubMs[c];
             if (auto* gpu = Engine::Core::GetEngine().GetRenderer()->GetRendererAPI()->GetGpuProfiler(); gpu && gpu->LatestSequence() != gpuSeen) {
                 gpuSeen = gpu->LatestSequence();
-                gpuFrames++;
-                for (const auto& t : gpu->Latest()) gpuSums[t.name] += t.ms;
+                std::map<std::string, float> frame;
+                for (const auto& t : gpu->Latest()) frame[t.name] += float(t.ms);
+                for (const auto& [name, ms] : frame) gpuSamples[name].push_back(ms);
             }
         }
         frames++;
@@ -378,8 +379,13 @@ int main(int argc, char* argv[]) {
             std::cout << "[BENCH]   " << Engine::Debugging::ProfileCategoryName((Engine::Debugging::ProfileCategory)c) << " " << profileSum.categoryMs[c] / sorted.size() << " ms" << std::endl;
         for (size_t c = 0; c < Engine::Debugging::kRenderSubSampleCount; c++)
             std::cout << "[BENCH]     render/" << Engine::Debugging::RenderSubSampleName((Engine::Debugging::RenderSubSample)c) << " " << profileSum.renderSubMs[c] / sorted.size() << " ms" << std::endl;
-        for (const auto& [name, ms] : gpuSums)
-            std::cout << "[BENCH]   gpu/" << name << " " << ms / gpuFrames << " ms" << std::endl;
+        // The median beside the mean : another program on the GPU only moves the mean
+        for (auto& [name, samples] : gpuSamples) {
+            std::sort(samples.begin(), samples.end());
+            double total = 0.0;
+            for (float ms : samples) total += ms;
+            std::cout << "[BENCH]   gpu/" << name << " " << total / samples.size() << " ms, median " << samples[samples.size() / 2] << " ms" << std::endl;
+        }
         if (Engine::Rendering::RenderThread::Get().IsRunning()) {
             const auto t = Engine::Rendering::RenderThread::Get().GetStats();
             std::cout << "[BENCH] render thread : " << t.averageFrameMs << " ms per frame, busy " << t.busyFraction * 100.0 << "%, simulation waited "

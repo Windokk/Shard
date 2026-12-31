@@ -1,0 +1,399 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_ARB_bindless_texture : enable
+
+// Hardware ray traced GI (RTManager, docs/design/realtime-gi.md) : paths from every visible pixel, traced with ray queries. rgb is the mean of the light that comes in over
+// cosine weighted directions (what a surface of albedo 1 reflects), a the share of those directions that see the sky.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform writeonly image2D uOutput;
+layout(binding = 46) uniform samplerCube uSkyRadiance;
+layout(binding = 44) uniform sampler2D uHistory;           // the light of the last frame, after the first filter pass
+layout(binding = 47) uniform sampler2D uHistorySurface;    // and what it was found on : distance to that camera, geometric normal
+layout(binding = 13) uniform accelerationStructureEXT uScene;
+
+uniform int uFrame;
+uniform int uSamples;           // paths per pixel
+uniform int uBounces;           // surfaces a path goes through
+uniform int uLightCount;
+uniform bool uHasSky;           // no skybox means a black sky, as for the probes
+uniform float uSkyIntensity;
+uniform bool uFeedback;                     // the last frame's light can be read
+uniform bool uHistoryValid;                 // there is a last frame : uHistorySurface says what it saw
+uniform mat4 uPreviousViewProjection;       // takes the positions of this frame to the screen of the last one
+uniform vec3 uPreviousCameraPosition;       // in the positions of this frame
+
+#include "../../common/rt_gbuffer.glsl"
+#include "../../common/light.glsl"
+#include "../../common/raytracing_types.glsl"
+
+layout(std430, binding = 8)  readonly buffer BVHNodes          { BVHNode bvhNodes[]; };
+layout(std430, binding = 9)  readonly buffer TrianglePositions { TrianglePos triPos[]; };
+layout(std430, binding = 10) readonly buffer TriangleAttribs   { TriangleAttrib triAttrib[]; };
+layout(std430, binding = 11) readonly buffer Materials         { GPUMaterial materials[]; };
+layout(std430, binding = 12) readonly buffer Lights            { Light lights[]; };
+
+// For PassesAlpha only : the traversal is the hardware's
+#define SHARD_HIT_BACKFACES
+#define SHARD_ALPHA_TEST
+#include "../../common/raytracing_trace.glsl"
+
+const float PI = 3.14159265359;
+#include "../../common/pbr_direct.glsl"
+
+
+const float FAR_DISTANCE = 1e30;
+// A pixel the last frame did not see has nothing to average its rays with : it traces this many times more. While the camera turns, that is a band of the picture.
+const int NEW_PIXEL_RAYS = 4;
+// A path is not allowed to be brighter than this : one lucky ray to a small bright thing would stay visible for the whole history
+const float MAX_RADIANCE = 32.0;
+// Bounced light is blurry : the textures of what it hits are read small
+const float HIT_TEXTURE_LOD = 2.0;
+
+uint randomState;
+
+float Random()
+{
+    randomState = randomState * 747796405u + 2891336453u;
+    uint word = ((randomState >> ((randomState >> 28u) + 4u)) ^ randomState) * 277803737u;
+    return float(((word >> 22u) ^ word) >> 8u) * (1.0 / 16777216.0);
+}
+
+float Epsilon(vec3 position)
+{
+    return max(1e-3, 2e-4 * distance(position, uCameraPosition));
+}
+
+vec3 CosineDirection(vec3 n, vec2 u)
+{
+    float s = n.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (s + n.z);
+    float b = n.x * n.y * a;
+    vec3 tangent = vec3(1.0 + s * n.x * n.x * a, s * b, -s * n.x);
+    vec3 bitangent = vec3(b, s + n.y * n.y * a, -n.y);
+    float r = sqrt(u.x);
+    float phi = 2.0 * PI * u.y;
+    return normalize(tangent * (r * cos(phi)) + bitangent * (r * sin(phi)) + n * sqrt(max(1.0 - u.x, 0.0)));
+}
+
+bool TraceClosest(vec3 ro, vec3 rd, out HitInfo hit)
+{
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, uScene, gl_RayFlagsNoneEXT, 0xFF, ro, 0.0, rd, FAR_DISTANCE);
+    // Only geometry that is not opaque stops here : its material says whether this is a hit
+    while (rayQueryProceedEXT(query))
+    {
+        if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+            continue;
+        uint tri = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) + rayQueryGetIntersectionPrimitiveIndexEXT(query, false));
+        if (PassesAlpha(tri, rayQueryGetIntersectionBarycentricsEXT(query, false), ro, rd))
+            rayQueryConfirmIntersectionEXT(query);
+    }
+
+    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+        return false;
+
+    hit.t = rayQueryGetIntersectionTEXT(query, true);
+    hit.triIndex = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true) + rayQueryGetIntersectionPrimitiveIndexEXT(query, true));
+    hit.bary = rayQueryGetIntersectionBarycentricsEXT(query, true);
+    return true;
+}
+
+bool Occluded(vec3 ro, vec3 rd, float maxT)
+{
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, uScene, gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, ro, 0.0, rd, maxT);
+    while (rayQueryProceedEXT(query))
+    {
+        if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+            continue;
+        uint tri = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) + rayQueryGetIntersectionPrimitiveIndexEXT(query, false));
+        // See-through materials let the shadow rays by, as in the software tracer
+        if (materials[uint(triAttrib[tri].uvMatID.w)].glass.x < 0.5 && PassesAlpha(tri, rayQueryGetIntersectionBarycentricsEXT(query, false), ro, rd))
+            rayQueryConfirmIntersectionEXT(query);
+    }
+    return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+struct Surface
+{
+    vec3 position;
+    vec3 normal;
+    vec3 albedo;
+    float roughness;
+    float metallic;
+    vec3 emissive;
+};
+
+// False : the ray arrived from inside a model (the back of a one sided face), which sends nothing. No normal maps : the bounced light would not show them.
+bool LoadHit(HitInfo hit, vec3 ro, vec3 rd, out Surface surface)
+{
+    TriangleAttrib attrib = triAttrib[hit.triIndex];
+    float w0 = 1.0 - hit.bary.x - hit.bary.y;
+    vec3 n = normalize(attrib.n0.xyz * w0 + attrib.n1.xyz * hit.bary.x + attrib.n2.xyz * hit.bary.y);
+    GPUMaterial mat = materials[uint(attrib.uvMatID.w)];
+
+    if (dot(n, rd) > 0.0)
+    {
+        if ((mat.flags & MAT_DOUBLE_SIDED_BIT) == 0u)
+            return false;
+        n = -n;
+    }
+
+    surface.position = ro + rd * hit.t;
+    surface.normal = n;
+    surface.albedo = mat.albedo.rgb;
+    surface.roughness = mat.roughness;
+    surface.metallic = mat.metallic;
+    surface.emissive = mat.emissive.rgb;
+
+    if (mat.textureFlags != 0u)
+    {
+        vec2 uv = vec2(attrib.n0.w, attrib.uvMatID.x) * w0
+                + vec2(attrib.n1.w, attrib.uvMatID.y) * hit.bary.x
+                + vec2(attrib.n2.w, attrib.uvMatID.z) * hit.bary.y;
+
+        if ((mat.textureFlags & TEX_ALBEDO_BIT) != 0u)
+            surface.albedo = textureLod(sampler2D(mat.albedoTex), uv, HIT_TEXTURE_LOD).rgb;
+        if ((mat.textureFlags & TEX_METALLIC_BIT) != 0u)
+            surface.metallic *= textureLod(sampler2D(mat.metallicTex), uv, HIT_TEXTURE_LOD).r;
+        if ((mat.textureFlags & TEX_ROUGHNESS_BIT) != 0u)
+            surface.roughness *= textureLod(sampler2D(mat.roughnessTex), uv, HIT_TEXTURE_LOD).r;
+        if ((mat.textureFlags & TEX_EMISSIVE_BIT) != 0u)
+            surface.emissive *= textureLod(sampler2D(mat.emissiveTex), uv, HIT_TEXTURE_LOD).rgb;
+    }
+
+    // A sharp highlight seen by one ray in thousands is only a bright speck
+    surface.roughness = max(surface.roughness, 0.3);
+    return true;
+}
+
+// What one light sends to `P` if nothing is in the way, the direction it comes from and how far the shadow ray goes. u : where on an area light.
+bool EvaluateLight(Light light, vec3 P, vec2 u, out vec3 toLight, out float dist, out vec3 incoming)
+{
+    if (light.type == 0)
+    {
+        toLight = normalize(-light.direction.xyz);
+        dist = FAR_DISTANCE;
+        incoming = light.color.rgb * light.intensity;
+        return true;
+    }
+
+    vec3 center = light.position.xyz - P;
+    float centerDist2 = dot(center, center);
+    if (light.radius > 0.0 && centerDist2 > light.radius * light.radius)
+        return false;
+
+    bool area = light.type >= LIGHT_TYPE_RECT;
+    vec3 d = area ? AreaLightPoint(light, u) - P : center;
+    float dist2 = dot(d, d);
+    dist = sqrt(dist2);
+    toLight = d / max(dist, 1e-6);
+
+    if (area)
+    {
+        float emitted = dot(-toLight, normalize(light.direction.xyz));
+        if (emitted <= 0.0)
+            return false;
+        // One point stands for the whole emitter : not closer than a part of its size
+        incoming = light.color.rgb * light.intensity * (emitted * LightRangeFalloff(light.radius, sqrt(centerDist2)) / max(dist2, 0.25 * AreaLightArea(light)));
+        return true;
+    }
+
+    incoming = light.color.rgb * light.intensity * (LightRangeFalloff(light.radius, dist) / max(dist2, 1e-4));
+    if (light.type == 2)
+    {
+        float cosAngle = dot(-toLight, normalize(light.direction.xyz));
+        float t = clamp((cosAngle - light.outerCutoff) / max(light.innerCutoff - light.outerCutoff, 1e-4), 0.0, 1.0);
+        if (t <= 0.0)
+            return false;
+        incoming *= t;
+    }
+    return true;
+}
+
+// As the probes shade their hits (probe_trace.comp)
+vec3 Reflectance(Surface s, vec3 view, vec3 toLight, float NdotL)
+{
+    vec3 F0 = mix(vec3(0.04), s.albedo, s.metallic);
+    vec3 h = normalize(view + toLight);
+    vec3 F = FresnelSchlick(max(dot(h, view), 0.0), F0);
+    float D = DistributionGGX(s.normal, h, s.roughness);
+    float G = GeometrySmith(s.normal, view, toLight, s.roughness);
+    vec3 specular = (D * G * F) / max(4.0 * max(dot(s.normal, view), 0.0) * NdotL, 1e-4) * EnergyCompensation(F0, GGXDirectionalAlbedo(dot(s.normal, view), s.roughness));
+    vec3 diffuse = (vec3(1.0) - F) * (1.0 - s.metallic) * s.albedo / PI;
+    return (diffuse + specular) * NdotL;
+}
+
+vec3 DirectLight(Surface s, vec3 view)
+{
+    vec3 result = vec3(0.0);
+    float epsilon = Epsilon(s.position);
+    vec3 origin = s.position + s.normal * epsilon;
+
+    // Each sun has its own shadow ray. The lights that have a place may be many : one is drawn, in proportion to what it would give unshadowed (reservoir sampling).
+    float total = 0.0, keptWeight = 0.0, keptDistance = 0.0;
+    vec3 keptValue = vec3(0.0), keptDirection = vec3(0.0);
+    bool keptShadowed = false;
+
+    for (int i = 0; i < uLightCount; i++)
+    {
+        Light light = lights[i];
+        vec3 toLight;
+        float dist;
+        vec3 incoming;
+        vec2 u = light.type >= LIGHT_TYPE_RECT ? vec2(Random(), Random()) : vec2(0.0);
+        if (!EvaluateLight(light, s.position, u, toLight, dist, incoming))
+            continue;
+
+        float NdotL = dot(s.normal, toLight);
+        if (NdotL <= 0.0)
+            continue;
+        vec3 value = Reflectance(s, view, toLight, NdotL) * incoming;
+
+        // A light with castShadow off is unshadowed in the picture, so it is here too
+        if (light.type == 0)
+        {
+            if (light.castShadow == 0 || !Occluded(origin, toLight, dist))
+                result += value;
+            continue;
+        }
+
+        float weight = dot(value, vec3(0.2126, 0.7152, 0.0722));
+        if (weight <= 0.0)
+            continue;
+        total += weight;
+        if (Random() * total <= weight)
+        {
+            keptWeight = weight;
+            keptValue = value;
+            keptDirection = toLight;
+            keptDistance = dist;
+            keptShadowed = light.castShadow != 0;
+        }
+    }
+
+    if (keptWeight > 0.0 && (!keptShadowed || !Occluded(origin, keptDirection, max(keptDistance - 2.0 * epsilon, 0.0))))
+        result += keptValue * (total / keptWeight);
+
+    return result;
+}
+
+vec3 SkyRadiance(vec3 rd)
+{
+    return uHasSky ? textureLod(uSkyRadiance, rd, 2.0).rgb * uSkyIntensity : vec3(0.0);
+}
+
+// The pixel of the last frame that showed this surface. False : it was not on screen.
+bool PreviousTexel(vec3 position, vec3 normal, out ivec2 texel)
+{
+    vec4 clip = uPreviousViewProjection * vec4(position, 1.0);
+    if (clip.w <= 0.0)
+        return false;
+    vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))))
+        return false;
+
+    // The pixel there may show something else : in front of the surface, or its other side
+    texel = ivec2(uv * vec2(imageSize(uOutput)));
+    vec4 seen = texelFetch(uHistorySurface, texel, 0);
+    float expected = distance(position, uPreviousCameraPosition);
+    return seen.x >= 0.0 && abs(seen.x - expected) <= 0.05 * expected + 0.02 && dot(seen.yzw, normal) >= 0.5;
+}
+
+// The light that came in at a surface a path reaches, as the last frame found it : it stands for the bounces the path does not trace, and holds the ones reused before it,
+// so they add up over the frames. Black when that surface was not on screen.
+vec3 PreviousLight(vec3 position, vec3 normal)
+{
+    ivec2 texel;
+    if (!uFeedback || !PreviousTexel(position, normal, texel))
+        return vec3(0.0);
+
+    vec3 light = texelFetch(uHistory, texel, 0).rgb;
+    return any(isnan(light)) || any(isinf(light)) ? vec3(0.0) : light;
+}
+
+vec3 PathRadiance(vec3 origin, vec3 direction, out float sky)
+{
+    vec3 radiance = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    sky = 0.0;
+
+    for (int bounce = 0; bounce < uBounces; bounce++)
+    {
+        HitInfo hit;
+        if (!TraceClosest(origin, direction, hit))
+        {
+            radiance += throughput * SkyRadiance(direction);
+            if (bounce == 0)
+                sky = 1.0;
+            break;
+        }
+
+        Surface surface;
+        if (!LoadHit(hit, origin, direction, surface))
+            break;
+
+        radiance += throughput * (surface.emissive + DirectLight(surface, -direction));
+
+        // Only what the surface scatters goes on : its highlights are not followed
+        throughput *= surface.albedo * ((1.0 - surface.metallic) * 0.96);
+        if (bounce == uBounces - 1)
+        {
+            radiance += throughput * PreviousLight(surface.position, surface.normal);
+            break;
+        }
+        origin = surface.position + surface.normal * Epsilon(surface.position);
+        direction = CosineDirection(surface.normal, vec2(Random(), Random()));
+    }
+
+    float brightness = max(radiance.r, max(radiance.g, radiance.b));
+    return brightness > MAX_RADIANCE ? radiance * (MAX_RADIANCE / brightness) : radiance;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOutput);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    PixelSurface surface;
+    if (!LoadSurface(pixel, size, surface))
+    {
+        imageStore(uOutput, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+
+    uint seed = uint(pixel.x) * 1973u + uint(pixel.y) * 9277u;
+    // The first directions : spread over the neighbours (the offset) and over the frames (R2 sequence), so that what the denoiser averages covers the hemisphere evenly
+    randomState = seed;
+    Random();
+    vec2 offset = vec2(fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715)))), Random());
+    randomState = seed + uint(uFrame) * 26699u;
+    Random();
+
+    vec3 origin = surface.position + surface.geometricNormal * Epsilon(surface.position);
+
+    ivec2 texel;
+    int samples = uHistoryValid && !PreviousTexel(surface.position, surface.geometricNormal, texel) ? uSamples * NEW_PIXEL_RAYS : uSamples;
+
+    vec3 radiance = vec3(0.0);
+    float sky = 0.0;
+    for (int i = 0; i < samples; i++)
+    {
+        vec2 u = fract(offset + float(uFrame * uSamples + i + 1) * vec2(0.7548776662, 0.5698402909));
+        vec3 direction = CosineDirection(surface.normal, u);
+        // The shading normal may lean past the surface itself
+        float below = dot(direction, surface.geometricNormal);
+        if (below < 0.0)
+            direction -= 2.0 * below * surface.geometricNormal;
+
+        float seen;
+        radiance += PathRadiance(origin, direction, seen);
+        sky += seen;
+    }
+
+    imageStore(uOutput, pixel, vec4(radiance, sky) / float(samples));
+}

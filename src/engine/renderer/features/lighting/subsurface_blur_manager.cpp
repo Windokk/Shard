@@ -76,20 +76,26 @@ namespace Shard::Engine::Rendering {
 
         if (!m_Horizontal)
         {
+            m_Prepared = MakeTarget(m_InitWidth, m_InitHeight);
             m_Horizontal = MakeTarget(m_InitWidth, m_InitHeight);
             m_Output = MakeTarget(m_InitWidth, m_InitHeight);
         }
     }
 
-    uint32_t SubsurfaceBlurManager::Apply(uint32_t color, uint32_t width, uint32_t height)
+    bool SubsurfaceBlurManager::IsReady() const
+    {
+        return m_Material && m_GBuffer && cvSssBlur.Get() > 0.0f;
+    }
+
+    uint32_t SubsurfaceBlurManager::Apply(uint32_t color, uint32_t width, uint32_t height, int temporalFrame)
     {
         m_Produced = false;
 
         const CameraProxy& camera = m_Renderer->GetSnapshot().camera;
-        if (!m_Material || !m_GBuffer || !camera.valid || !color || width == 0 || height == 0 || cvSssBlur.Get() <= 0.0f)
+        if (!IsReady() || !camera.valid || !color || width == 0 || height == 0)
             return 0;
 
-        for (const std::shared_ptr<Framebuffer>& target : {m_Horizontal, m_Output})
+        for (const std::shared_ptr<Framebuffer>& target : {m_Prepared, m_Horizontal, m_Output})
             if (target->GetWidth() != width || target->GetHeight() != height)
                 target->Resize(width, height);
 
@@ -100,12 +106,18 @@ namespace Shard::Engine::Rendering {
         m_Material->SetScalarParameter("blurStrength", std::clamp(cvSssBlur.Get(), 0.0f, 1.0f));
 
         m_Material->SetTextureParameter("sceneTexture", color);
-        m_Material->SetScalarParameter("blurDirection", glm::vec2(1.0f, 0.0f));
-        m_Renderer->DrawFullscreen(m_Material, m_Horizontal);
+        m_Material->SetScalarParameter("sssFrame", temporalFrame);
 
-        m_Material->SetTextureParameter("sceneTexture", m_Horizontal->GetColorAttachment());
-        m_Material->SetScalarParameter("blurDirection", glm::vec2(0.0f, 1.0f));
-        m_Renderer->DrawFullscreen(m_Material, m_Output);
+        // The diffuse light alone, then blurred along x, then along y and put back. The first step reads no light : the scene colour stands in.
+        const std::shared_ptr<Framebuffer> targets[] = {m_Prepared, m_Horizontal, m_Output};
+        uint32_t light = color;
+        for (int step = 0; step < 3; step++)
+        {
+            m_Material->SetScalarParameter("sssStep", step);
+            m_Material->SetTextureParameter("lightTexture", light);
+            m_Renderer->DrawFullscreen(m_Material, targets[step]);
+            light = targets[step]->GetColorAttachment();
+        }
 
         m_Produced = true;
         return m_Output->GetColorAttachment();

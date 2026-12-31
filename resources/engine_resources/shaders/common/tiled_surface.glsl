@@ -5,6 +5,11 @@
 // mesh/lit.vert, which also hands the fragment shader what common/tiled_surface_material.glsl reads).
 #ifdef TILED_SURFACE
 
+// Which of the records from uTiledFirst a vertex is of. A shader that has no instances (compute/traced/bake_tile.comp) defines its own.
+#ifndef TILED_INSTANCE
+#define TILED_INSTANCE gl_InstanceID
+#endif
+
 // features/tiled_surface/tile_instance.hpp
 struct TileInstance {
     vec4 points[9];              // the reference surface at (u, v) = (i / 2, j / 2), index j * 3 + i, relative to the render origin
@@ -83,7 +88,7 @@ void TiledPatch(TileInstance tile, vec2 uv, out vec3 position, out vec3 du, out 
 
 TiledVertex TiledSurfaceVertex(vec3 grid)
 {
-    TileInstance tile = tiledInstances[uTiledFirst + gl_InstanceID];
+    TileInstance tile = tiledInstances[uTiledFirst + TILED_INSTANCE];
     bool mirrored = tile.orientation < 0.0;
     float quads = uTiledEye.w;
 

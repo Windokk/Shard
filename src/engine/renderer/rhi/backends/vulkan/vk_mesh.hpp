@@ -24,6 +24,11 @@ namespace Shard::Engine::Rendering {
             VkBuffer GetVertexBuffer() const { return m_Vertex.buffer; }
             VkBuffer GetIndexBuffer() const { return m_Index.buffer; }
 
+            // A new one each time the buffers are made, never reused : what was built from the previous ones is stale
+            uint64_t GetBufferRevision() const { return m_BufferRevision; }
+            // The buffers have device addresses and can be what an acceleration structure is built from (GPUs with ray queries)
+            bool HasDeviceAddresses() const { return m_DeviceAddresses; }
+
             bool ReadBackCPUData(MeshCPUCopy& out) override;
 
         protected:
@@ -39,6 +44,8 @@ namespace Shard::Engine::Rendering {
             VK::Buffer m_Index;
             int64_t m_GpuBytes = 0;
             size_t m_VertexBytes = 0;
+            uint64_t m_BufferRevision = 0;
+            bool m_DeviceAddresses = false;
     };
 
     class VKStorageBuffer final : public StorageBuffer

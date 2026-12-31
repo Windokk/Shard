@@ -34,6 +34,7 @@
 #include <functional>
 #include <algorithm>
 #include <filesystem>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -141,6 +142,20 @@ namespace Shard::Editor::GUI{
         return !item.isDirectory && MakeThumbnailRequest(item.type, item.nameInProject, item.path, request);
     }
 
+    // The longest prefix that ends where a file name can be cut : after ' ', '_' or '-', before '.'.
+    // With rest_width, only a cut leaving a remainder that fits in it counts.
+    static const char* FindNameBreak(const char* begin, const char* end, float maxWidth, float restWidth)
+    {
+        for (const char* cut = end - 1; cut > begin; cut--)
+        {
+            if (cut[-1] != ' ' && cut[-1] != '_' && cut[-1] != '-' && *cut != '.')
+                continue;
+            if (ImGui::CalcTextSize(begin, cut).x <= maxWidth && ImGui::CalcTextSize(cut, end).x <= restWidth)
+                return cut;
+        }
+        return nullptr;
+    }
+
     static void WrapLabelToLines(const std::string& text, float maxWidth, std::string& line1, std::string& line2)
     {
         line2.clear();
@@ -157,11 +172,24 @@ namespace Shard::Editor::GUI{
         const char* text_begin = text.c_str();
         const char* text_end = text_begin + text.size();
 
-        const char* line1_end = font->CalcWordWrapPosition(fontSize, text_begin, text_end, maxWidth);
-        if (line1_end <= text_begin)
-            line1_end = text_begin + 1;
+        const char* hard_cut = font->CalcWordWrapPosition(fontSize, text_begin, text_end, maxWidth);
+        if (hard_cut <= text_begin)
+            hard_cut = text_begin + 1;
+
+        const char* line1_end = FindNameBreak(text_begin, text_end, maxWidth, maxWidth);
+        if (!line1_end && ImGui::CalcTextSize(hard_cut, text_end).x <= maxWidth)
+            line1_end = hard_cut;
+        if (!line1_end)
+        {
+            // The name gets truncated anyway : cut it cleanly unless that wastes most of the first line
+            line1_end = FindNameBreak(text_begin, text_end, maxWidth, FLT_MAX);
+            if (!line1_end || ImGui::CalcTextSize(text_begin, line1_end).x < maxWidth * 0.4f)
+                line1_end = hard_cut;
+        }
 
         line1.assign(text_begin, line1_end);
+        while (!line1.empty() && line1.back() == ' ')
+            line1.pop_back();
 
         const char* remaining_begin = line1_end;
         while (remaining_begin < text_end && *remaining_begin == ' ')
@@ -184,7 +212,12 @@ namespace Shard::Editor::GUI{
 
         std::string truncated(remaining_begin, line2_end);
         while (!truncated.empty() && ImGui::CalcTextSize((truncated + "...").c_str()).x > maxWidth)
+        {
+            // A whole UTF-8 character at a time
+            while (truncated.size() > 1 && (static_cast<unsigned char>(truncated.back()) & 0xC0) == 0x80)
+                truncated.pop_back();
             truncated.pop_back();
+        }
 
         line2 = truncated + "...";
     }
@@ -404,9 +437,9 @@ namespace Shard::Editor::GUI{
                 GoUp();
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::Dummy(Px(0.0f, 2.0f));
         DrawBreadcrumb();
-        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::Dummy(Px(0.0f, 4.0f));
 
         if (showSidebar)
             DrawSidebar(ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing());
@@ -463,8 +496,8 @@ namespace Shard::Editor::GUI{
 
         const float frameHeight = ImGui::GetFrameHeight();
         const float spacing = style.ItemSpacing.x;
-        const float filterWidth = 96.0f;
-        const float searchWidth = 170.0f;
+        const float filterWidth = Px(96.0f);
+        const float searchWidth = Px(170.0f);
         const float clusterWidth = frameHeight + spacing + frameHeight + spacing + filterWidth + spacing + frameHeight + spacing + searchWidth;
         const float clusterX = breadcrumbStartX + ImGui::GetContentRegionAvail().x - clusterWidth;
 
@@ -540,7 +573,7 @@ namespace Shard::Editor::GUI{
 
         const float separatorWidth = ImGui::CalcTextSize(">").x;
         const float available = clusterX - breadcrumbStartX - spacing;
-        auto crumbWidth = [&](const std::string& label) { return ImGui::CalcTextSize(label.c_str()).x + 12.0f; };
+        auto crumbWidth = [&](const std::string& label) { return ImGui::CalcTextSize(label.c_str()).x + Px(12.0f); };
 
         size_t first = 0;
         auto totalWidth = [&]()
@@ -556,8 +589,8 @@ namespace Shard::Editor::GUI{
             first++;
 
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 4));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, Px(6.0f, 4.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, Px(4.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.08f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.14f));
@@ -659,14 +692,14 @@ namespace Shard::Editor::GUI{
         }
 
         ImGui::Separator();
-        if (ImGui::Button("All", ImVec2(60.0f, 0.0f)))
+        if (ImGui::Button("All", Px(60.0f, 0.0f)))
         {
             std::fill(std::begin(typeHidden), std::end(typeHidden), false);
             showFolders = true;
             changed = true;
         }
         ImGui::SameLine();
-        if (ImGui::Button("None", ImVec2(60.0f, 0.0f)))
+        if (ImGui::Button("None", Px(60.0f, 0.0f)))
         {
             for (Type type : kTypes)
                 typeHidden[(int)type] = true;
@@ -706,7 +739,7 @@ namespace Shard::Editor::GUI{
 
         ImGui::Separator();
         float zoom = thumbnailSize;
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(Px(160.0f));
         if (ImGui::SliderFloat("##Zoom", &zoom, 40.0f, 160.0f, "Size %.0f"))
             SetZoom(zoom);
 
@@ -782,7 +815,7 @@ namespace Shard::Editor::GUI{
         const bool wasOpen = ImGui::TreeNodeGetOpen(ImGui::GetID(("###" + node.path).c_str()));
         const std::string label = std::string(wasOpen && !node.children.empty() ? ICON_LC_FOLDER_OPEN : ICON_LC_FOLDER) + "  " + node.name + "###" + node.path;
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, Px(4.0f, 2.0f));
         const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
         ImGui::PopStyleVar();
 
@@ -810,17 +843,17 @@ namespace Shard::Editor::GUI{
         if (treeDirty)
             RebuildFolderTree();
 
-        ImGui::BeginChild("##FolderTree", ImVec2(sidebarWidth, height), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##FolderTree", ImVec2(Px(sidebarWidth), height), ImGuiChildFlags_Borders);
         DrawFolderNode(folderTree, true);
         treeRevealCurrent = false;
         ImGui::EndChild();
 
         ImGui::SameLine(0.0f, 0.0f);
-        ImGui::InvisibleButton("##SidebarSplitter", ImVec2(6.0f, height));
+        ImGui::InvisibleButton("##SidebarSplitter", ImVec2(Px(6.0f), height));
         if (ImGui::IsItemHovered() || ImGui::IsItemActive())
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         if (ImGui::IsItemActive())
-            sidebarWidth = IM_CLAMP(sidebarWidth + ImGui::GetIO().MouseDelta.x, 120.0f, 500.0f);
+            sidebarWidth = IM_CLAMP(sidebarWidth + ImGui::GetIO().MouseDelta.x / UiScale(), 120.0f, 500.0f);
         ImGui::SameLine(0.0f, 0.0f);
     }
 
@@ -1024,9 +1057,9 @@ namespace Shard::Editor::GUI{
 
                                 if (item_idx & 1)
                                     draw_list->AddRectFilled(pos, ImVec2(pos.x + LayoutItemSize.x, pos.y + rowHeight), IM_COL32(255, 255, 255, 6));
-                                draw_list->AddRectFilled(ImVec2(pos.x, pos.y + 3), ImVec2(pos.x + 3, pos.y + rowHeight - 3), accent, 1.5f);
+                                draw_list->AddRectFilled(ImVec2(pos.x, pos.y + Px(3)), ImVec2(pos.x + Px(3), pos.y + rowHeight - Px(3)), accent, Px(1.5f));
 
-                                icon_min = ImVec2(pos.x + 10.0f, pos.y + (rowHeight - ThumbnailSize.y) * 0.5f);
+                                icon_min = ImVec2(pos.x + Px(10.0f), pos.y + (rowHeight - ThumbnailSize.y) * 0.5f);
                                 icon_max = ImVec2(icon_min.x + ThumbnailSize.x, icon_min.y + ThumbnailSize.y);
                             }
                             else
@@ -1040,12 +1073,12 @@ namespace Shard::Editor::GUI{
                                     baseBg.w
                                 ));
 
-                                draw_list->AddRectFilled(box_min, box_max, tileBg, 4.0f);
+                                draw_list->AddRectFilled(box_min, box_max, tileBg, Px(4.0f));
 
                                 if (item_is_selected)
-                                    draw_list->AddRect(box_min, box_max, IM_COL32(35, 154, 255, 255), 4.0f, 0, 2.0f);
+                                    draw_list->AddRect(box_min, box_max, IM_COL32(35, 154, 255, 255), Px(4.0f), 0, Px(2.0f));
                                 else if (item_hovered)
-                                    draw_list->AddRect(box_min, box_max, IM_COL32(255, 255, 255, 90), 4.0f, 0, 1.0f);
+                                    draw_list->AddRect(box_min, box_max, IM_COL32(255, 255, 255, 90), Px(4.0f), 0, Px(1.0f));
 
                                 ImVec2 icon_offset = ImVec2(
                                     (box_max.x - box_min.x - ThumbnailSize.x) * 0.5f,
@@ -1120,16 +1153,16 @@ namespace Shard::Editor::GUI{
                                 const float rowHeight = LayoutItemSize.y;
                                 const float fontSize = ImGui::GetFontSize();
                                 const float textY = pos.y + (rowHeight - fontSize) * 0.5f;
-                                const float nameX = icon_max.x + 10.0f;
-                                const float right = pos.x + LayoutItemSize.x - 10.0f;
-                                const float sizeColumn = 80.0f;
-                                const float typeColumn = 140.0f;
+                                const float nameX = icon_max.x + Px(10.0f);
+                                const float right = pos.x + LayoutItemSize.x - Px(10.0f);
+                                const float sizeColumn = Px(80.0f);
+                                const float typeColumn = Px(140.0f);
                                 const float typeX = right - sizeColumn - typeColumn;
-                                const bool showColumns = typeX > nameX + 140.0f;
+                                const bool showColumns = typeX > nameX + Px(140.0f);
 
                                 ImU32 label_col = ImGui::GetColorU32(item_is_selected ? ImGuiCol_Text : ImGuiCol_TextDisabled);
 
-                                draw_list->PushClipRect(ImVec2(nameX, pos.y), ImVec2(showColumns ? typeX - 8.0f : right, pos.y + rowHeight), true);
+                                draw_list->PushClipRect(ImVec2(nameX, pos.y), ImVec2(showColumns ? typeX - Px(8.0f) : right, pos.y + rowHeight), true);
                                 draw_list->AddText(ImVec2(nameX, textY), label_col, item_data->filename.c_str());
                                 draw_list->PopClipRect();
 
@@ -1146,13 +1179,13 @@ namespace Shard::Editor::GUI{
                             }
                             else
                             {
-                                ImVec2 bar_min(box_min.x + 3, icon_max.y + 4);
-                                ImVec2 bar_max(box_max.x - 3, bar_min.y + 3);
-                                draw_list->AddRectFilled(bar_min, bar_max, accent, 1.5f);
+                                ImVec2 bar_min(box_min.x + Px(3), icon_max.y + Px(4));
+                                ImVec2 bar_max(box_max.x - Px(3), bar_min.y + Px(3));
+                                draw_list->AddRectFilled(bar_min, bar_max, accent, Px(1.5f));
 
                                 if (display_label)
                                 {
-                                    const float labelMaxWidth = (box_max.x - box_min.x) - 8.0f;
+                                    const float labelMaxWidth = (box_max.x - box_min.x) - Px(8.0f);
                                     if (item_data->wrapWidth != labelMaxWidth)
                                     {
                                         WrapLabelToLines(item_data->filename, labelMaxWidth, item_data->line1, item_data->line2);
@@ -1164,25 +1197,25 @@ namespace Shard::Editor::GUI{
                                     const float fontSize = ImGui::GetFontSize();
                                     const bool hasSecondLine = !line2.empty();
 
-                                    float stripTop = box_max.y - (fontSize * 2.0f + 2.0f) - 4.0f;
+                                    float stripTop = box_max.y - (fontSize * 2.0f + Px(2.0f)) - Px(4.0f);
                                     draw_list->AddRectFilled(
-                                        ImVec2(box_min.x + 2, stripTop),
-                                        ImVec2(box_max.x - 2, box_max.y - 2),
+                                        ImVec2(box_min.x + Px(2), stripTop),
+                                        ImVec2(box_max.x - Px(2), box_max.y - Px(2)),
                                         IM_COL32(15, 15, 17, 180),
-                                        3.0f
+                                        Px(3.0f)
                                     );
 
                                     ImU32 label_col = ImGui::GetColorU32(item_is_selected ? ImGuiCol_Text : ImGuiCol_TextDisabled);
 
                                     float line1Width = ImGui::CalcTextSize(line1.c_str()).x;
-                                    float line1Y = box_max.y - fontSize * 2.0f - 3.0f;
+                                    float line1Y = box_max.y - fontSize * 2.0f - Px(3.0f);
                                     ImVec2 line1Pos(box_min.x + (box_max.x - box_min.x) * 0.5f - line1Width / 2, line1Y);
                                     draw_list->AddText(line1Pos, label_col, line1.c_str());
 
                                     if (hasSecondLine)
                                     {
                                         float line2Width = ImGui::CalcTextSize(line2.c_str()).x;
-                                        float line2Y = box_max.y - fontSize - 3.0f;
+                                        float line2Y = box_max.y - fontSize - Px(3.0f);
                                         ImVec2 line2Pos(box_min.x + (box_max.x - box_min.x) * 0.5f - line2Width / 2, line2Y);
                                         draw_list->AddText(line2Pos, label_col, line2.c_str());
                                     }
@@ -1252,7 +1285,7 @@ namespace Shard::Editor::GUI{
         {
             const ImGuiStyle& style = ImGui::GetStyle();
             const float frameHeight = ImGui::GetFrameHeight();
-            const float sliderWidth = listView ? 0.0f : 110.0f;
+            const float sliderWidth = listView ? 0.0f : Px(110.0f);
             const float totalWidth = frameHeight * 2.0f + style.ItemSpacing.x + (listView ? 0.0f : sliderWidth + style.ItemSpacing.x);
 
             ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - totalWidth);
@@ -1283,19 +1316,21 @@ namespace Shard::Editor::GUI{
     {
         if (listView)
         {
-            ThumbnailSize = ImVec2(20.0f, 20.0f);
-            Spacing = ImVec2(8.0f, 2.0f);
-            ItemSize = ImVec2(IM_MAX(avail_width - Spacing.x, 100.0f), 26.0f);
+            ThumbnailSize = Px(20.0f, 20.0f);
+            Spacing = Px(8.0f, 2.0f);
+            ItemSize = ImVec2(IM_MAX(avail_width - Spacing.x, Px(100.0f)), Px(26.0f));
         }
         else
         {
-            ThumbnailSize = ImVec2(thumbnailSize, thumbnailSize);
-            const float gap = IM_CLAMP(thumbnailSize * 0.2f, 8.0f, 20.0f);
+            ThumbnailSize = Px(thumbnailSize, thumbnailSize);
+            const float gap = Px(IM_CLAMP(thumbnailSize * 0.2f, 8.0f, 20.0f));
             Spacing = ImVec2(gap, gap);
-            ItemSize = ImVec2(thumbnailSize + 10.0f, thumbnailSize + 58.0f);
+            ItemSize = Px(thumbnailSize + 20.0f, thumbnailSize + 58.0f);
         }
 
         LayoutItemSize = ItemSize;
+        IconHitSpacing = Px(6.0f);
+        IconTopPadding = Px(8.0f);
 
         LayoutColumnCount = IM_MAX(
             (int)(avail_width / (LayoutItemSize.x + Spacing.x)),
@@ -1886,15 +1921,15 @@ namespace Shard::Editor::GUI{
             if (ImGui::IsWindowAppearing())
                 ImGui::SetKeyboardFocusHere();
 
-            ImGui::SetNextItemWidth(280.0f);
+            ImGui::SetNextItemWidth(Px(280.0f));
             bool confirmed = ImGui::InputText("##rename", renameBuffer, sizeof(renameBuffer), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
 
             ImGui::Spacing();
 
-            if (ImGui::Button("Rename", ImVec2(100.0f, 0.0f)))
+            if (ImGui::Button("Rename", Px(100.0f, 0.0f)))
                 confirmed = true;
             ImGui::SameLine();
-            const bool cancelled = ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+            const bool cancelled = ImGui::Button("Cancel", Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
 
             if (confirmed)
             {

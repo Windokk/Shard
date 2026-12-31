@@ -6,7 +6,7 @@
     "magFilter": "Linear",
     "maxSize": 0,
     "minFilter": "LinearMipmapLinear",
-    "sizeMode": "Custom",
+    "sizeMode": "Original",
     "wrapS": "Repeat",
     "wrapT": "Repeat"
 }

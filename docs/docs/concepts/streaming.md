@@ -55,4 +55,4 @@ A bulk of data that does not fit in an asset file (a landscape's packs, many gig
 - On OpenGL a texture that the ray traced GI or the lightmap baker has taken a bindless handle of stays at its current level.
 - A mesh that is out of memory when the GI scene or a lightmap bake is built is left out of it.
 - UV tiling done in a material is not measured. `streaming.mip_bias` (negative : sharper) makes up for it.
-- There are no mesh LODs : a mesh is loaded whole or not at all.
+- A mesh is streamed whole : it is loaded entirely or not at all.

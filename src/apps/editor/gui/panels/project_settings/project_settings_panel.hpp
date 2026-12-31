@@ -18,6 +18,9 @@ namespace Shard::Editor::GUI{
 
             void Draw(bool* open);
 
+            // The Rendering category, in front : where the path tracer's settings are
+            void ShowRendering() { m_View.Select("Rendering"); m_Focus = true; }
+
             bool IsDirty() const;
             bool Save();
             void Revert();
@@ -27,6 +30,8 @@ namespace Shard::Editor::GUI{
             void DrawBuildCategory();
             void DrawPhysicsCategory();
             void DrawRenderingCategory();
+            // Of the path-traced pipeline : console variables the project sets (project.cfg)
+            void DrawPathTracingSettings();
             void DrawQualityCategory();
             void DrawConsoleVariablesCategory();
 
@@ -56,6 +61,7 @@ namespace Shard::Editor::GUI{
             int m_SelectedCascade = 0;
 
             bool m_CVarsDirty = false;
+            bool m_Focus = false;
 
             // Project::HasUnsavedChanges serializes the project, so the answer is cached for a moment.
             mutable bool m_ProjectDirty = false;

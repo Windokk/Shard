@@ -29,14 +29,14 @@ A 3D game engine in C++17 for Windows and Linux. It is split into modules (rende
 </figure>
 
 !!! warning "Alpha"
-    Shard is in active development. An alpha version is expected in November 2026. Bug reports, feedback and contributions are welcome.
+    Shard is in active development. Bug reports, feedback and contributions are welcome.
 
 ## What it has
 
 | Area | Highlights |
 |---|---|
-| Rendering | OpenGL 4.6 and Vulkan 1.3 backends, render graph, PBR materials, dynamic lights and shadows, probe-based global illumination, reflection probes, baked lightmaps, path-traced reference renders. See [Renderer](concepts/renderer.md) |
-| Physics | Rigid bodies and collisions with [Jolt](https://github.com/jrouwe/JoltPhysics), stepped at a fixed rate |
+| Rendering | OpenGL 4.6 and Vulkan 1.3 backends, render graph, PBR materials, dynamic lights and shadows, global illumination (probe volumes or radiance cascades), reflection probes, screen-space reflections, baked lightmaps, volumetric fog, path-traced reference renders. See [Renderer](concepts/renderer.md) |
+| Physics | Rigid bodies with [Jolt](https://github.com/jrouwe/JoltPhysics), stepped at a fixed rate : tag-based collision rules, constraints, mesh colliders, gravity fields. See [Collision](concepts/collision.md) |
 | Audio | 3D positional audio, reverb zones |
 | Input | Keyboard, mouse and gamepads, with dead zones and rumble. Input is recorded in replays |
 | Assets | FBX import ([ufbx](https://github.com/ufbx/ufbx)), compressed and cached textures, JSON serialization generated from reflection |
@@ -110,7 +110,7 @@ cd Shard
 ./build.sh        # or build.bat on Windows
 ```
 
-Fonts, resource folders and Linux packages need a few manual steps : see [Getting started](getting-started.md).
+Fonts and Linux packages need a few manual steps : see [Getting started](getting-started.md).
 
 ## Documentation
 

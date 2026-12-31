@@ -19,6 +19,7 @@
 #include <set>
 #include <string_view>
 #include <vector>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -148,7 +149,7 @@ namespace Shard::Editor::GUI{
             ImGui::EndDragDropTarget();
         }
 
-        ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 120.0f), ImVec2(FLT_MAX, 420.0f));
+        ImGui::SetNextWindowSizeConstraints(Px(280.0f, 120.0f), ImVec2(FLT_MAX, Px(420.0f)));
         if(ImGui::BeginPopup(popupId.c_str())){
             static char filter[128] = "";
             static std::string builtFor;
@@ -203,7 +204,7 @@ namespace Shard::Editor::GUI{
                 ImGui::CloseCurrentPopup();
             }
 
-            ImGui::BeginChild("##PickerList", ImVec2(0.0f, 260.0f));
+            ImGui::BeginChild("##PickerList", Px(0.0f, 260.0f));
             if(candidates.empty())
                 ImGui::TextDisabled("No matching asset");
             ImGuiListClipper clipper;

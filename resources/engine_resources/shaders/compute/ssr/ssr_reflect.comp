@@ -11,6 +11,8 @@ layout(binding = 50) uniform sampler2D uHiZ;
 layout(binding = 51) uniform sampler2D uNormal;
 layout(binding = 52) uniform sampler2D uTrace;
 layout(binding = 53) uniform sampler2D uSurface;
+layout(binding = 54) uniform sampler2D uTraced;    // trace size : the light of the rays traced past the screen, a : the share it has of the texel
+uniform bool uHasTraced;
 layout(rgba16f, binding = 0) writeonly uniform image2D uResult;
 
 uniform mat4 uProjection;
@@ -110,11 +112,12 @@ void main()
         confidenceSum += geometry * hit.w;
         if (hit.w <= 0.0)
             continue;
+        vec4 traced = uHasTraced ? texelFetch(uTraced, tp, 0) : vec4(0.0);
 
         vec3 H = (uView * vec4(hit.xyz, 1.0)).xyz;
         vec3 toHit = H - P;
         float hitDistance = length(toHit);
-        if (hitDistance < 1e-4 || H.z >= 0.0)
+        if (hitDistance < 1e-4 || (H.z >= 0.0 && traced.a <= 0.0))   // a traced hit may be behind the camera
             continue;
         vec3 L = toHit / hitDistance;
         if (dot(N, L) <= 0.0)
@@ -128,15 +131,19 @@ void main()
         if (weight <= 1e-6)
             continue;
 
-        vec4 prevClip = uPrevViewProj * vec4(hit.xyz, 1.0);
-        if (prevClip.w <= 0.0)
-            continue;
-        vec2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
-        if (any(lessThan(prevUV, vec2(0.0))) || any(greaterThanEqual(prevUV, vec2(1.0))))
-            continue;
-
-        float lobePixels = hitDistance * focalPixels / max(-H.z, 0.01) * alpha * uRoughnessBlur * 0.5;
-        vec3 color = textureLod(uColor, prevUV, clamp(log2(max(lobePixels, 1.0)), 0.0, uMaxLod)).rgb;
+        vec3 color = traced.rgb;
+        if (traced.a < 1.0)
+        {
+            vec4 prevClip = uPrevViewProj * vec4(hit.xyz, 1.0);
+            vec2 prevUV = prevClip.w > 0.0 ? prevClip.xy / prevClip.w * 0.5 + 0.5 : vec2(-1.0);
+            if (all(greaterThanEqual(prevUV, vec2(0.0))) && all(lessThan(prevUV, vec2(1.0))))
+            {
+                float lobePixels = hitDistance * focalPixels / max(-H.z, 0.01) * alpha * uRoughnessBlur * 0.5;
+                color = mix(textureLod(uColor, prevUV, clamp(log2(max(lobePixels, 1.0)), 0.0, uMaxLod)).rgb, traced.rgb, traced.a);
+            }
+            else if (traced.a <= 0.0)
+                continue;
+        }
 
         colorSum += weight * color / (1.0 + Luminance(color));
         colorWeight += weight;

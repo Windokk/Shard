@@ -104,7 +104,7 @@ namespace Shard::Engine::Objects::Components
         FIELD(Editable, tooltip=Auto : exact triangles for a static or kinematic body and convex pieces for a dynamic one. Exact is only for bodies that do not move by physics) Physics::MeshApproximation approximation = Physics::MeshApproximation::Auto;
         FIELD(Editable, tooltip=Submeshes to use, for example 0 or 1-3 or 0,2. Empty uses all of them) std::string submeshes;
         FIELD(Editable, range=0.0f|0.5f, tooltip=Rounding of the convex pieces, in metres. A little helps stability) float convexRadius = 0.02f;
-        FIELD(Editable, range=0.01f|1.0f, tooltip=Hulls only : how far a piece may stray from the mesh. Lower is tighter and slower to build) float concavity = 0.05f;
+        FIELD(Editable, range=0.01f|1.0f, tooltip=Hulls only : how far a piece may stray from the mesh. Lower is tighter and gives more pieces) float concavity = 0.05f;
         FIELD(Editable, range=1|64, tooltip=Hulls only : most convex pieces) int maxHulls = 16;
         FIELD(Editable, range=8|256, tooltip=Most vertices of a convex piece) int maxHullVertices = 64;
         FIELD(Editable, range=0.0f|90.0f, tooltip=Exact only : edges flatter than this angle are smooth, so a body does not catch on the seams of a floor) float edgeAngle = 5.0f;
@@ -283,7 +283,24 @@ namespace Shard::Engine::Objects::Components
             FIELD(Editable, range=0.0f|1.0f, tooltip=Bounciness, 0 does not bounce and 1 bounces back with all its energy)
             float restitution = 0.0f;
 
+            FIELD(Editable, tooltip=Constraint of a dynamic body : the world axes it cannot move along)
+            glm::bvec3 lockPosition = glm::bvec3(false);
+
+            FIELD(Editable, tooltip=Constraint of a dynamic body : the world axes it cannot rotate around)
+            glm::bvec3 lockRotation = glm::bvec3(false);
+
         private:
+
+            JPH::EAllowedDOFs AllowedDOFs() const;
+
+            // A dynamic body with every axis locked : Jolt has no such body, it is created kinematic and never given a velocity.
+            bool IsFullyLocked() const { return motionType == EMotionType::Dynamic && AllowedDOFs() == JPH::EAllowedDOFs::None; }
+
+            void ApplyConstraints();
+
+            // Set when code gives a kinematic body a velocity : the actor then follows the body instead of driving it.
+            bool m_VelocityDriven = false;
+            bool m_CreatedFullyLocked = false;
 
             bool shouldUpdateShape = false;
 

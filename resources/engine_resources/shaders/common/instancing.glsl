@@ -12,7 +12,7 @@
 #ifdef INSTANCED
 layout(std430, binding = 30) readonly buffer InstanceTransforms {
     vec4 instanceWind;      // sway of the top in metres, the lowest point of the mesh, 1 / its height, the batch's place in the gusts
-    vec4 instanceFade;      // where an instance starts to shrink, where it is gone (0 : no fade), in metres from the camera ; the wind mode
+    vec4 instanceFade;      // where an instance starts to shrink, where it is gone (0 : no fade), in metres from the camera ; the wind mode ; 1 for foliage
     mat4 instanceTransforms[];
 };
 // the instances a view draws, when they are culled one by one (compute/culling/instance_cull.comp)
@@ -205,7 +205,7 @@ vec4 InstanceWorldPosition(mat4 batchModel, vec3 localPos, vec4 vertexColor, flo
         }
         world.xyz += move;
     }
-    if (uInteractorCount > 0 && instanceWind.x > 0.0 && !uInstanceBillboard) {
+    if (uInteractorCount > 0 && instanceFade.w > 0.5 && !uInstanceBillboard) {
         vec3 upDirection = normalize(mat3(object) * vec3(0.0, 1.0, 0.0));
         float lean = instanceFade.z > 0.5 ? vertexColor.r : clamp((localPos.y - instanceWind.y) * instanceWind.z, 0.0, 1.0);
         world.xyz += InstancePush(world.xyz, upDirection, lean * lean);

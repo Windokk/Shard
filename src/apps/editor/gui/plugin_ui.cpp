@@ -21,6 +21,7 @@
 #include "engine/plugins/abi/c_plugin.hpp"
 #include "engine/plugins/manager.hpp"
 #include "engine/world/actor.hpp"
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI {
 
@@ -615,7 +616,7 @@ namespace Shard::Editor::GUI {
                 ImGui::SetNextWindowFocus();
                 gAssetEditors[i].focus = false;
             }
-            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(Px(640.0f, 480.0f), ImGuiCond_FirstUseEver);
 
             bool open = true;
             bool save = false;          // call on_save, keep the window

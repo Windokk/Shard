@@ -44,6 +44,7 @@
 
 #include "engine/core/diagnostics/profiler.hpp"
 #include "engine/world/time_manager.hpp"
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace {
 
@@ -389,7 +390,7 @@ namespace Shard::Editor::GUI {
 
     void ViewportWindow::DrawToolbar()
     {
-        ImGui::SetCursorPos(ImVec2(10, 0));
+        ImGui::SetCursorPos(Px(10, 0));
 
         float toolbarWidth = ImGui::GetContentRegionAvail().x;
 
@@ -460,7 +461,7 @@ namespace Shard::Editor::GUI {
         float cameraWidth = ImGui::CalcTextSize(ICON_LC_CAMERA).x + ImGui::GetStyle().FramePadding.x * 2;
         float eyeWidth = ImGui::CalcTextSize(ICON_LC_EYE_OFF).x + ImGui::GetStyle().FramePadding.x * 2;
         float raytraceWidth = ImGui::CalcTextSize(ICON_LC_APERTURE).x + ImGui::GetStyle().FramePadding.x * 2;
-        float rightX = toolbarWidth - (frameStatsWidth + cameraWidth + eyeWidth + raytraceWidth + 16);
+        float rightX = toolbarWidth - (frameStatsWidth + cameraWidth + eyeWidth + raytraceWidth + Px(16));
         ImGui::SetCursorPosX(rightX);
 
         {
@@ -535,9 +536,9 @@ namespace Shard::Editor::GUI {
 
     void ViewportWindow::DrawViewGizmo(){
         ImVec2 gizmoPos = ImGui::GetCursorScreenPos();
-        gizmoPos.x -= 128;
+        gizmoPos.x -= Px(128);
 
-        ImOGuizmo::SetRect(gizmoPos.x, gizmoPos.y, 120.0f);
+        ImOGuizmo::SetRect(gizmoPos.x, gizmoPos.y, Px(120.0f));
 
         static glm::mat4 gizmoProj = glm::perspective(glm::radians(90.0f), 4/3.0f, 0.01f, 1000.0f);
 
@@ -659,6 +660,16 @@ namespace Shard::Editor::GUI {
             gizmoStyle.Colors[ImGuizmo::SELECTION] = ImVec4(style.gizmoSelection.r, style.gizmoSelection.g, style.gizmoSelection.b, style.gizmoSelection.a);
             gizmoStyle.Colors[ImGuizmo::ROTATION_USING_BORDER] = ImVec4(style.gizmoSelection.r, style.gizmoSelection.g, style.gizmoSelection.b, 1.0f);
             gizmoStyle.Colors[ImGuizmo::ROTATION_USING_FILL] = ImVec4(style.gizmoSelection.r, style.gizmoSelection.g, style.gizmoSelection.b, 0.5f);
+
+            const ImGuizmo::Style defaults;
+            gizmoStyle.TranslationLineThickness = Px(defaults.TranslationLineThickness);
+            gizmoStyle.TranslationLineArrowSize = Px(defaults.TranslationLineArrowSize);
+            gizmoStyle.RotationLineThickness = Px(defaults.RotationLineThickness);
+            gizmoStyle.RotationOuterLineThickness = Px(defaults.RotationOuterLineThickness);
+            gizmoStyle.ScaleLineThickness = Px(defaults.ScaleLineThickness);
+            gizmoStyle.ScaleLineCircleSize = Px(defaults.ScaleLineCircleSize);
+            gizmoStyle.HatchedAxisLineThickness = Px(defaults.HatchedAxisLineThickness);
+            gizmoStyle.CenterCircleSize = Px(defaults.CenterCircleSize);
         }
 
         ImGuizmo::Manipulate(
@@ -1180,13 +1191,13 @@ namespace Shard::Editor::GUI {
         if (wasEnabled) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s)", tooltip, *enabled ? "on" : "off");
 
-        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::SameLine(0.0f, Px(2.0f));
 
         char preview[32];
         snprintf(preview, sizeof(preview), "%g%s", *value, suffix);
 
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (*enabled ? 1.0f : 0.6f));
-        ImGui::SetNextItemWidth(72.0f);
+        ImGui::SetNextItemWidth(Px(72.0f));
         if (ImGui::BeginCombo("##SnapValue", preview))
         {
             for (int i = 0; i < stepCount; i++)
@@ -1642,7 +1653,7 @@ namespace Shard::Editor::GUI {
 
             const float dx = mouse.x - marqueeStart.x;
             const float dy = mouse.y - marqueeStart.y;
-            if (!marqueeActive && dx * dx + dy * dy > 16.0f)
+            if (!marqueeActive && dx * dx + dy * dy > Px(4.0f) * Px(4.0f))
                 marqueeActive = true;
             return true;
         }
@@ -1688,7 +1699,7 @@ namespace Shard::Editor::GUI {
                 a = glm::mix(a, b, (kNear - a.w) / (b.w - a.w));
             else if (b.w < kNear)
                 b = glm::mix(b, a, (kNear - b.w) / (a.w - b.w));
-            drawList->AddLine(toScreen(a), toScreen(b), color, 1.5f);
+            drawList->AddLine(toScreen(a), toScreen(b), color, Px(1.5f));
         };
 
         for (const auto& actor : parent->GetSelectedActors())
@@ -1771,8 +1782,8 @@ namespace Shard::Editor::GUI {
                 ImVec2 at;
                 if (!project(pivot, at))
                     continue;
-                drawList->AddCircleFilled(at, 5.0f, color);
-                drawList->AddCircle(at, 8.0f, color, 0, 1.5f);
+                drawList->AddCircleFilled(at, Px(5.0f), color);
+                drawList->AddCircle(at, Px(8.0f), color, 0, Px(1.5f));
 
                 glm::vec3 axis(0.0f);
                 if (auto hinge = std::dynamic_pointer_cast<HingeConstraint>(constraint))
@@ -1789,7 +1800,7 @@ namespace Shard::Editor::GUI {
                     const glm::vec3 direction = rotation * glm::normalize(axis);
                     ImVec2 from, to;
                     if (project(pivot - direction * 0.6f, from) && project(pivot + direction * 0.6f, to))
-                        drawList->AddLine(from, to, color, 2.0f);
+                        drawList->AddLine(from, to, color, Px(2.0f));
                 }
 
                 std::shared_ptr<Engine::Objects::Actor> other = constraint->GetTarget();
@@ -1807,8 +1818,8 @@ namespace Shard::Editor::GUI {
                     ImVec2 to;
                     if (project(other->transform->GetWorldPosition(), to))
                     {
-                        drawList->AddLine(at, to, StyleColor(style.constraint, 0.55f), 1.5f);
-                        drawList->AddCircle(to, 4.0f, StyleColor(style.constraint, 0.8f));
+                        drawList->AddLine(at, to, StyleColor(style.constraint, 0.55f), Px(1.5f));
+                        drawList->AddCircle(to, Px(4.0f), StyleColor(style.constraint, 0.8f));
                     }
                 }
             }
@@ -1868,12 +1879,12 @@ namespace Shard::Editor::GUI {
                 const bool block = contact.response == Engine::Collision::Response::Block;
                 const Editor::Core::ViewportStyle& style = parent->preferences.style;
                 const ImU32 color = StyleColor(block ? style.contactBlock : style.contactOverlap, alpha);
-                drawList->AddCircleFilled(from, contact.persisted ? 2.5f : 4.5f, color);
+                drawList->AddCircleFilled(from, Px(contact.persisted ? 2.5f : 4.5f), color);
                 if (state.normals)
                 {
                     ImVec2 to;
                     if (project(contact.point + glm::dvec3(contact.normal) * 0.5, to))
-                        drawList->AddLine(from, to, StyleColor(parent->preferences.style.contactNormal, 0.86f * alpha), 1.5f);
+                        drawList->AddLine(from, to, StyleColor(parent->preferences.style.contactNormal, 0.86f * alpha), Px(1.5f));
                 }
             }
         }
@@ -1882,7 +1893,7 @@ namespace Shard::Editor::GUI {
         {
             static const char* kinds[] = { "Begin", "End", "Hit" };
             static const char* causes[] = { "", " separated", " destroyed", " disabled", " profile changed", " teleported" };
-            const ImVec2 origin(viewportImageMin.x + 10.0f, viewportImageMin.y + 40.0f);
+            const ImVec2 origin(viewportImageMin.x + Px(10.0f), viewportImageMin.y + Px(40.0f));
             float y = 0.0f;
             const auto& events = system.DebugEvents();
             for (auto it = events.rbegin(); it != events.rend(); ++it)
@@ -1898,14 +1909,14 @@ namespace Shard::Editor::GUI {
                     std::snprintf(line, sizeof(line), "%s %s / %s%s", kinds[int(it->kind)], it->self.c_str(), it->other.c_str(), causes[std::min<int>(int(it->cause), 5)]);
 
                 const ImU32 color = StyleColor(parent->preferences.style.eventText, alpha);
-                if (y < 160.0f)
+                if (y < Px(160.0f))
                 {
                     drawList->AddText(ImVec2(origin.x, origin.y + y), color, line);
                     y += ImGui::GetTextLineHeightWithSpacing();
                 }
                 ImVec2 at;
                 if (it->hasPoint && project(it->point, at))
-                    drawList->AddText(ImVec2(at.x + 6.0f, at.y - 14.0f), color, line);
+                    drawList->AddText(ImVec2(at.x + Px(6.0f), at.y - Px(14.0f)), color, line);
             }
         }
 

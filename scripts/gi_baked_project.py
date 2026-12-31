@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the OUTSIDE-the-repo project the GI harness uses to cover the Baked model (docs/design/realtime-gi-roadmap.md, phase -1).
+"""Builds the OUTSIDE-the-repo project the GI harness uses to cover the Baked model (docs/design/realtime-gi.md, "Validation").
 
 example_project has no baked lightmaps in a checkout (resources/lightmaps is a Git LFS folder, empty here), so Sponza renders with
 probes only. This makes a scratch copy of the project where the heavy folders are Windows junctions / symlinks to the real ones

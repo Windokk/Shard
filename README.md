@@ -63,6 +63,8 @@ Run `./build.sh` (add `Release` for an optimized build). It makes imgui use our 
 
 ### How to build & run :
 
+Clone with the submodules (`git clone --recurse-submodules`, or `git submodule update --init --recursive` afterwards).
+
 Make the imgui submodule use our vulkan.h (src/engine/renderer/rhi/backends/glad/include/glad/vulkan.h) : run `bash scripts/patch_imgui.sh` (from Git Bash / MSYS2)
 
 Place the fonts (.ttf) inside their folder (resources/editor_resources/fonts/)
@@ -102,6 +104,9 @@ This runs the editor, loads the game module, opens the example project and uses 
   - [glslang](https://github.com/KhronosGroup/glslang) : GLSL to SPIR-V
   - [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) and [SPIRV-Reflect](https://github.com/KhronosGroup/SPIRV-Reflect) : SPIR-V definitions and shader reflection
   - [GoogleTest](https://github.com/google/googletest) : unit tests
+
+- Optional git submodule under a proprietary licence :
+  - [NVIDIA RTXGI-DDGI](https://github.com/NVIDIAGameWorks/RTXGI-DDGI) : the probe update of the `rtxgi` global illumination model. It is under the [NVIDIA RTX SDKs licence](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/License.txt), which does not allow it to be placed under an open source licence : build what you distribute with `-DSHARD_RTXGI=OFF` (the option is on by default).
 
 - Libraries/Projects (copied into the source tree) :
   - [glad](https://github.com/Dav1dde/glad) : OpenGL / Vulkan function loader (`src/engine/renderer/rhi/backends/glad`)
@@ -154,10 +159,6 @@ This runs the editor, loads the game module, opens the example project and uses 
 
 The engine is a small, strict core meant to be extended. The engine, modules and apps all plug in through the **same public API**. Keep the pieces independent so any of them can be replaced without touching the rest.
 
-> [!NOTE]
-> This is the target architecture.
-<div align="center"><img src=".github/architecture.png" width="40%"/></div>
-
 ## Guidelines
 
 1. **Dependencies point down** : a layer only depends on the layers below it.
@@ -165,7 +166,7 @@ The engine is a small, strict core meant to be extended. The engine, modules and
 3. **Everything is a module** : engine, genres and game share one registration API.
 4. **Simulation ≠ rendering** : the renderer only consumes an immutable snapshot extracted from the ECS.
 5. **Data-oriented + jobs** : archetype ECS, systems with declared read/write access, no ad-hoc threads.
-6. **Reflection everywhere** : ShardReflect drives serialization, inspector, replication, undo.
+6. **Reflection everywhere** : ShardReflect drives serialization, inspector, undo.
 7. **Backends behind interfaces** : RHI, Jolt, miniaudio and SDL3 are replaceable.
 8. **Optional determinism** : fixed timestep, seeded RNG, stable system order.
 9. **Headless & multi-view** : runs without window/GPU/audio ; N views per frame.

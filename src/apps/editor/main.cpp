@@ -7,6 +7,7 @@
 #include "imgui/imgui.h"
 #include "apps/editor/commands/command_stack.hpp"
 #include "engine/platform/windowing/sdl/sdl_platform.hpp"
+#include "engine/platform/hardware/prefer_discrete_gpu.hpp"
 #include "apps/editor/gui/main_window.hpp"
 #include "apps/editor/gui/plugin_ui.hpp"
 

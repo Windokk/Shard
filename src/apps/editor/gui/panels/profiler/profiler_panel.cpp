@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -54,7 +55,7 @@ namespace Shard::Editor::GUI{
             timeSinceRefresh = 0.0f;
         }
 
-        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SetNextItemWidth(Px(150.0f));
         ImGui::SliderFloat("Refresh interval", &refreshIntervalSeconds, 0.05f, 2.0f, "%.2f s");
 
         ImGui::Text("Main thread time: %.2f ms", displayedFrame.totalMs);
@@ -124,7 +125,7 @@ namespace Shard::Editor::GUI{
         const float denominator = std::max(renderThread ? frame.renderMs : frame.totalMs, categorySum);
 
         ImVec2 barPos = ImGui::GetCursorScreenPos();
-        ImVec2 barSize = ImVec2(ImGui::GetContentRegionAvail().x, 20.0f);
+        ImVec2 barSize = ImVec2(ImGui::GetContentRegionAvail().x, Px(20.0f));
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(barPos, ImVec2(barPos.x + barSize.x, barPos.y + barSize.y), IM_COL32(30, 30, 30, 255));
 
@@ -152,7 +153,7 @@ namespace Shard::Editor::GUI{
             ImGui::PushID(categoryIndex);
 
             ImVec4 swatch = ImGui::ColorConvertU32ToFloat4(CategoryColor(entry.category));
-            ImGui::ColorButton("##swatch", swatch, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, ImVec2(12, 12));
+            ImGui::ColorButton("##swatch", swatch, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, Px(12, 12));
             ImGui::SameLine();
 
             bool isTop = (i == 0 && entry.ms > 0.0f);
@@ -175,26 +176,43 @@ namespace Shard::Editor::GUI{
             else if (entry.category == ProfileCategory::Rendering && ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", renderThread ? "Drawing the frame." : "Snapshot extraction, or the whole drawing without a render thread.");
 
-            if (isSelected && entry.category == ProfileCategory::Rendering && renderThread == HasRenderThreadSamples(frame))
-            {
-                const float renderingMs = frame.categoryMs[static_cast<size_t>(ProfileCategory::Rendering)];
-
-                ImGui::Indent(20.0f);
-                for (size_t s = 0; s < Engine::Debugging::kRenderSubSampleCount; s++)
-                {
-                    auto sample = static_cast<Engine::Debugging::RenderSubSample>(s);
-                    float subMs = frame.renderSubMs[s];
-                    float subPct = renderingMs > 0.0f ? (subMs / renderingMs) * 100.0f : 0.0f;
-
-                    ImGui::TextDisabled("%-18s %6.2f ms (%4.1f%% of Rendering)", Engine::Debugging::RenderSubSampleName(sample), subMs, subPct);
-                }
-                ImGui::Unindent(20.0f);
-            }
+            if (isSelected && entry.category == ProfileCategory::Rendering)
+                DrawRenderingDetail(frame, renderThread, entry.ms);
 
             ImGui::PopID();
         }
 
         ImGui::PopID();
+    }
+
+    // The rows, "Other" included, add up to this thread's Rendering time
+    void ProfilerPanel::DrawRenderingDetail(const FrameProfile& frame, bool renderThread, float renderingMs)
+    {
+        struct Row { const char* name; float ms; };
+
+        std::array<Row, Engine::Debugging::kRenderSubSampleCount> rows{};
+        size_t count = 0;
+        float listed = 0.0f;
+        for (size_t s = 0; s < Engine::Debugging::kRenderSubSampleCount; s++)
+        {
+            const float ms = renderThread ? frame.renderThreadSubMs[s] : frame.renderSubMs[s] - frame.renderThreadSubMs[s];
+            if (ms < 0.005f)
+                continue;       // would read 0.00 : counted in Other
+            rows[count++] = { Engine::Debugging::RenderSubSampleName(static_cast<Engine::Debugging::RenderSubSample>(s)), ms };
+            listed += ms;
+        }
+        std::sort(rows.begin(), rows.begin() + count, [](const Row& a, const Row& b){ return a.ms > b.ms; });
+
+        const float total = std::max(renderingMs, listed);
+        const auto draw = [total](const char* name, float ms){
+            ImGui::TextDisabled("%-18s %6.2f ms (%4.1f%% of Rendering)", name, ms, total > 0.0f ? (ms / total) * 100.0f : 0.0f);
+        };
+
+        ImGui::Indent(Px(20.0f));
+        for (size_t i = 0; i < count; i++)
+            draw(rows[i].name, rows[i].ms);
+        draw("Other", total - listed);
+        ImGui::Unindent(Px(20.0f));
     }
 
     void ProfilerPanel::DrawHistory(const Profiler& profiler, bool renderThread)
@@ -219,7 +237,7 @@ namespace Shard::Editor::GUI{
         }
         maxMs *= 1.1f;
 
-        ImVec2 size = ImVec2(ImGui::GetContentRegionAvail().x, 120.0f);
+        ImVec2 size = ImVec2(ImGui::GetContentRegionAvail().x, Px(120.0f));
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImVec2 p1 = ImVec2(p0.x + size.x, p0.y + size.y);
 
@@ -251,7 +269,7 @@ namespace Shard::Editor::GUI{
         }
 
         float y60 = p1.y - (16.6f / maxMs) * size.y;
-        draw->AddLine(ImVec2(p0.x, y60), ImVec2(p1.x, y60), IM_COL32(255, 255, 255, 130), 3.0f);
+        draw->AddLine(ImVec2(p0.x, y60), ImVec2(p1.x, y60), IM_COL32(255, 255, 255, 130), Px(3.0f));
 
         draw->PopClipRect();
 

@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "imgui.h"
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI::LoadingWidgets
 {
@@ -50,7 +51,7 @@ namespace Shard::Editor::GUI::LoadingWidgets
             drawList->AddRectFilled(pos, fillMax, fillColor, rounding, fillRounding);
         }
 
-        drawList->AddRect(pos, max, borderColor, rounding, ImDrawFlags_RoundCornersAll, 1.5f);
+        drawList->AddRect(pos, max, borderColor, rounding, ImDrawFlags_RoundCornersAll, Px(1.5f));
     }
 
     /*

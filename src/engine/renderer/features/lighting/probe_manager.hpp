@@ -29,6 +29,8 @@ namespace Shard::Engine::Rendering {
     class Cubemap;
     class ComputeShader;
     class ComputePipeline;
+    class RTXGIPrograms;
+    class RTXGIVolume;
 
     struct GPUProbe
     {
@@ -52,6 +54,10 @@ namespace Shard::Engine::Rendering {
 
     constexpr uint32_t kBakeRaysPerFrame = 1u << 20;
     constexpr int kBakeMaxIterationsPerFrame = 16;
+
+    // Whether two sets of models (their keys, sorted) hold the same ones, those in `moving` left aside : a model that comes or goes changes the world's content, one that passes from the
+    // static BVH to the moving models' does not.
+    bool SameSceneContent(const std::vector<uint64_t>& a, const std::vector<uint64_t>& b, const std::unordered_set<uint64_t>& moving);
 
     // DDGI-like diffuse GI.
     // Per probe: rays against a persistent BVH, octahedral irradiance atlas plus a distance atlas for the Chebyshev visibility test (DDGI_VisibilityWeight). Bounces feed back across frames via the published atlas. Volumes can be baked.
@@ -91,6 +97,10 @@ namespace Shard::Engine::Rendering {
             // Off : the live volumes are not traced (the GI model does not read probes), the scene build, the baked data and the bakes go on. A running bake traces anyway.
             void SetLiveTracing(bool enabled) { m_LiveTracing = enabled; }
 
+            // On : the live volumes are updated by the NVIDIA RTXGI SDK (the "rtxgi" GI model, Vulkan) instead of the engine's passes. Baked volumes and bakes stay the engine's.
+            // Where it cannot run (built without SHARD_RTXGI, another backend) the engine's passes go on.
+            void SetRTXGI(bool enabled) { m_UseRTXGI = enabled; }
+
             void PublishStatus();
 
             void WaitForSceneBuilds();
@@ -117,8 +127,21 @@ namespace Shard::Engine::Rendering {
             struct SceneBuffers
             {
                 std::shared_ptr<StorageBuffer> bvh, positions, attribs, materials;
+                uint64_t revision = 0;      // GetSceneRevision
+                uint64_t contentRevision = 0;   // only goes up when models come or go (SameSceneContent), not when they move
+
+                // For the hardware ray tracing (RaytracingScene) : the static triangles come first in `positions`, those of the moving models after
+                uint32_t staticTriangles = 0, dynamicTriangles = 0;
+                uint64_t staticRevision = 0;    // goes up when the static ones change
+                bool needsCandidates = false;   // alpha tested or see-through materials : a hit is only one once its material says so
             };
-            SceneBuffers GetSceneBuffers() const { return SceneBuffers{m_BVHBuffer, m_PosBuffer, m_AttribBuffer, m_MatBuffer}; }
+            SceneBuffers GetSceneBuffers() const
+            {
+                return SceneBuffers{m_BVHBuffer, m_PosBuffer, m_AttribBuffer, m_MatBuffer, m_SceneRevision, m_ContentRevision,
+                                    m_StaticTris, m_LastDynTris, m_StaticRevision, m_StaticNeedsCandidates || (m_LastDynTris > 0 && m_DynNeedsCandidates)};
+            }
+            // Goes up each time the geometry in those buffers changes : a consumer that caches what it traced looks again
+            uint64_t GetSceneRevision() const { return m_SceneRevision; }
 
             bool IsVolumeReady(int index) const;
             std::shared_ptr<Texture2D> GetIrradianceAtlas(int index) const;
@@ -162,6 +185,8 @@ namespace Shard::Engine::Rendering {
 
                 glm::vec3 bakedOrigin = glm::vec3(0.0f);
                 glm::vec3 bakedSpacing = glm::vec3(1.0f);
+
+                std::shared_ptr<RTXGIVolume> rtxgi;     // while RTXGI updates this volume : the atlases and states it reads from are these
             };
 
             struct BakeStep
@@ -180,6 +205,11 @@ namespace Shard::Engine::Rendering {
 
             void EnsureShaders();
             void UploadScene(const Raytracing::RaytraceScene& scene);
+            uint64_t m_SceneRevision = 0;
+            // The models of the scene in the buffers and of the one being built (sorted keys, moving ones included), and the ones that build leaves out
+            std::vector<uint64_t> m_ContentKeys, m_PendingContentKeys;
+            std::unordered_set<uint64_t> m_PendingContentMoving;
+            uint64_t m_ContentRevision = 0;
             // Writes the moving models after the static BVH : the top node (0) becomes the parent of the static root (moved to the end) and of the root of the moving models' own BVH
             void ApplyDynamicScene();
 
@@ -200,6 +230,14 @@ namespace Shard::Engine::Rendering {
             static bool IsSlotReady(const VolumeSlot& slot, bool sceneBuilt);
 
             void UpdateVolume(VolumeSlot& slot, IRenderContext* renderer, const BakeStep* bake = nullptr);
+            // False : RTXGI is off or cannot run, the caller updates the volume itself
+            bool UpdateRTXGI(VolumeSlot& slot, IRenderContext* renderer);
+            // The RTXGI volume whose outputs stand for the slot's, or nullptr
+            const RTXGIVolume* LiveRTXGI(const VolumeSlot& slot) const;
+
+            bool m_UseRTXGI = false;
+            bool m_RTXGIFailed = false;
+            std::shared_ptr<RTXGIPrograms> m_RTXGIPrograms;
 
             void StepBake(IRenderContext* renderer);
             void FinishBake(VolumeSlot& slot);
@@ -242,6 +280,8 @@ namespace Shard::Engine::Rendering {
             Raytracing::RaytraceScene m_DynScene;      // material ids relative to its own list
             bool m_HaveDynScene = false;
             uint32_t m_LastDynTris = 0;
+            uint64_t m_StaticRevision = 0;
+            bool m_StaticNeedsCandidates = false, m_DynNeedsCandidates = false;
             std::future<Raytracing::RaytraceScene> m_PendingDynBuild;
             uint64_t m_DynBuildHash = 0, m_DynSubmittedHash = 0;
             std::shared_ptr<StorageBuffer> m_BVHBuffer;

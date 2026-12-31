@@ -8,6 +8,7 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -331,7 +332,7 @@ namespace Shard::Editor::GUI{
             ImGui::SetKeyboardFocusHere();
             m_FocusFilter = false;
         }
-        ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 90.0f));
+        ImGui::SetNextItemWidth(std::max(Px(120.0f), ImGui::GetContentRegionAvail().x - Px(90.0f)));
         ImGui::InputTextWithHint("##consoleFilter", "Filter (Ctrl+F)", m_Filter, sizeof(m_Filter), ImGuiInputTextFlags_EscapeClearsAll);
 
         ImGui::SameLine();
@@ -365,9 +366,9 @@ namespace Shard::Editor::GUI{
                 m_Visible.push_back(&entry);
 
         const float textHeight = ImGui::GetTextLineHeight();
-        const float rowHeight = textHeight + 5.0f;
-        const float timeWidth = ImGui::CalcTextSize("00:00:00").x + 10.0f;
-        const float badgeWidth = ImGui::CalcTextSize("[ERROR]").x + 8.0f;
+        const float rowHeight = textHeight + Px(5.0f);
+        const float timeWidth = ImGui::CalcTextSize("00:00:00").x + Px(10.0f);
+        const float badgeWidth = ImGui::CalcTextSize("[ERROR]").x + Px(8.0f);
         const ImGuiIO& io = ImGui::GetIO();
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -457,7 +458,7 @@ namespace Shard::Editor::GUI{
                 ImGui::PopID();
 
                 const float y = origin.y + (rowHeight - textHeight) * 0.5f;
-                float x = origin.x + 6.0f;
+                float x = origin.x + Px(6.0f);
 
                 draw->PushClipRect(origin, ImVec2(origin.x + width, origin.y + rowHeight), true);
 
@@ -493,12 +494,12 @@ namespace Shard::Editor::GUI{
 
                 if (m_ShowSource && !entry.source.empty()) {
                     const float sourceWidth = ImGui::CalcTextSize(entry.source.c_str()).x;
-                    draw->AddText(ImVec2(origin.x + width - sourceWidth - 8.0f, y), Color(kDim), entry.source.c_str());
+                    draw->AddText(ImVec2(origin.x + width - sourceWidth - Px(8.0f), y), Color(kDim), entry.source.c_str());
                 }
 
                 draw->PopClipRect();
 
-                if (hovered && endX > origin.x + width - 4.0f) {
+                if (hovered && endX > origin.x + width - Px(4.0f)) {
                     ImGui::BeginTooltip();
                     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
                     ImGui::TextUnformatted(entry.text.c_str());
@@ -542,7 +543,7 @@ namespace Shard::Editor::GUI{
         if (!m_WasAtBottom && m_NewSinceBottom > 0) {
             const std::string label = "New lines : " + std::to_string(m_NewSinceBottom) + "  (go to the bottom)";
             const float buttonWidth = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-            ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - buttonWidth - 18.0f, ImGui::GetScrollY() + ImGui::GetWindowHeight() - ImGui::GetFrameHeight() - 6.0f));
+            ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - buttonWidth - Px(18.0f), ImGui::GetScrollY() + ImGui::GetWindowHeight() - ImGui::GetFrameHeight() - Px(6.0f)));
             if (ImGui::Button(label.c_str())) {
                 m_ScrollToBottom = true;
             }
@@ -815,7 +816,7 @@ namespace Shard::Editor::GUI{
             return;
         }
 
-        const float rowHeight = ImGui::GetTextLineHeight() + 6.0f;
+        const float rowHeight = ImGui::GetTextLineHeight() + Px(6.0f);
         const int maxRows = 10;
         const int rows = std::min(count, maxRows);
 
@@ -823,13 +824,13 @@ namespace Shard::Editor::GUI{
         if (m_Selection >= m_PopupTop + rows) m_PopupTop = m_Selection - rows + 1;
         m_PopupTop = std::clamp(m_PopupTop, 0, std::max(0, count - rows));
 
-        const float popupWidth = std::clamp(width, 520.0f, 900.0f);
-        const ImVec2 position(x, y - 6.0f);
+        const float popupWidth = std::clamp(width, Px(520.0f), Px(900.0f));
+        const ImVec2 position(x, y - Px(6.0f));
 
         ImGui::SetNextWindowPos(position, ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Px(6.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, Px(6.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.10f, 0.105f, 0.125f, 0.98f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.32f, 0.40f, 1.0f));
@@ -837,7 +838,7 @@ namespace Shard::Editor::GUI{
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        const float rowWidth = popupWidth - 12.0f;
+        const float rowWidth = popupWidth - Px(12.0f);
         const std::string needle = Lower(history ? std::string(m_Input) : m_WordText);
 
         float nameColumn = 0.0f;
@@ -845,7 +846,7 @@ namespace Shard::Editor::GUI{
             const std::string& name = history ? m_HistoryMatches[static_cast<size_t>(i)] : m_Suggestions[static_cast<size_t>(i)].name;
             nameColumn = std::max(nameColumn, ImGui::CalcTextSize(name.c_str()).x);
         }
-        nameColumn = std::min(nameColumn + 16.0f, rowWidth * 0.5f);
+        nameColumn = std::min(nameColumn + Px(16.0f), rowWidth * 0.5f);
 
         ImVec2 popupMin(1e9f, 1e9f), popupMax(-1e9f, -1e9f);
         for (int i = m_PopupTop; i < m_PopupTop + rows; ++i) {
@@ -861,15 +862,15 @@ namespace Shard::Editor::GUI{
                 m_PendingAccept = i;
 
             if (i == m_Selection)
-                draw->AddRectFilled(p, q, Color(ImVec4(0.30f, 0.45f, 0.75f, 1.0f), m_SelectionExplicit ? 0.60f : 0.35f), 4.0f);
+                draw->AddRectFilled(p, q, Color(ImVec4(0.30f, 0.45f, 0.75f, 1.0f), m_SelectionExplicit ? 0.60f : 0.35f), Px(4.0f));
 
             draw->PushClipRect(p, q, true);
-            const float y0 = p.y + 3.0f;
-            float cursorX = p.x + 6.0f;
+            const float y0 = p.y + Px(3.0f);
+            float cursorX = p.x + Px(6.0f);
 
             if (history) {
                 draw->AddText(ImVec2(cursorX, y0), Color(kDim), "history");
-                cursorX += ImGui::CalcTextSize("history").x + 10.0f;
+                cursorX += ImGui::CalcTextSize("history").x + Px(10.0f);
                 draw->AddText(ImVec2(cursorX, y0), Color(kOutputColor), m_HistoryMatches[static_cast<size_t>(i)].c_str());
             }
             else {
@@ -877,7 +878,7 @@ namespace Shard::Editor::GUI{
                 const bool isCommand = s.kind == Suggestion::Kind::Command;
                 const char* tag = isCommand ? "cmd" : "var";
                 draw->AddText(ImVec2(cursorX, y0), Color(isCommand ? kCommandTag : kVariableTag, 0.85f), tag);
-                cursorX += ImGui::CalcTextSize("cmd").x + 10.0f;
+                cursorX += ImGui::CalcTextSize("cmd").x + Px(10.0f);
 
                 const std::string lowerName = Lower(s.name);
                 const size_t at = needle.empty() ? std::string::npos : lowerName.find(needle);
@@ -903,7 +904,7 @@ namespace Shard::Editor::GUI{
                     const std::string value = "= " + s.value;
                     const bool changed = s.value != s.defaultValue;
                     draw->AddText(ImVec2(detailX, y0), Color(changed ? ImVec4(0.55f, 1.0f, 0.62f, 1.0f) : kDim), value.c_str());
-                    detailX += std::max(ImGui::CalcTextSize(value.c_str()).x + 14.0f, 90.0f);
+                    detailX += std::max(ImGui::CalcTextSize(value.c_str()).x + Px(14.0f), Px(90.0f));
                 }
                 if (!s.help.empty())
                     draw->AddText(ImVec2(detailX, y0), Color(kDim), s.help.c_str());
@@ -1045,7 +1046,7 @@ namespace Shard::Editor::GUI{
         DrawToolbar();
 
         const ImGuiStyle& style = ImGui::GetStyle();
-        const float footerHeight = ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + style.ItemSpacing.y * 3.0f + 4.0f;
+        const float footerHeight = ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + style.ItemSpacing.y * 3.0f + Px(4.0f);
         DrawLog(footerHeight);
 
         ImGui::Spacing();

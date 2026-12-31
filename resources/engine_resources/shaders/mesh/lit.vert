@@ -15,6 +15,9 @@ uniform mat4 model;
 uniform mat4 uProjection;
 uniform mat4 uView;
 
+// The depth sweep and the shaded one of a material run different programs, and the second tests for the very same depth
+invariant gl_Position;
+
 out vec2 texCoord;
 out vec2 lightmapUV;
 out vec4 color;
@@ -38,6 +41,10 @@ flat out int vTiledLayer;
 out vec2 vTiledTexel;
 out vec4 vTiledUpHeight;
 #endif
+#if defined(TILED_SURFACE) && defined(SHARD_SURFACE_BAKE)
+// The side of a tile's square in the atlas of the traced scene, as a share of the atlas's side
+uniform float uTiledBakeSquare;
+#endif
 
 
 void main()
@@ -56,7 +63,7 @@ void main()
 #ifdef INSTANCED
     objectModel = model * InstanceMatrix();
     vLodFade = InstanceLodFade();
-    vSway = instanceWind.x > 0.0 ? 1.0 : 0.0;
+    vSway = instanceFade.w > 0.5 ? 1.0 : 0.0;      // foliage, in the wind or not
     vGround = InstanceGround();
     vBlade = instanceFade.z > 0.5 ? aColor.r : instanceWind.z > 0.0 ? clamp((aPos.y - instanceWind.y) * instanceWind.z, 0.0, 1.0) : 1.0;
     vec4 custom = InstanceCustom();
@@ -95,4 +102,10 @@ void main()
     worldPos = world.xyz;
 
     gl_Position = (uProjection * uView) * world;
+#if defined(TILED_SURFACE) && defined(SHARD_SURFACE_BAKE)
+    // The traced scene's picture of the tile (features/raytracing/traced_scene) : drawn flat into its square of the atlas, whose column and row are in its record,
+    // not where it stands. The varyings stay those of its place, so the surface looks as it does there.
+    TileInstance baked = tiledInstances[uTiledFirst + gl_InstanceID];
+    gl_Position = vec4((vec2(baked.padding0, baked.padding1) + aPos.xy) * uTiledBakeSquare * 2.0 - 1.0, 0.5, 1.0);
+#endif
 }

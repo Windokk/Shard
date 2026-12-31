@@ -96,10 +96,29 @@ namespace Shard::Engine::Rendering {
                 return value && *value > 0.0f;
             }
 
+            // The parameter is set, and above 0
+            bool HasPositiveParameter(const std::string& name) {
+                const std::optional<NumericValue> parameter = GetScalarParameter(name);
+                if (!parameter)
+                    return false;
+                const float* value = std::get_if<float>(&*parameter);
+                return value && *value > 0.0f;
+            }
+
+            // Its surfaces scatter light under the skin : the deferred pipeline blurs them after the lighting
+            bool IsSubsurface() { return HasPositiveParameter("subsurface"); }
+
+            // Something the deferred lighting only computes for the materials that ask for it
+            bool HasSurfaceExtras() { return IsSubsurface() || HasPositiveParameter("clearcoat") || HasPositiveParameter("translucency"); }
+
             bool IsDoubleSided() const { return m_DoubleSided; }
             void SetDoubleSided(bool doubleSided) { m_DoubleSided = doubleSided; ++m_Revision; }
 
             uint64_t GetRevision() const { return m_Revision; }
+
+            // Changes with what a surface drawn with this material looks like : its shader, textures and parameters, the ones set one by one included, which
+            // GetRevision does not count. For what is made from them and kept.
+            uint64_t GetLookHash() const;
 
             // Moves when a material changes pass or pipeline: draw commands built before have to be submitted again.
             static uint64_t GetRoutingRevision() { return s_RoutingRevision; }

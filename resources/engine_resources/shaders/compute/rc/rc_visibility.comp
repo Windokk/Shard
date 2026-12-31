@@ -26,12 +26,17 @@ layout(std430, binding = 11) readonly buffer Materials         { GPUMaterial mat
 uniform int uGrid;
 uniform float uSpacing;
 uniform int uBaseX, uBaseY, uBaseZ;
-uniform int uOldBaseX, uOldBaseY, uOldBaseZ;
+uniform int uValidLoX, uValidLoY, uValidLoZ;
+uniform int uValidHiX, uValidHiY, uValidHiZ;
+uniform int uValidParentX, uValidParentY, uValidParentZ;
+uniform int uSlice;
+uniform int uSlices;
 uniform bool uReset;
 uniform int uParentGrid;
 uniform float uParentSpacing;
 uniform int uParentBaseX, uParentBaseY, uParentBaseZ;
 uniform int uFrame;
+uniform int uPeriod;
 
 void main()
 {
@@ -42,19 +47,25 @@ void main()
 
     ivec3 slot = RC_SlotFromIndex(p, uGrid);
     ivec3 w = RC_WorldIndex(slot, ivec3(uBaseX, uBaseY, uBaseZ), uGrid);
-    bool fresh = uReset || !RC_InWindow(w, ivec3(uOldBaseX, uOldBaseY, uOldBaseZ), uGrid);
-
-    // The geometry is static : a probe looks again every 8 frames, a new one at once
-    if (!fresh && ((p + uFrame) & 7) != 0)
-        return;
-
     vec3 P = RC_ProbePos(w, uSpacing);
     vec3 q = P / uParentSpacing - 0.5;
     ivec3 b = ivec3(floor(q));
     ivec3 parentBase = ivec3(uParentBaseX, uParentBaseY, uParentBaseZ);
 
+    // Only the geometry matters. Stale : a cell that just entered the window, or one whose upper probes changed (the upper window moved, they are clamped to it).
+    ivec3 validParent = ivec3(uValidParentX, uValidParentY, uValidParentZ);
+    ivec3 last = ivec3(uParentGrid - 1);
+    bool stale = any(lessThan(w, ivec3(uValidLoX, uValidLoY, uValidLoZ))) || any(greaterThanEqual(w, ivec3(uValidHiX, uValidHiY, uValidHiZ)))
+        || (uParentGrid > 0 && (clamp(b, parentBase, parentBase + last) != clamp(b, validParent, validParent + last)
+        || clamp(b + 1, parentBase, parentBase + last) != clamp(b + 1, validParent, validParent + last)));
+
+    // A stale one is traced in its slice (a diagonal one : a slab of new cells spreads evenly). The others look again every uPeriod frames, while something moves ; whole work groups take their
+    // turn together then : with one busy thread in each group, the GPU would pay for nearly all of them.
+    if (!uReset && (stale ? (slot.x + slot.y + slot.z) % uSlices != uSlice : (int(gl_WorkGroupID.x) + uFrame) % uPeriod != 0))
+        return;
+
     int bits = 0;
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 8 && uParentGrid > 0; i++)     // the far field has no upper probes
     {
         ivec3 o = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
         ivec3 wp = clamp(b + o, parentBase, parentBase + ivec3(uParentGrid - 1));

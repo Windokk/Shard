@@ -1,0 +1,158 @@
+{
+    "name": "Player",
+    "children": [
+        {
+            "name": "PlayerBody",
+            "children": [
+                {
+                    "name": "Dir",
+                    "components": [
+                        {
+                            "type": "transform",
+                            "active": true,
+                            "position": {
+                                "x": 0.0,
+                                "y": 0.43543267250061035,
+                                "z": -0.5619999766349792
+                            },
+                            "rotation": {
+                                "x": 0.0,
+                                "y": -0.0,
+                                "z": 0.0
+                            },
+                            "scale": {
+                                "x": 0.2695406675338745,
+                                "y": 0.27000001072883606,
+                                "z": 1.0
+                            }
+                        },
+                        {
+                            "type": "model",
+                            "active": true,
+                            "mesh": "models/cube.fbx",
+                            "materials": [
+                                "materials/white.mat"
+                            ],
+                            "staticLighting": true,
+                            "lightmapResolution": 0
+                        }
+                    ]
+                }
+            ],
+            "components": [
+                {
+                    "type": "transform",
+                    "active": true,
+                    "position": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.4901161193847656e-08
+                    },
+                    "rotation": {
+                        "x": 0.0,
+                        "y": -0.0,
+                        "z": 0.0
+                    },
+                    "scale": {
+                        "x": 1.0000001192092896,
+                        "y": 1.0,
+                        "z": 1.0000001192092896
+                    }
+                },
+                {
+                    "type": "model",
+                    "active": true,
+                    "mesh": "models/capsule.fbx",
+                    "materials": [
+                        "materials/bullet.mat"
+                    ],
+                    "staticLighting": true,
+                    "lightmapResolution": 0
+                }
+            ]
+        }
+    ],
+    "components": [
+        {
+            "type": "transform",
+            "active": true,
+            "position": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "rotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "scale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            }
+        },
+        {
+            "type": "physics_body",
+            "active": true,
+            "motionType": "Dynamic",
+            "overrideMass": false,
+            "mass": 12.399999618530273,
+            "linearDamping": 0.05000000074505806,
+            "angularDamping": 0.05000000074505806,
+            "gravityFactor": 1.0,
+            "gravityMode": "Fields",
+            "customGravity": {
+                "x": 0.0,
+                "y": -9.8100004196167,
+                "z": 0.0
+            },
+            "friction": 0.20000000298023224,
+            "collisionProfile": "",
+            "collisionMode": "Inherit",
+            "collisionDefault": "Inherit",
+            "collisionIgnore": "",
+            "restitution": 0.0,
+            "shapes": [
+                {
+                    "shape": "capsule",
+                    "params": {
+                        "radius": 0.5,
+                        "halfHeight": 0.5
+                    },
+                    "offset": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                    },
+                    "rotation": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0,
+                        "w": 1.0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "game.CharacterController",
+            "active": true,
+            "horizontalSpeed": 20.0,
+            "maxJumpHeight": 1.5,
+            "jumpSpeed": 8.0,
+            "body": "Player/PlayerBody",
+            "turnSpeed": 10.0,
+            "groundSnap": 0.5,
+            "maxSlope": 50.0,
+            "mouseSensitivity": 0.10000000149011612,
+            "camera": "Camera",
+            "eyeOffset": {
+                "x": 0.0,
+                "y": 2.0,
+                "z": 0.0
+            },
+            "cameraDistance": 5.0,
+            "cameraWallMargin": 1.0
+        }
+    ]
+}

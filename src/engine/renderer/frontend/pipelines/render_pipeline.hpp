@@ -17,6 +17,17 @@ namespace Shard::Engine::Rendering {
 
     class Renderer;
 
+    // What a pipeline that rebuilds the picture from jittered frames is handed, once the scene is drawn
+    struct UpscaleContext
+    {
+        uint32_t color = 0;                 // linear HDR, scene size
+        uint32_t velocity = 0;              // scene size, uv(current) - uv(previous), without the jitter
+        glm::ivec2 sceneSize = glm::ivec2(0);
+        glm::ivec2 displaySize = glm::ivec2(0);
+        glm::vec2 jitter = glm::vec2(0.0f); // of the frame : how far the picture moved, in scene pixels (rows as they are stored)
+        bool historyValid = false;          // false on the first frame and after a camera or size change
+    };
+
     class RenderPipeline
     {
         public:
@@ -44,6 +55,30 @@ namespace Shard::Engine::Rendering {
             virtual void AdjustDependencies(std::unordered_map<std::string, std::vector<std::string>>& dependencies) const { (void)dependencies; }
 
             virtual bool SupportsView(const DebugViewState& view) const { (void)view; return true; }
+
+            // The pipeline to use instead when this GPU or backend cannot run this one, or nullptr
+            virtual const char* Fallback(const Renderer& renderer) const { (void)renderer; return nullptr; }
+
+            // True : the pipeline computes the lighting itself (path tracing), so nothing needs the probes traced
+            virtual bool ReplacesLighting() const { return false; }
+
+            // True : the pipeline has no use for this pass of the renderer's (shadow maps, screen space effects) this frame, which is not run
+            virtual bool Skips(const std::string& pass) const { (void)pass; return false; }
+
+            // The fraction of the display's size, on each axis, the scene is drawn at. Under 1 it is brought to the display's size before the post effects.
+            virtual float RenderScale() const { return 1.0f; }
+
+            // Above 0, the pipeline rebuilds the picture itself (Upscale) from a camera jittered over that many positions within a pixel, and TAA stays out
+            virtual uint32_t JitterPhases() const { return 0; }
+
+            // The rebuilt picture, linear HDR at the display's size. 0 : none this frame, the renderer enlarges the scene by itself.
+            virtual uint32_t Upscale(Renderer& renderer, const UpscaleContext& context) { (void)renderer; (void)context; return 0; }
+
+            // In words, for the console ; empty : nothing to say
+            virtual std::string Report() const { return {}; }
+
+            // True : the velocity map is wanted even without jitter or a feature asking for it
+            virtual bool NeedsVelocity() const { return false; }
     };
 
     struct RenderPipelineInfo

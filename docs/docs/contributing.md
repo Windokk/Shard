@@ -5,7 +5,7 @@
 `sdk/include/shard/*.h` is the C ABI : plugins built by other people, with other compilers, against an older revision, call these structs and tables. Changes there are reviewed for compatibility first :
 
 * only additions inside a major revision : a function at the end of a table, a field at the end of a struct, a new interface. Never reorder, resize or remove ;
-* every addition raises `SHARD_ABI_MINOR`, the interface's minor in `query_interface` and `sdk/VERSION`, and goes into the table of revisions of `sdk/README.md` ;
+* every addition raises `SHARD_ABI_MINOR`, the interface's minor in `query_interface` and `sdk/VERSION`, and goes into the table of minimum revisions of `sdk/README.md` ;
 * `tests/plugins/abi_layout_tests.cpp` is updated in the same change, deliberately : when it fails, a layout moved ;
 * `tests/plugin_fixtures/abi_1_0` is never edited : the plugin built against it has to keep loading.
 

@@ -127,7 +127,7 @@ timescale 0.25     # between 0 and 100
 !!! note
     The scale changes the *number* of fixed steps, not their length : physics stays stable in slow motion. It does not scale `GetDeltaTime()`, so variable-step code (`OnTick`) keeps running in real time. A script that should follow the scale multiplies by `GetTimeSpeed()` itself.
 
-## Waiting
+## Waiting by hand
 
 Script callbacks run on the main thread, inside the frame. **Never block in one** (`std::this_thread::sleep_for`, `PreciseSleep`, `future.wait()`) : the whole game, the renderer included, stops until it returns. "Waiting" in a script means *remembering that something is pending and checking again next tick*.
 
@@ -166,7 +166,7 @@ void Loader::OnTick()
 }
 ```
 
-When a script has several steps in sequence (wait, then do A, wait, then do B), write them as an `enum class` state plus a timer. There are no coroutines : a callback always returns.
+When a script has several steps in sequence (wait, then do A, wait, then do B), write them as a coroutine of the scheduler ([above](#delays-timers-and-coroutines)) or as an `enum class` state plus a timer. A callback always returns : a coroutine is a step function the scheduler calls again later.
 
 ### Wait for a point in the frame
 

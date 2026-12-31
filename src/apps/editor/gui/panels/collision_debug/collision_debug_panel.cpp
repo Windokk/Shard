@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include "apps/editor/gui/ui_scale.hpp"
 
 using namespace Shard::Engine;
 namespace EngineCore = Shard::Engine::Core;
@@ -189,13 +190,13 @@ namespace Shard::Editor::GUI{
         const float height = ImGui::GetFontSize() * 3.2f;
         const float width = ImGui::GetContentRegionAvail().x;
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(start, ImVec2(start.x + width, start.y + height), ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, 0.16f)), 6.0f);
-        draw->AddRectFilled(start, ImVec2(start.x + 4.0f, start.y + height), ImGui::ColorConvertFloat4ToU32(color), 6.0f, ImDrawFlags_RoundCornersLeft);
-        ImGui::SetCursorScreenPos(ImVec2(start.x + 16.0f, start.y + ImGui::GetFontSize() * 0.45f));
+        draw->AddRectFilled(start, ImVec2(start.x + width, start.y + height), ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, 0.16f)), Px(6.0f));
+        draw->AddRectFilled(start, ImVec2(start.x + Px(4.0f), start.y + height), ImGui::ColorConvertFloat4ToU32(color), Px(6.0f), ImDrawFlags_RoundCornersLeft);
+        ImGui::SetCursorScreenPos(ImVec2(start.x + Px(16.0f), start.y + ImGui::GetFontSize() * 0.45f));
         ImGui::PushStyleColor(ImGuiCol_Text, color);
         ImGui::Text("%s  %s", ResponseIcon(why.response), Collision::ToString(why.response));
         ImGui::PopStyleColor();
-        ImGui::SetCursorScreenPos(ImVec2(start.x + 16.0f, start.y + ImGui::GetFontSize() * 1.7f));
+        ImGui::SetCursorScreenPos(ImVec2(start.x + Px(16.0f), start.y + ImGui::GetFontSize() * 1.7f));
         ImGui::TextDisabled("%s", why.groupIgnored ? "This pair is ignored with IgnoreCollisionWith." : ResponseMeaning(why.response));
         ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + height + ImGui::GetStyle().ItemSpacing.y * 2.0f));
 

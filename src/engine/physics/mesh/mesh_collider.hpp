@@ -92,7 +92,7 @@ namespace Shard::Engine::Physics
 
     namespace CookedCollision
     {
-        constexpr uint32_t kVersion = 1;
+        constexpr uint32_t kVersion = 2;
 
         struct File
         {

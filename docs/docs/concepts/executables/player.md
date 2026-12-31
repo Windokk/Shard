@@ -27,7 +27,7 @@ ShardGame --game plugins/game/bin/linux-x86_64/libGameModule.so --project exampl
 | `--width <n>` `--height <n>` | window size |
 | `--fullscreen` | starts fullscreen |
 | `--vsync <0\|1>` | vertical sync |
-| `--api <opengl\|vulkan\|dx11\|dx12>` | graphics API |
+| `--api <opengl\|vulkan>` | graphics API |
 | `--gravity <x> <y> <z>` | overrides the world's gravity |
 | `--debug <log\|info\|warning\|error\|fatal>` | lowest log level printed (default `log`) |
 | `--view-mode <mode>` | debug view of the scene, as in the editor's viewport : `lit`, `unlit`, `wireframe`, `shaded-wireframe`, `normals`, `depth`, `uvs`, `gi`, `ssao`, `lightmap-uvs`, `shadow-cascades` |

@@ -124,5 +124,9 @@ namespace Shard::Engine::Rendering {
             virtual const std::shared_ptr<LightCullingManager> GetLightCullingManager() = 0;
             virtual ImmediateRenderer* GetImmediateRenderer() = 0;
             virtual ThumbnailService* GetThumbnailService() = 0;
+
+            // What the scene is drawn into : the display's size, or less when the pipeline enlarges its picture itself (RenderPipeline::RenderScale).
+            // New methods go here : native plugins call the ones above by their place in this list.
+            virtual std::shared_ptr<Framebuffer> GetSceneFramebuffer() const { return GetViewportFramebuffer(); }
     };
 }

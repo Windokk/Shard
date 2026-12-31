@@ -43,6 +43,7 @@ namespace Shard::Engine::Rendering {
                 case BindingKind::UniformBuffer:    return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
                 case BindingKind::StorageBuffer:    return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 case BindingKind::StorageImage:     return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                case BindingKind::AccelerationStructure: return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
                 default:                            return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             }
         }

@@ -126,16 +126,15 @@ namespace Shard::Engine::Rendering {
     // Use everywhere a commandID is built. Do not pack or truncate the values by hand.
     inline uint64_t MakeCommandID(uint64_t meshAssetID, uint64_t componentID, uint64_t submeshID)
     {
-        auto hashCombine = [](uint64_t seed, uint64_t v) {
-            seed ^= v + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
-            return seed;
+        // Each value goes through the whole of splitmix64 before the next one comes in : mesh assets and components are numbered one after
+        // the other, and with a lighter mix one difference made up for the other, two draws then having one id
+        auto mix = [](uint64_t x) {
+            x += 0x9e3779b97f4a7c15ULL;
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+            return x ^ (x >> 31);
         };
-
-        uint64_t h = 1469598103934665603ULL;
-        h = hashCombine(h, meshAssetID);
-        h = hashCombine(h, componentID);
-        h = hashCombine(h, submeshID);
-        return h;
+        return mix(mix(mix(meshAssetID) ^ componentID) ^ submeshID);
     }
 
     // A node of the model's hierarchy (bones and what they hang from). The local rest transform is in meters, so that a pose built

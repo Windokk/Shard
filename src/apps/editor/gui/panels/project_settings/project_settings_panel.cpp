@@ -17,6 +17,8 @@
 #include "apps/editor/gui/popups.hpp"
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/panels/asset_browser/asset_operations.hpp"
+#include "apps/editor/gui/panels/path_tracing.hpp"
+#include "engine/renderer/rhi/renderer_api.hpp"
 
 #include "imgui/imgui.h"
 
@@ -30,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include "apps/editor/gui/ui_scale.hpp"
 
 using namespace Shard::Engine;
 using Shard::Engine::Core::GetEngine;
@@ -215,7 +218,10 @@ namespace Shard::Editor::GUI{
         auto project = GetEngine().GetCurrentProject();
         const bool dirty = IsDirty();
 
-        ImGui::SetNextWindowSize(ImVec2(820, 500), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Px(820, 500), ImGuiCond_FirstUseEver);
+        if (m_Focus)
+            ImGui::SetNextWindowFocus();
+        m_Focus = false;
         const bool wasOpen = *open;
         const bool visible = ImGui::Begin(dirty ? "Project Settings *###ProjectSettings" : "Project Settings###ProjectSettings", open);
 
@@ -617,6 +623,9 @@ namespace Shard::Editor::GUI{
             }
         }
 
+        if (PathTracing::IsPathTraced(renderer->GetRenderPipelineName()))
+            DrawPathTracingSettings();
+
         ImGui::BeginDisabled(activeQuality.presetActive);
 
         m_View.Section("Culling");
@@ -838,6 +847,104 @@ namespace Shard::Editor::GUI{
         }
     }
 
+    void ProjectSettingsPanel::DrawPathTracingSettings()
+    {
+        namespace Detail = Shard::Engine::Core::Detail;
+        Rendering::Renderer* renderer = GetEngine().GetRenderer();
+        CVarRegistry& registry = CVarRegistry::Global();
+
+        // In project.cfg only what differs from the default. What the console set would hide the choice made here.
+        auto write = [&](CVarBase* cvar, const std::string& value) {
+            const std::string name = cvar->Name();
+            registry.ClearLayerValue(ConfigLayer::Runtime, name);
+            std::string error;
+            if (value == cvar->DefaultString())
+                registry.ClearLayerValue(ConfigLayer::Project, name);
+            else if (!registry.SetLayerValue(ConfigLayer::Project, name, value, &error))
+                Notifications::Error("%s", error.c_str());
+            m_CVarsDirty = true;
+        };
+
+        auto boolRow = [&](const char* label, const char* name, const char* tooltip) {
+            CVarBase* cvar = registry.Find(name);
+            bool value = false, initial = false;
+            if (!cvar || !Detail::CVarTraits<bool>::Parse(cvar->ToString(), value) || !Detail::CVarTraits<bool>::Parse(cvar->DefaultString(), initial))
+                return;
+            if (m_View.Checkbox(label, tooltip, value, initial))
+                write(cvar, Detail::CVarTraits<bool>::Format(value));
+        };
+        auto intRow = [&](const char* label, const char* name, const char* tooltip, int min, int max) {
+            CVarBase* cvar = registry.Find(name);
+            int value = 0, initial = 0;
+            if (!cvar || !Detail::CVarTraits<int>::Parse(cvar->ToString(), value) || !Detail::CVarTraits<int>::Parse(cvar->DefaultString(), initial))
+                return;
+            if (m_View.DragInt(label, tooltip, value, initial, 0.1f, min, max))
+                write(cvar, Detail::CVarTraits<int>::Format(std::clamp(value, min, max)));
+        };
+        auto floatRow = [&](const char* label, const char* name, const char* tooltip, float speed, float min, float max, const char* format) {
+            CVarBase* cvar = registry.Find(name);
+            float value = 0.0f, initial = 0.0f;
+            if (!cvar || !Detail::CVarTraits<float>::Parse(cvar->ToString(), value) || !Detail::CVarTraits<float>::Parse(cvar->DefaultString(), initial))
+                return;
+            if (m_View.DragFloat(label, tooltip, value, initial, speed, min, max, format))
+                write(cvar, Detail::CVarTraits<float>::Format(std::clamp(value, min, max)));
+        };
+
+        m_View.Section("Path Tracing");
+
+        if (!renderer->GetRendererAPI()->SupportsRayQuery() && m_View.BeginBlock("path tracing ray tracing support"))
+            ImGui::TextColored(kWarningColor, "This GPU has no hardware ray tracing : the path-traced pipeline draws as deferred does.");
+
+        bool upscaled = false;
+        if (CVarBase* dlss = registry.Find("pt.dlss"))
+        {
+            static const char* const labels[] = { "Off", "DLAA (full resolution)", "Quality", "Balanced", "Performance", "Ultra performance" };
+            static const char* const values[] = { "off", "dlaa", "quality", "balanced", "performance", "ultra" };
+            auto indexOf = [](const std::string& text) {
+                for (int i = 0; i < 6; i++)
+                    if (text == values[i])
+                        return i;
+                return 0;
+            };
+            const bool available = renderer->GetRendererAPI()->SupportsRayReconstruction();
+            int index = available ? indexOf(dlss->ToString()) : 0;
+            upscaled = index > 0;
+            ImGui::BeginDisabled(!available);
+            if (m_View.Combo("DLSS Ray Reconstruction", available ? "Denoises the picture, and rebuilds it from fewer pixels in every mode but DLAA."
+                                 : "Needs a build made with SHARD_DLSS and a GPU that has it.", index, indexOf(dlss->DefaultString()), labels, 6))
+                write(dlss, values[index]);
+            ImGui::EndDisabled();
+        }
+
+        ImGui::BeginDisabled(upscaled);
+        floatRow("Render Scale", "pt.render_scale", "The fraction of the display's size, on each axis, the scene is traced at, then enlarged. DLSS picks its own.",
+                 0.01f, 0.25f, 1.0f, "%.2f");
+        boolRow("Accumulate While Still", "pt.accumulate", "Averages the frames while the camera and the scene do not move : the picture converges. DLSS does its own.");
+        ImGui::EndDisabled();
+
+        intRow("Samples per Pixel", "pt.samples", "Paths traced for each pixel every frame. Less noise, for about as many times the cost.", 1, 16);
+        intRow("Bounces", "pt.bounces", "The surfaces a path goes over at most, the one seen included. 1 : direct light only.", 1, 32);
+        floatRow("Indirect Light Intensity", "pt.indirect_intensity", "Multiplies the light bounced between surfaces. 1 : physically correct.",
+                 0.01f, 0.0f, 16.0f, "%.2f");
+        floatRow("Firefly Clamp", "pt.firefly_clamp", "Caps the brightness of one frame's sample, so that a lucky path leaves no white speck. Darkens very bright reflections. 0 : never.",
+                 0.5f, 0.0f, 1000.0f, "%.1f");
+
+        if (!registry.Find("pt.restir_di"))
+        {
+            if (m_View.BeginBlock("path tracing restir rtxdi"))
+                ImGui::TextDisabled("ReSTIR : this build was made without RTXDI (SHARD_RTXDI).");
+            return;
+        }
+
+        boolRow("ReSTIR DI", "pt.restir_di", "Reuses over time and between pixels the lights that matter : much less noise in scenes with many lights.");
+        boolRow("ReSTIR GI", "pt.restir_gi", "Reuses the points the diffuse rays landed on : less noise in the bounced light.");
+        boolRow("ReSTIR Visibility Rays", "pt.restir_rays", "Checks with rays that reused samples are not hidden. Off : a little faster, shadows come out a few percent dark.");
+        intRow("Light Candidates", "pt.restir_candidates", "Lights, and emissive triangles, each pixel tries every frame before keeping one.", 1, 32);
+        intRow("Spatial Samples", "pt.restir_spatial_samples", "Neighbours each pixel takes samples from. 0 : none.", 0, 8);
+        floatRow("Spatial Radius", "pt.restir_radius", "How far those neighbours are taken, in pixels.", 0.5f, 1.0f, 128.0f, "%.0f px");
+        intRow("History Length", "pt.restir_history", "Frames a sample is reused over at most. Longer : less noise, moving lights and objects are followed later.", 1, 60);
+    }
+
     bool ProjectSettingsPanel::DrawCascadeEditor(Projects::ShadowSettings& shadows, const Projects::ShadowSettings& defaults)
     {
         bool changed = false;
@@ -864,7 +971,7 @@ namespace Shard::Editor::GUI{
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const float width = std::max(ImGui::GetContentRegionAvail().x, 60.0f);
         const float height = ImGui::GetFrameHeight() * 1.5f;
-        const float handleHalfWidth = 5.0f;
+        const float handleHalfWidth = Px(5.0f);
 
         auto boundary = [&](int i) { return i <= 0 ? 0.0f : (i >= count ? 1.0f : shadows.cascadeSplits[i - 1]); };
         auto toColor = [](const glm::vec3& c, float alpha = 1.0f) {
@@ -888,7 +995,7 @@ namespace Shard::Editor::GUI{
             char label[16];
             std::snprintf(label, sizeof(label), "%d", c + 1);
             const ImVec2 textSize = ImGui::CalcTextSize(label);
-            if (x1 - x0 > textSize.x + 4.0f)
+            if (x1 - x0 > textSize.x + Px(4.0f))
             {
                 const glm::vec3& color = shadows.cascadeColors[c];
                 const float luma = 0.299f * color.r + 0.587f * color.g + 0.114f * color.b;
@@ -936,8 +1043,8 @@ namespace Shard::Editor::GUI{
             }
 
             const ImU32 handleColor = (hovered || active) ? IM_COL32(255, 220, 120, 255) : IM_COL32(255, 255, 255, 255);
-            draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height), IM_COL32(0, 0, 0, 255), 4.0f);
-            draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height), handleColor, 2.0f);
+            draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height), IM_COL32(0, 0, 0, 255), Px(4.0f));
+            draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height), handleColor, Px(2.0f));
             draw->AddTriangleFilled(ImVec2(x - handleHalfWidth, origin.y + height), ImVec2(x + handleHalfWidth, origin.y + height),
                                     ImVec2(x, origin.y + height - handleHalfWidth * 1.6f), handleColor);
         }

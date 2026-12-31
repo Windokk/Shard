@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <unordered_set>
 #include <cmath>
 #include <fstream>
@@ -26,6 +27,7 @@
 
 #include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/notifications.hpp"
+#include "apps/editor/gui/panels/path_tracing.hpp"
 #include "apps/editor/gui/popups.hpp"
 #include "apps/editor/gui/loading_widgets.hpp"
 #include "apps/editor/gui/themes.hpp"
@@ -45,8 +47,16 @@
 #include "engine/renderer/components/model_component.hpp"
 #include "engine/world/engine.hpp"
 #include "engine/world/world.hpp"
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::Core{
+
+    // The scale ImGui applies to the fonts on the window's display (1.0 on macOS, where the framebuffer scale does it)
+    static float DisplayScale(SDL_Window* window)
+    {
+        const float scale = window ? SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(window)) : 0.0f;
+        return scale > 0.0f ? scale : 1.0f;
+    }
 
     void SetupImGuiStyle()
     {
@@ -707,32 +717,32 @@ namespace Shard::Editor::Core{
 
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.09f, 0.10f, 0.11f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.34f, 0.38f, 1.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(32.0f, 26.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, GUI::Px(32.0f, 26.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, GUI::Px(12.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, GUI::Px(1.5f));
 
         if(ImGui::Begin("##LoadingWorldOverlay", nullptr, flags))
         {
             const ImU32 accent = IM_COL32(84, 125, 153, 255);
-            constexpr float barWidth = 280.0f;
-            constexpr float spinnerRadius = 14.0f;
+            const float barWidth = GUI::Px(280.0f);
+            const float spinnerRadius = GUI::Px(14.0f);
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
 
             ImVec2 spinnerTopLeft = ImGui::GetCursorScreenPos();
             ImVec2 spinnerCentre(spinnerTopLeft.x + barWidth * 0.5f, spinnerTopLeft.y + spinnerRadius);
-            GUI::LoadingWidgets::SpinnerFadePulsar(drawList, spinnerCentre, spinnerRadius, accent, 1.8f, 2);
-            ImGui::Dummy(ImVec2(barWidth, spinnerRadius * 2.0f + 14.0f));
+            GUI::LoadingWidgets::SpinnerFadePulsar(drawList, spinnerCentre, spinnerRadius, accent, GUI::Px(1.8f), 2);
+            ImGui::Dummy(ImVec2(barWidth, spinnerRadius * 2.0f + GUI::Px(14.0f)));
 
             const char* label = "Loading World...";
             float labelWidth = ImGui::CalcTextSize(label).x;
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (barWidth - labelWidth) * 0.5f);
             ImGui::TextUnformatted(label);
 
-            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            ImGui::Dummy(GUI::Px(0.0f, 8.0f));
 
             ImVec2 barPos = ImGui::GetCursorScreenPos();
-            ImVec2 barSize(barWidth, 14.0f);
+            ImVec2 barSize(barWidth, GUI::Px(14.0f));
             GUI::LoadingWidgets::DrawProgressBar(drawList, barPos, barSize, progress,
                 IM_COL32(20, 21, 23, 255), accent, IM_COL32(60, 68, 76, 255));
             ImGui::Dummy(barSize);
@@ -840,6 +850,7 @@ namespace Shard::Editor::Core{
             outlineMaskPass->target = fbOutlineMask;
             outlineMaskPass->overridePipeline = true;
             outlineMaskPass->jitterCamera = false;
+            outlineMaskPass->displaySized = true;
 
             renderer->AddRenderPass(outlineMaskPass, "EditorOutlineMaskPass", {});
 
@@ -881,6 +892,7 @@ namespace Shard::Editor::Core{
             jfaInitPass->clearColor = true;
             jfaInitPass->customPipeline = jfaInitPipeline;
             jfaInitPass->target = fbJFA_A;
+            jfaInitPass->displaySized = true;
             jfaInitPass->overridePipeline = true;
             jfaInitPass->customSamplers["maskTex"] = fbOutlineMask->GetColorAttachment();
             renderer->AddRenderPass(jfaInitPass, "EditorJFAInitPass", {"EditorOutlineMaskPass"});
@@ -915,6 +927,7 @@ namespace Shard::Editor::Core{
                 stepPass->clearColor = true;
                 stepPass->customPipeline = jfaStepPipeline;
                 stepPass->target = jfaWrite;
+                stepPass->displaySized = true;
                 stepPass->overridePipeline = true;
                 stepPass->customUniforms["stepSize"] = steps[i];
                 stepPass->customUniforms["texelSize"] = jfaTexelSize;
@@ -1046,6 +1059,11 @@ namespace Shard::Editor::Core{
                 renderer->GetRenderPass("EditorOutlinePass")->customUniforms["outlineColor"] = outlineColor;
                 renderer->GetRenderPass("EditorOutlinePass")->customUniforms["outlineThickness"] = outlineThickness;
 
+                // Follows the viewport, which the targets of the jump flood are resized with
+                const glm::vec2 jfaTexel = 1.0f / glm::vec2(glm::max(renderer->GetViewportSize(), glm::ivec2(1)));
+                for (int i = 0; i < 5; i++)
+                    renderer->GetRenderPass("EditorJFAStepPass" + std::to_string(i))->customUniforms["texelSize"] = jfaTexel;
+
                 const char* gridPassNames[3] = {"EditorGridPassX", "EditorGridPassY", "EditorGridPassZ"};
                 for (int axis = 0; axis < 3; axis++)
                 {
@@ -1127,6 +1145,12 @@ namespace Shard::Editor::Core{
                 worldTree->Draw();
             if(panelVisibility.worldSettings)
                 worldSettingsPanel->Draw();
+            if(GUI::PathTracing::SettingsRequested())
+            {
+                GUI::PathTracing::SettingsRequested() = false;
+                panelVisibility.projectSettings = true;
+                projectSettingsPanel->ShowRendering();
+            }
             if(panelVisibility.projectSettings)
                 projectSettingsPanel->Draw(&panelVisibility.projectSettings);
             if(panelVisibility.editorPreferences)
@@ -1179,6 +1203,14 @@ namespace Shard::Editor::Core{
 
         SHARD_PROFILE_SCOPE(Engine::Debugging::ProfileCategory::Waiting);
         Rendering::OnGraphicsThread([drawData] {
+            // Without a render thread this is the main thread's time, already inside the sample above
+            std::optional<Engine::Debugging::ScopedProfileSample> rendering;
+            std::optional<Engine::Debugging::ScopedRenderSubSample> ui;
+            if(Rendering::RenderThread::Get().IsRunning())
+            {
+                rendering.emplace(Engine::Debugging::ProfileCategory::Rendering);
+                ui.emplace(Engine::Debugging::RenderSubSample::EditorUI);
+            }
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplOpenGL3_RenderDrawData(drawData);
         });
@@ -1300,10 +1332,8 @@ namespace Shard::Editor::Core{
         ImGuiStyle& style = ImGui::GetStyle();
 
         const float fontSizeBase = style.FontSizeBase;
-        const float fontScaleDpi = style.FontScaleDpi;
         style = ImGuiStyle();
         style.FontSizeBase = fontSizeBase;
-        style.FontScaleDpi = fontScaleDpi;
 
         SetupImGuiStyle();
         switch(preferences.appearance.theme)
@@ -1318,15 +1348,20 @@ namespace Shard::Editor::Core{
 
         const PreferenceRange scaleRange = PREFERENCE_RANGE(AppearancePreferences, uiScale);
         const float scale = std::clamp(preferences.appearance.uiScale, scaleRange.min, scaleRange.max);
-        style.ScaleAllSizes(scale);
+        const float displayScale = DisplayScale(GetSDLWindow());
+        // The margins have to follow the screen like the fonts do, or the text outgrows its boxes
+        style.ScaleAllSizes(scale * displayScale);
         style.FontScaleMain = scale;
+        style.FontScaleDpi = displayScale;
 
         appliedAppearance = preferences.appearance;
+        appliedDisplayScale = displayScale;
     }
 
     void EditorMainWindow::UpdatePreferences()
     {
-        if(preferences.appearance.theme != appliedAppearance.theme || preferences.appearance.uiScale != appliedAppearance.uiScale)
+        if(preferences.appearance.theme != appliedAppearance.theme || preferences.appearance.uiScale != appliedAppearance.uiScale
+            || DisplayScale(GetSDLWindow()) != appliedDisplayScale)
             ApplyAppearance();
 
         Editor::Commands::CommandStack::Get().SetMaxHistory(static_cast<size_t>(std::max(1, preferences.saving.undoHistorySize)));

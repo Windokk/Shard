@@ -17,7 +17,7 @@ A `float` has 24 bits of mantissa : 10 km from the origin the smallest step is ~
 | `World::GetFrames()` | `world/world.hpp` | Every world owns a tree. It is saved in the world file (`"frames"`). |
 | `Transform::frame` | `world/components/transform.hpp` | The frame an actor hierarchy lives in (set on the root actor). `position` stays a small float *in that frame*. |
 | Jolt in double | `CMakeLists.txt` | `SHARD_DOUBLE_PRECISION_PHYSICS` (ON) builds Jolt with `JPH_DOUBLE_PRECISION` : bodies are positioned in the root frame in double. |
-| Extract | `renderer/components/render_extractor.cpp` | Turns everything into camera-relative floats. The renderer is unchanged. |
+| Extract | `renderer/components/render_extractor.cpp` | Turns everything into camera-relative floats, so the renderer only handles small numbers. |
 
 ## Using it
 
@@ -44,12 +44,12 @@ Jolt simulates in the root frame, in double. A `PhysicsBody` is created at `Tran
 
 Frames are assumed static while their bodies are simulated (moving a frame does not move the bodies already in Jolt : teleport them with `SetPositionD`).
 
-Changing the Jolt precision changes the simulation : `tests/determinism/golden/determinism.replay` was recorded again with this change.
+The Jolt precision changes what the simulation computes : a replay is only valid for the precision it was recorded with.
 
 ## Rendering
 
 The Extract stage picks a **render origin**, a `WorldPosition` of the root frame that follows the camera. Every position, matrix and view put in the `RenderSnapshot` is a float relative to it (`FrameToRender`, `render_space.hpp` : the subtraction is done in double, on exact positions, before the narrowing). The renderer only sees small numbers and does not know any of this.
 
-* The origin moves (to a cell corner under the camera) only when the camera is farther than `render.rebase_distance` from it (default 4096 m, `0` = always exactly at the camera). In a scene that fits within that distance the origin never moves, render space *is* the root frame, and extraction gives the very same matrices as before (bit for bit).
+* The origin moves (to a cell corner under the camera) only when the camera is farther than `render.rebase_distance` from it (default 4096 m, `0` = always exactly at the camera). In a scene that fits within that distance the origin never moves and render space *is* the root frame.
 * When it moves, `RenderSnapshot::originShift` is where the previous origin is seen from the new one : something that stores a render-space position from one frame to the next (temporal history) adds it. Every proxy is flagged `changed` that frame.
-* Not yet covered : the orientation of probe volumes in a rotated frame (their boxes stay axis-aligned), and the editor's picking / gizmos, which still work in the actor's frame (identical to the render space as long as the origin has not moved).
+* Not covered : the orientation of probe volumes in a rotated frame (their boxes stay axis-aligned), and the editor's picking / gizmos, which still work in the actor's frame (identical to the render space as long as the origin has not moved).

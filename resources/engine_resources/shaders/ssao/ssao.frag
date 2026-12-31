@@ -1,11 +1,11 @@
 #version 430 core
 
-// Ground-truth ambient occlusion in R, screen-space contact shadows of the sun in G. Samplers have no layout(binding): this runs through RenderPass::overridePipeline and BindPassData assigns units to customSamplers at run time.
+// Ground-truth ambient occlusion in R, screen-space contact shadows of the sun in G, the view depth they were computed at in B (ssao_blur.frag). Samplers have no layout(binding): this runs through RenderPass::overridePipeline and BindPassData assigns units to customSamplers at run time.
 
 #include "../common/depth.glsl"
 
 in vec2 texCoords;
-out vec2 FragAO;
+out vec4 FragAO;
 
 uniform sampler2D gDepth;
 uniform sampler2D gNormal;
@@ -18,10 +18,10 @@ uniform float power;
 uniform int noiseFrame;
 uniform vec3 contactDirection;
 uniform float contactLength;
+uniform int stepCount;          // samples on each side of a slice (render.ssao_steps)
 
 const float PI = 3.141592653589793;
 const int SLICES = 3;
-const int STEPS = 8;
 const int CONTACT_STEPS = 16;
 
 vec3 ViewPos(vec2 uv, float depth)
@@ -35,7 +35,7 @@ vec3 FetchViewPos(vec2 uv, vec2 size)
     return ViewPos((vec2(pixel) + 0.5) / size, texelFetch(gDepth, pixel, 0).r);
 }
 
-float AmbientOcclusion(vec3 P, vec3 N, vec2 size, float sliceNoise, float stepNoise)
+float AmbientOcclusion(vec2 center, vec3 P, vec3 N, vec2 size, float sliceNoise, float stepNoise)
 {
     bool orthographic = projection[3][3] > 0.5;
     vec3 V = orthographic ? vec3(0.0, 0.0, 1.0) : normalize(-P);
@@ -69,11 +69,11 @@ float AmbientOcclusion(vec3 P, vec3 N, vec2 size, float sliceNoise, float stepNo
             float lowest = cos(n + s * 0.5 * PI);
             float highest = lowest;
 
-            for (int i = 0; i < STEPS; i++)
+            for (int i = 0; i < stepCount; i++)
             {
-                float t = (float(i) + stepNoise) / float(STEPS);
+                float t = (float(i) + stepNoise) / float(stepCount);
                 float distancePixels = max(t * t * radiusPixels, float(i) + 1.0);
-                vec2 uv = texCoords + s * omega * distancePixels / size;
+                vec2 uv = center + s * omega * distancePixels / size;
                 if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
                     break;
 
@@ -132,16 +132,20 @@ float ContactShadow(vec3 P, vec3 N, vec2 size, float noise)
 
 void main()
 {
-    float depth = texture(gDepth, texCoords).r;
+    // The centre of a texel of the depth : at half resolution this pixel falls between four of them, and a position made of one and the depth of another would occlude itself
+    vec2 size = vec2(textureSize(gDepth, 0));
+    ivec2 center = clamp(ivec2(texCoords * size), ivec2(0), ivec2(size) - 1);
+    vec2 uv = (vec2(center) + 0.5) / size;
+
+    float depth = texelFetch(gDepth, center, 0).r;
     if (IsEmptyDepth(depth))
     {
-        FragAO = vec2(1.0);
+        FragAO = vec4(1.0, 1.0, 65000.0, 1.0);
         return;
     }
 
-    vec2 size = vec2(textureSize(gDepth, 0));
-    vec3 P = ViewPos(texCoords, depth);
-    vec3 N = normalize(texture(gNormal, texCoords).rgb);
+    vec3 P = ViewPos(uv, depth);
+    vec3 N = normalize(texelFetch(gNormal, center, 0).rgb);
 
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     const float rotations[6] = float[](60.0, 300.0, 180.0, 240.0, 120.0, 0.0);
@@ -150,7 +154,7 @@ void main()
     sliceNoise = fract(sliceNoise + rotations[noiseFrame % 6] / 360.0);
     stepNoise = fract(stepNoise + 0.25 * float((noiseFrame / 6) % 4) + 0.125);
 
-    float ao = AmbientOcclusion(P + N * bias * 0.1, N, size, sliceNoise, stepNoise);
+    float ao = AmbientOcclusion(uv, P + N * bias * 0.1, N, size, sliceNoise, stepNoise);
 
-    FragAO = vec2(pow(ao, power), ContactShadow(P, N, size, sliceNoise));
+    FragAO = vec4(pow(ao, power), ContactShadow(P, N, size, sliceNoise), min(LinearViewDepth(depth, projection), 65000.0), 1.0);
 }

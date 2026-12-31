@@ -78,20 +78,3 @@ Keys are stored by name, so reordering the enum doesn't break old replays. Float
 To record, run `ShardGame --record run.replay`. It saves keyboard, mouse and gamepad input, plus a state check every `--check-every` frames (60 by default). The run is deterministic while recording.
 
 To play it back, use `ShardGame --replay run.replay` to watch it (keyboard input is ignored), or `ShardHeadless --replay run.replay` to check it without a window. Both give the same hashes, because the graphics backend and the window don't affect the simulation.
-
-## Regression test
-
-`tests/determinism` holds a small project (a floor, a wall, some bodies that fall and get kicked at random by `RandomKicker` scripts, and a keyboard-controlled `Character`, all of them scripts of the example game, which is written with the SDK) and a replay (`golden/determinism.replay`) that walks around with WASD for 600 frames. CTest runs it through `ShardHeadless` as `Determinism.Replay`. CI runs it on Windows and Linux on runners without a GPU, and fails if any check doesn't match:
-
-```
-[REPLAY FAILED] the run diverged from the replay after 60 frames : expected state bf7eabc5c5ff73f9, got 5e47b74a8a3edcc4 (differs : transforms)
-```
-
-If a change is meant to affect the simulation (different physics settings, a new script field...), re-record the replay and commit it:
-
-```
-ShardHeadless --game build/plugins/game/bin/windows-x86_64/libGameModule.dll --project tests/determinism/project/determinism_project.json \
-              --replay tests/determinism/golden/determinism.replay --write-replay tests/determinism/golden/determinism.replay
-```
-
-If it passes on one platform and fails on the other, something in the simulation depends on the platform: a `sin`/`cos` in the state, iteration over a hash table, uninitialized memory, a clock read. The three parts of the hash show which state to look at.

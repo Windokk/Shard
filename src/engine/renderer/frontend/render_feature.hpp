@@ -20,11 +20,14 @@ namespace Shard::Engine::Rendering {
         uint32_t inputColor = 0;
         uint32_t depth = 0;
         std::shared_ptr<Framebuffer> output;
-        uint32_t width = 0;
+        uint32_t width = 0;             // of the output : the display's
         uint32_t height = 0;
         // 0 unless velocity is on. RG16F, history is at uv - velocity. historyValid is false on the first frame and after a camera or size change.
         uint32_t velocity = 0;
         bool historyValid = false;
+        // The size of depth and velocity : under width x height when the pipeline draws the scene smaller and enlarges it. Sample them by uv.
+        uint32_t sceneWidth = 0;
+        uint32_t sceneHeight = 0;
     };
 
     struct TransparentContext

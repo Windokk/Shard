@@ -23,6 +23,7 @@
 #include "engine/renderer/features/impostor/impostor_manager.hpp"
 #include "engine/renderer/features/culling/occlusion_culling_manager.hpp"
 #include "engine/renderer/features/culling/instance_culling_manager.hpp"
+#include "engine/renderer/features/culling/instance_grouping.hpp"
 #include "engine/renderer/features/billboards/billboard_renderer.hpp"
 #include "engine/renderer/features/sprites/sprite_renderer.hpp"
 #include "engine/renderer/features/tiled_surface/tiled_surface_renderer.hpp"
@@ -44,6 +45,7 @@ namespace Shard::Engine::Rendering {
     class TransmissionManager;
     class ScreenSpaceService;
     class RCManager;
+    class RTManager;
 
     /// @todo move this in a "setting manager" system
     struct RendererSettings{
@@ -51,6 +53,15 @@ namespace Shard::Engine::Rendering {
         int viewportHeight;
         bool multisampling = true;
         RendererAPI::API api;
+    };
+
+    // What a deferred lighting program can leave out (lit.frag, SHARD_LIGHTING_FEATURES)
+    enum LightingFeature : uint32_t {
+        LightingLocalLights = 1,
+        LightingSurfaceExtras = 2,
+        LightingSceneReflections = 4,
+        LightingSoftSun = 8,
+        LightingEverything = 16     // the program with no define : a debug view is shown
     };
 
     class Renderer : public IRenderContext, public ISceneBinding{
@@ -135,7 +146,8 @@ bool GetCurrentView(RenderView& out) override;
 
             std::shared_ptr<Framebuffer> GetViewportFramebuffer() const override { return m_ViewportBuffer; }
 
-            std::shared_ptr<Framebuffer> GetSceneFramebuffer() const { return m_SceneBuffer; }
+            std::shared_ptr<Framebuffer> GetSceneFramebuffer() const override { return m_SceneBuffer; }
+            float GetTextureMipBias() const { return m_TextureMipBias; }
 
             void DrawFullscreen(const std::shared_ptr<Material>& material, const std::shared_ptr<Framebuffer>& target) override;
             std::shared_ptr<Shader> CreateShader(const std::string& vertexPath, const std::string& fragmentPath) override;
@@ -148,6 +160,8 @@ bool GetCurrentView(RenderView& out) override;
             std::shared_ptr<ComputeShader> CreateComputeShader(const std::string& path, const std::vector<std::string>& defines) override;
             std::shared_ptr<ComputeShader> CreateComputeShaderAsync(const std::string& path, const std::vector<std::string>& defines) override;
             std::shared_ptr<TiledSurface::ITiledSurface> CreateTiledSurface(const TiledSurface::TiledSurfaceDesc& desc) override { return m_TiledSurfaces.Create(desc); }
+            // Graphics thread
+            TiledSurface::TiledSurfaceRenderer& GetTiledSurfaces() { return m_TiledSurfaces; }
             bool IsMainView() const override { return m_ViewStack.empty(); }
             InstanceFrame GetInstanceFrame() override { return m_InstanceFrame; }
             bool GetCulledInstances(const DrawCommand& command, CulledInstances& out) override;
@@ -157,9 +171,16 @@ bool GetCurrentView(RenderView& out) override;
             static constexpr const char* kAutoPipeline = "auto";     // the renderer picks forward+ or deferred from what the scene holds
             std::string GetRenderPipelineName() const { std::lock_guard<std::mutex> lock(m_PipelineSelectMutex); return m_RequestedPipeline; }
             std::string GetActiveRenderPipelineName() const { std::lock_guard<std::mutex> lock(m_PipelineSelectMutex); return m_ActivePipelineName; }
+            // What the active pipeline says of itself (RenderPipeline::Report), empty : nothing
+            std::string GetPipelineReport();
+            // Graphics thread : what the features of this frame read and draw, for a pipeline that skips passes
+            bool HasTransparentFeatures() const;
+            bool NeedsSceneDepth() const { return m_SceneDepthRequested; }
 
             void AddRenderFeature(const std::shared_ptr<RenderFeature>& feature);
             SubsurfaceBlurManager* GetSubsurfaceBlur() const { return m_SubsurfaceBlur.get(); }
+            // LightingFeature bits : what the deferred lighting of this frame has to hold. On the graphics thread, the frame's draws in place.
+            uint32_t LightingFeatures();
             void RemoveRenderFeature(const std::shared_ptr<RenderFeature>& feature);
             std::vector<std::string> GetRenderFeatureNames() const;
             void OnPipelineTypeRemoved(const std::string& type);
@@ -177,8 +198,20 @@ bool GetCurrentView(RenderView& out) override;
             glm::mat4 JitterProjection(const glm::mat4& projection) const override;
             int GetNoiseFrame() const override;
 
+            // The screen-space subsurface blur runs this frame : the deferred lighting then tells it which part of the light is diffuse
+            bool BlursSubsurface();
+
             void SetOcclusionCullingEnabled(bool enabled) { m_OcclusionCullingEnabled = enabled; }
             bool IsOcclusionCullingEnabled() const { return m_OcclusionCullingEnabled; }
+
+            // See RenderingSettings::foliageDensity
+            void SetFoliageQuality(float density, float distance, float detail)
+            {
+                m_FoliageDensity = density;
+                m_FoliageDistance = distance;
+                m_FoliageDetail = detail;
+            }
+            float GetFoliageDistance() const { return m_FoliageDistance; }
             OcclusionCullingManager* GetOcclusionCulling() const { return m_OcclusionCulling.get(); }
 
             void SetShowEditorBillboards(bool show) { m_BillboardRenderer.SetShowEditorBillboards(show); }
@@ -222,15 +255,17 @@ bool GetCurrentView(RenderView& out) override;
             const std::shared_ptr<LightManager> GetLightManager() override { return m_LightManager; }
             const std::shared_ptr<ProbeManager> GetProbeManager() override { return m_ProbeManager; }
             const std::shared_ptr<LightmapManager> GetLightmapManager() override { return m_LightmapManager; }
-            // The GI model in use : what the world asks for (settings.gi.model), resolved against the registered models.
-            const GIProvider* GetGIProvider() const { return m_GIProvider.get(); }
-            GIUsage GetGIUsage() const { return m_GIProvider ? m_GIProvider->GetUsage() : GIUsage{}; }
-            const std::string& GetGIModelRequested() const { return m_GIModelRequested; }
+            // The GI model in use : what the world asks for (settings.gi.model), resolved against the registered models. Any thread.
+            GIStatus GetGIStatus() const { std::lock_guard<std::mutex> lock(m_GIStatusMutex); return m_GIStatus; }
+            // What this backend and pipeline can do : what GIProvider::Supports is asked about
+            GIRendererCaps GetGICaps() const;
+            GIUsage GetGIUsage() const { return m_GIProvider ? m_GIProvider->GetUsage() : GIUsage{}; }     // render thread
             IGIBaker* GetGIBaker(GIBakeKind kind) override { return kind == GIBakeKind::Lightmaps ? m_LightmapBaker.get() : m_ProbeBaker.get(); }
             const std::shared_ptr<SSAOManager> GetSSAOManager() override { return m_SSAOManager; }
             const std::shared_ptr<LightCullingManager> GetLightCullingManager() override { return m_LightCullingManager; }
             const std::shared_ptr<SSRManager>& GetSSRManager() const { return m_SSRManager; }
             const std::shared_ptr<RCManager>& GetRCManager() const { return m_RCManager; }
+            const std::shared_ptr<RTManager>& GetRTManager() const { return m_RTManager; }
             // The Hi-Z / colour pyramids the screen-space features share (SSR, occlusion culling).
             ScreenSpaceService* GetScreenSpaceService() const { return m_ScreenSpace.get(); }
             const std::shared_ptr<VelocityManager>& GetVelocityManager() const { return m_VelocityManager; }
@@ -261,6 +296,9 @@ bool GetCurrentView(RenderView& out) override;
             void ExecuteTransmissivePass(const std::shared_ptr<RenderPass>& pass);
             void ExecuteOcclusionCulledPass(const std::string& passName, const std::shared_ptr<RenderPass>& pass);
             OcclusionCullingManager::Target MakeOcclusionTarget(const std::shared_ptr<RenderPass>& pass) const;
+            // A material of the G-buffer pass is one `has` answers yes to
+            bool DrawsMaterial(bool (*has)(Material&));
+
 
             std::shared_ptr<RendererAPI> m_RendererAPI;
 
@@ -281,6 +319,7 @@ bool GetCurrentView(RenderView& out) override;
             bool m_AutoDeferred = false;
             uint32_t m_AutoQuietFrames = 0;
             std::string m_ActivePipelineName;
+            std::string m_RefusedPipeline;          // the last one this GPU could not run, warned about once
             void ActivatePipeline(const std::string& name);
             void ApplyPipelineForFrame();
 
@@ -320,6 +359,7 @@ bool GetCurrentView(RenderView& out) override;
             };
             ImpostorManager m_Impostors;
             std::unordered_map<uint64_t, SyncedMesh> m_SyncedMeshes;
+            InstanceGrouping m_InstanceGrouping;     // the instance batches drawn together
             uint64_t m_SyncCount = 0;
             InstanceFrame m_InstanceFrame;   // advanced once a frame, in SyncSceneDrawLists
             std::chrono::steady_clock::time_point m_InstanceClockStart = std::chrono::steady_clock::now();
@@ -356,6 +396,18 @@ bool GetCurrentView(RenderView& out) override;
             void EnsureTonemapPass();
 
             std::shared_ptr<Framebuffer> m_PostBuffers[2];
+
+            // The scene drawn under the display's size (RenderPipeline::RenderScale). Its targets follow the pipeline, the viewport and the post buffers the display.
+            glm::ivec2 SceneSizeFor(const glm::ivec2& display) const;
+            void ResizeScene(const glm::ivec2& size);
+            uint32_t BringToDisplay(uint32_t color);        // the scene's picture at the display's size, in m_DisplayBuffer
+            void CopySceneDepthToViewport();
+            std::shared_ptr<Framebuffer> m_DisplayBuffer;   // made when first needed
+            std::shared_ptr<Material> m_EnlargeMaterial, m_DepthEnlargeMaterial;
+            std::shared_ptr<RenderPass> m_DepthEnlargePass;
+            bool m_DisplayBufferUsed = false;               // the last frame went through it : what an .hdr screenshot reads
+            bool m_SceneSizeDirty = false;                  // a new pipeline : its targets may not have the size the scene already has
+            float m_TextureMipBias = 0.0f;                  // of the frame : below 0 while the picture is rebuilt from jittered frames
             std::unordered_map<Framebuffer*, std::shared_ptr<RenderPass>> m_FullscreenPasses;
             uint32_t RunPostProcess();
             bool RunTransparentFeatures(const std::shared_ptr<RenderPass>& pass);
@@ -376,15 +428,19 @@ bool GetCurrentView(RenderView& out) override;
 
             void UpdateGIModel();
             void ApplyGISettings();
+            void PublishGIStatus();
             std::unique_ptr<IGIBaker> m_LightmapBaker;
             std::unique_ptr<IGIBaker> m_ProbeBaker;
-            std::unique_ptr<GIProvider> m_GIProvider;
+            std::unique_ptr<GIProvider> m_GIProvider;      // the render thread's : the others read m_GIStatus
             std::string m_GIModelRequested;
             std::string m_GISettingsText;
+            GIStatus m_GIStatus;
+            mutable std::mutex m_GIStatusMutex;
             std::shared_ptr<SSAOManager> m_SSAOManager;
             std::shared_ptr<ScreenSpaceService> m_ScreenSpace;
             std::shared_ptr<SSRManager> m_SSRManager;
             std::shared_ptr<RCManager> m_RCManager;
+            std::shared_ptr<RTManager> m_RTManager;
             std::shared_ptr<VelocityManager> m_VelocityManager;
             std::shared_ptr<TaaManager> m_TaaManager;
             std::shared_ptr<FogManager> m_FogManager;
@@ -397,6 +453,7 @@ bool GetCurrentView(RenderView& out) override;
             TiledSurface::TiledSurfaceRenderer m_TiledSurfaces;
             std::shared_ptr<OcclusionCullingManager> m_OcclusionCulling;
             std::atomic<bool> m_OcclusionCullingEnabled{true};
+            std::atomic<float> m_FoliageDensity{1.0f}, m_FoliageDistance{1.0f}, m_FoliageDetail{1.0f};
             std::shared_ptr<InstanceCullingManager> m_InstanceCulling;
             std::string m_InstanceViewKey;      // empty outside the passes of DrawFrame, and in pushed views : no per-instance culling
             int m_OcclusionPhase = 0;

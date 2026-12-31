@@ -20,6 +20,7 @@
 #include "engine/c_abi_render_internal.hpp"
 #include "engine/core/math/large_world.hpp"
 #include "engine/plugins/abi/c_plugin.hpp"
+#include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/rhi/material/material.hpp"
 #include "engine/renderer/rhi/render_context.hpp"
 #include "engine/renderer/rhi/resources/framebuffer/framebuffer.hpp"
@@ -126,6 +127,7 @@ namespace Shard::Engine::Plugins::CAbi {
             int componentBase = 0;
             // the instances as the renderer takes them, made again when they or the mesh's bounds change
             std::shared_ptr<const InstanceSet> set;
+            float setFadeScale = 1.0f;              // of the quality preset, when the set was made
             glm::vec3 setMeshMin = glm::vec3(0), setMeshMax = glm::vec3(0);
             float heightMin = 0, heightMax = 0;     // of the field
         };
@@ -1311,7 +1313,12 @@ namespace Shard::Engine::Plugins::CAbi {
             }
 
             const glm::vec3 lo = mesh->GetBoundsMin(), hi = mesh->GetBoundsMax();
-            if (!batch.set || batch.setMeshMin != lo || batch.setMeshMax != hi) {
+            // foliage : what sways, and the ground cover the GPU makes from a field, wind or not
+            const bool foliage = batch.field || batch.windStrength > 0.f;
+            // grass (not trees, which may have colliders) is drawn as far as the quality preset lets it
+            const bool grass = foliage && batch.windMode <= 0.5f;
+            const float fadeScale = grass && Core::GetEngine().GetRenderer() ? Core::GetEngine().GetRenderer()->GetFoliageDistance() : 1.0f;
+            if (!batch.set || batch.setMeshMin != lo || batch.setMeshMax != hi || batch.setFadeScale != fadeScale) {
                 auto set = std::make_shared<InstanceSet>();
                 set->transforms.reserve(batch.instances.size());
                 set->boundsMin = glm::vec3(std::numeric_limits<float>::max());
@@ -1341,7 +1348,7 @@ namespace Shard::Engine::Plugins::CAbi {
                 set->custom = batch.custom;
                 set->shadowDistance = batch.shadowDistance;
                 set->impostor = batch.impostor;
-                if (batch.windStrength > 0.f) {
+                if (foliage) {
                     // where the batch stands in the gusts, kept in double : the wave goes on from one batch to the next (instancing.glsl)
                     const double place = std::fmod((origin.x * 0.928 + origin.z * 0.371) * 0.35, 6.283185307179586);
                     set->motion.wind = glm::vec4(batch.windStrength, lo.y, 1.f / std::max(hi.y - lo.y, 1e-4f), float(place));
@@ -1349,13 +1356,14 @@ namespace Shard::Engine::Plugins::CAbi {
                     set->boundsMin -= reach;
                     set->boundsMax += reach;
                 }
-                set->motion.fade = glm::vec4(0.f, 0.f, batch.windMode, 0.f);
+                set->motion.fade = glm::vec4(0.f, 0.f, batch.windMode, foliage ? 1.f : 0.f);
                 if (batch.fadeEnd > 0.f)
                     // smoothstep wants two different edges
-                    set->motion.fade = glm::vec4(std::min(batch.fadeStart, batch.fadeEnd * 0.999f), batch.fadeEnd, batch.windMode, 0.f);
+                    set->motion.fade = glm::vec4(std::min(batch.fadeStart, batch.fadeEnd * 0.999f) * fadeScale, batch.fadeEnd * fadeScale, batch.windMode, foliage ? 1.f : 0.f);
                 batch.set = std::move(set);
                 batch.setMeshMin = lo;
                 batch.setMeshMax = hi;
+                batch.setFadeScale = fadeScale;
             }
 
             MeshProxy proxy;

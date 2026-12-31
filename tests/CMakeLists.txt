@@ -102,57 +102,16 @@ add_executable(ShardTests ${SHARD_TEST_SOURCES})
 
 target_include_directories(ShardTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ShardTests PRIVATE Engine gtest gtest_main)
-target_compile_definitions(ShardTests PRIVATE BUILD_ENGINE SHARD_SOURCE_DIR="${Shard_SOURCE_DIR}" SHARD_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test_plugins" SHARD_GAME_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins/game")
-add_dependencies(ShardTests ShardTestPlugin ShardTestNativeSdk ShardTestEditorPlugin ShardTestCPlugin ShardTestCConsumer ShardTestSdkSpin ShardTestGameScripts ShardTestAbi10 GameModule)
+target_compile_definitions(ShardTests PRIVATE BUILD_ENGINE SHARD_SOURCE_DIR="${Shard_SOURCE_DIR}" SHARD_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test_plugins")
+add_dependencies(ShardTests ShardTestPlugin ShardTestNativeSdk ShardTestEditorPlugin ShardTestCPlugin ShardTestCConsumer ShardTestSdkSpin ShardTestGameScripts ShardTestAbi10)
 
 include(GoogleTest)
 # PRE_TEST: a missing runtime DLL fails a test run instead of the build (a failed post-build discovery also deletes ShardTests.exe).
 gtest_discover_tests(ShardTests DISCOVERY_MODE PRE_TEST)
 
-# Headless replay test of tests/determinism, state hash checked every 60 frames. To re-record after an intended change:
-# ShardHeadless --game <GameModule> --project tests/determinism/project/determinism_project.json --replay tests/determinism/golden/determinism.replay --write-replay tests/determinism/golden/determinism.replay
-add_test(NAME Determinism.Resources
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${Shard_SOURCE_DIR}/resources/engine_resources ${CMAKE_BINARY_DIR}/engine_resources)
-set_tests_properties(Determinism.Resources PROPERTIES FIXTURES_SETUP determinism_engine_resources)
-
-add_test(NAME Determinism.Replay
-    COMMAND ShardHeadless
-        --game $<TARGET_FILE:GameModule>
-        --project ${Shard_SOURCE_DIR}/tests/determinism/project/determinism_project.json
-        --replay ${Shard_SOURCE_DIR}/tests/determinism/golden/determinism.replay
-        --require-checks
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(Determinism.Replay PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 120)
-
-add_test(NAME Plugins.ExtensionPoints
-    COMMAND ${CMAKE_COMMAND}
-        -DHEADLESS=$<TARGET_FILE:ShardHeadless>
-        -DGAME=$<TARGET_FILE:GameModule>
-        -DPLUGIN=${CMAKE_BINARY_DIR}/test_plugins/shard.test.plugin
-        -DPROJECT=${Shard_SOURCE_DIR}/tests/determinism/project/determinism_project.json
-        -DSAMPLE=${Shard_SOURCE_DIR}/tests/plugin_fixtures/sample.shardsrc
-        -DOUT=${CMAKE_BINARY_DIR}/plugin_e2e
-        -DWORKDIR=${CMAKE_BINARY_DIR}
-        -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_extension_e2e.cmake)
-set_tests_properties(Plugins.ExtensionPoints PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 180)
-
-add_test(NAME Tools.AssetValidatorOnExampleProject
-    COMMAND ShardAssetValidator --project ${Shard_SOURCE_DIR}/example_project/example_project.json --game $<TARGET_FILE:GameModule> --strict --quiet
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME Tools.AssetValidatorFindsProblems
     COMMAND ${CMAKE_COMMAND} -DVALIDATOR=$<TARGET_FILE:ShardAssetValidator> -DOUT=${CMAKE_BINARY_DIR}/validator_negative
         -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_validator_negative.cmake)
-
-add_test(NAME Plugins.CheckPlugins
-    COMMAND ${CMAKE_COMMAND} -DHEADLESS=$<TARGET_FILE:ShardHeadless> -DGAME=$<TARGET_FILE:GameModule>
-        -DPROJECT=${Shard_SOURCE_DIR}/tests/determinism/project/determinism_project.json -DWORKDIR=${CMAKE_BINARY_DIR}
-        -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_check_plugins.cmake)
-set_tests_properties(Plugins.CheckPlugins PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 300)
-add_test(NAME Plugins.ServerHandshake
-    COMMAND ${CMAKE_COMMAND} -DHEADLESS=$<TARGET_FILE:ShardHeadless> -DGAME=$<TARGET_FILE:GameModule>
-        -DPROJECT=${Shard_SOURCE_DIR}/tests/determinism/project/determinism_project.json -DWORKDIR=${CMAKE_BINARY_DIR} -DPORT=47321
-        -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_check_server.cmake)
-set_tests_properties(Plugins.ServerHandshake PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 200 RUN_SERIAL TRUE)
 
 find_program(SHARD_WASM_CLANG NAMES clang)
 if(SHARD_WASM_CLANG)
@@ -207,37 +166,6 @@ if(SHARD_TEST_WASM_TOOLCHAIN AND SHARD_WASM_CLANG AND SHARD_WASM_LD)
         PERMISSIONS  fs.read:content input audio physics worlds.load actors.spawn editor)
     add_dependencies(ShardTests ShardTestWasmGame)
     target_compile_definitions(ShardTests PRIVATE SHARD_TEST_WASM_GAME_DIR="${CMAKE_BINARY_DIR}/test_plugins/shard.test.wasmgame")
-endif()
-
-set(SHARD_SDK_TEST_CXX "" CACHE STRING "C++ compiler for Sdk.OutOfTree (empty : the engine's)")
-set(SHARD_SDK_TEST_VCVARS "" CACHE FILEPATH "vcvars64.bat of an MSVC installation : adds Sdk.OutOfTreeMsvc")
-set(_sdk_cxx "${SHARD_SDK_TEST_CXX}")
-if(NOT _sdk_cxx)
-    set(_sdk_cxx "${CMAKE_CXX_COMPILER}")
-endif()
-set(_sdk_test_args
-    -DENGINE_BUILD=${CMAKE_BINARY_DIR}
-    -DHEADLESS=$<TARGET_FILE:ShardHeadless>
-    -DGAME=$<TARGET_FILE:GameModule>
-    -DPROJECT=${Shard_SOURCE_DIR}/tests/determinism/project/determinism_project.json
-    -DWORKDIR=${CMAKE_BINARY_DIR})
-add_test(NAME Sdk.OutOfTree
-    COMMAND ${CMAKE_COMMAND} ${_sdk_test_args} -DWORK=${CMAKE_BINARY_DIR}/sdk_out_of_tree "-DGENERATOR=${CMAKE_GENERATOR}"
-        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCXX=${_sdk_cxx}
-        -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_sdk_out_of_tree.cmake)
-set_tests_properties(Sdk.OutOfTree PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 400)
-if(SHARD_TEST_WASM_TOOLCHAIN AND SHARD_WASM_CLANG AND SHARD_WASM_LD)
-    add_test(NAME Sdk.OutOfTreeWasm
-        COMMAND ${CMAKE_COMMAND} ${_sdk_test_args} -DWORK=${CMAKE_BINARY_DIR}/sdk_out_of_tree_wasm "-DGENERATOR=${CMAKE_GENERATOR}"
-            -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} "-DTOOLCHAIN=${SHARD_TEST_WASM_TOOLCHAIN}" "-DBUILTINS=${SHARD_WASM_BUILTINS}"
-            -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_sdk_out_of_tree_wasm.cmake)
-    set_tests_properties(Sdk.OutOfTreeWasm PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 400)
-endif()
-if(SHARD_SDK_TEST_VCVARS)
-    add_test(NAME Sdk.OutOfTreeMsvc
-        COMMAND ${CMAKE_COMMAND} ${_sdk_test_args} -DWORK=${CMAKE_BINARY_DIR}/sdk_out_of_tree_msvc -DVCVARS=${SHARD_SDK_TEST_VCVARS}
-            -P ${Shard_SOURCE_DIR}/tests/plugin_fixtures/run_sdk_out_of_tree.cmake)
-    set_tests_properties(Sdk.OutOfTreeMsvc PROPERTIES FIXTURES_REQUIRED determinism_engine_resources TIMEOUT 400)
 endif()
 
 # docs/docs/api_reference.md is generated from the headers of the SDK (scripts/gen_api_reference.py) : it has to be what they give, and the

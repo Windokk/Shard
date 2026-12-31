@@ -1,0 +1,76 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+// The vertices of a posed skinned mesh, for the traced scene (TracedScene) : what mesh/lit.vert does with SKINNED, written to a buffer. The vertices written are
+// position, uv, normal, tangent : 11 words.
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint words[]; };
+
+// std430 twin of GPUSkinJob (traced_scene.cpp). Offsets and strides are in 32-bit words.
+struct SkinJob
+{
+    uvec2 source;
+    uvec2 target;
+    uint sourceStride;
+    uint jointsOffset;
+    uint weightsOffset;
+    uint uvOffset;
+    uint normalOffset;
+    uint tangentOffset;
+    uint boneOffset;
+    uint vertexCount;
+};
+
+layout(std430, binding = 0) readonly buffer Bones { mat4 bones[]; };
+layout(std430, binding = 1) readonly buffer Jobs { SkinJob jobs[]; };
+
+uniform int uJob;
+
+const uint NONE = 0xFFFFFFFFu;
+
+float Read(Words data, uint word) { return uintBitsToFloat(data.words[word]); }
+vec2 Read2(Words data, uint word) { return vec2(Read(data, word), Read(data, word + 1u)); }
+vec3 Read3(Words data, uint word) { return vec3(Read2(data, word), Read(data, word + 2u)); }
+vec4 Read4(Words data, uint word) { return vec4(Read3(data, word), Read(data, word + 3u)); }
+
+void Write3(Words data, uint word, vec3 value)
+{
+    data.words[word] = floatBitsToUint(value.x);
+    data.words[word + 1u] = floatBitsToUint(value.y);
+    data.words[word + 2u] = floatBitsToUint(value.z);
+}
+
+void main()
+{
+    SkinJob job = jobs[uJob];
+    uint vertex = gl_GlobalInvocationID.x;
+    if (vertex >= job.vertexCount)
+        return;
+
+    Words source = Words(job.source);
+    Words target = Words(job.target);
+    uint from = vertex * job.sourceStride;
+    uint to = vertex * 11u;
+
+    // The joints come as floats (common/skinning.glsl)
+    vec4 joints = Read4(source, from + job.jointsOffset);
+    vec4 weights = Read4(source, from + job.weightsOffset);
+    mat4 skin = weights.x * bones[job.boneOffset + uint(joints.x + 0.5)]
+              + weights.y * bones[job.boneOffset + uint(joints.y + 0.5)]
+              + weights.z * bones[job.boneOffset + uint(joints.z + 0.5)]
+              + weights.w * bones[job.boneOffset + uint(joints.w + 0.5)];
+
+    Write3(target, to, (skin * vec4(Read3(source, from), 1.0)).xyz);
+
+    vec2 uv = job.uvOffset == NONE ? vec2(0.0) : Read2(source, from + job.uvOffset);
+    target.words[to + 3u] = floatBitsToUint(uv.x);
+    target.words[to + 4u] = floatBitsToUint(uv.y);
+
+    vec3 normal = job.normalOffset == NONE ? vec3(0.0, 1.0, 0.0) : Read3(source, from + job.normalOffset);
+    vec3 tangent = job.tangentOffset == NONE ? vec3(1.0, 0.0, 0.0) : Read3(source, from + job.tangentOffset);
+    Write3(target, to + 5u, normalize(mat3(skin) * normal));
+    Write3(target, to + 8u, normalize(mat3(skin) * tangent));
+}

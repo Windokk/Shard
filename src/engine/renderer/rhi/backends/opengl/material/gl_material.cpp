@@ -72,11 +72,7 @@ namespace Shard::Engine::Rendering{
 
     void GLMaterial::SetScalarParameter(const std::string &name, const NumericValue &value)
     {
-        const auto& uniforms = m_Shader->GetActiveUniformsMap();
-
-        auto it = uniforms.find(name);
-
-        if (it == uniforms.end())
+        if (!m_Shader->HasMaterialUniform(name))
         {
             DEBUG_LOG("Tried setting scalar parameter \'",name,"\' but it does not exist in shader : ", m_Shader->GetVertexShaderName());
             return;
@@ -163,6 +159,8 @@ namespace Shard::Engine::Rendering{
         std::shared_ptr<Shader> target = shader ? shader : m_Shader;
         std::shared_ptr<GLShader> glShader = std::static_pointer_cast<GLShader>(target);
         glShader->Bind();
+        // said for every material, on or off : a program keeps the value of the one drawn before
+        target->SetBool("ignoreShadows", !m_ReceivesShadows);
 
         const auto& samplers = glShader->GetActiveSamplersMap();
 

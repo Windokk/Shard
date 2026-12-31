@@ -228,7 +228,7 @@ Loading a tag the project does not know (the plugin that declared it is not load
 
 * **Tags are labels, not state.** A tag says what something *is* or *is in* (`Enemy`, `Status.Burning`). A value that changes every frame or carries a number belongs in a component field.
 * **Not thread-safe to change.** Add and remove tags from the main thread, outside parallel systems. Reading a container from a parallel system is fine as long as nothing changes it during the phase.
-* **Tags are not collision layers.** What collides with what stays in the physics settings ; a tag on a body only says what it is when a script reads it in `OnContactAdded`.
+* **Collision rules are written on tags.** A tag declared with `"collision": true` is part of a collider's identity and decides what it collides with, see [Collision](collision.md). Other tags only say what something is, and a rule can still test them.
 * **Keep the tree shallow and general.** `Enemy.Undead.Skeleton` and `Faction.Necromancer` as two tags rather than `Enemy.Undead.Skeleton.Necromancer` : a tag answers one question.
 * **Declare tags where they belong** : the project, a plugin's manifest, or `SH_DECLARE_TAG`. The tree changes on the main thread only (a project edit, a plugin loaded or unloaded), never from a parallel system.
 

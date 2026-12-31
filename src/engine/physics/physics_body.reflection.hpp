@@ -255,7 +255,7 @@ inline FieldInfo MeshParams_concavity_info = {
     offsetof(Shard::Engine::Objects::Components::MeshParams, concavity),
     Editable,
     0.01f, 1.0f,
-    "Hulls only : how far a piece may stray from the mesh. Lower is tighter and slower to build",
+    "Hulls only : how far a piece may stray from the mesh. Lower is tighter and gives more pieces",
     nullptr,
     nullptr,
     &CopyConstruct<float>,
@@ -605,6 +605,36 @@ inline FieldInfo PhysicsBody_restitution_info = {
     &Equals<float>
 };
 
+inline FieldInfo PhysicsBody_lockPosition_info = {
+    "lockPosition",
+    TypeID::BVec3,
+    offsetof(Shard::Engine::Objects::Components::PhysicsBody, lockPosition),
+    Editable,
+    0, 0,
+    "Constraint of a dynamic body : the world axes it cannot move along",
+    nullptr,
+    nullptr,
+    &CopyConstruct<glm::bvec3>,
+    &Assign<glm::bvec3>,
+    &Destroy<glm::bvec3>,
+    &Equals<glm::bvec3>
+};
+
+inline FieldInfo PhysicsBody_lockRotation_info = {
+    "lockRotation",
+    TypeID::BVec3,
+    offsetof(Shard::Engine::Objects::Components::PhysicsBody, lockRotation),
+    Editable,
+    0, 0,
+    "Constraint of a dynamic body : the world axes it cannot rotate around",
+    nullptr,
+    nullptr,
+    &CopyConstruct<glm::bvec3>,
+    &Assign<glm::bvec3>,
+    &Destroy<glm::bvec3>,
+    &Equals<glm::bvec3>
+};
+
 inline ClassDescriptor Shard::Engine::Objects::Components::PhysicsBody::descriptor = {
     "PhysicsBody",
     {
@@ -622,6 +652,8 @@ inline ClassDescriptor Shard::Engine::Objects::Components::PhysicsBody::descript
         &PhysicsBody_collisionDefault_info,
         &PhysicsBody_collisionIgnore_info,
         &PhysicsBody_restitution_info,
+        &PhysicsBody_lockPosition_info,
+        &PhysicsBody_lockRotation_info,
     }
 };
 

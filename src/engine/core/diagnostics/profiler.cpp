@@ -35,6 +35,8 @@ namespace Shard::Engine::Debugging{
     {
         constexpr int kIterations = 20000;
 
+        m_SampleOverheadMs = 0.0f;
+        m_SubSampleInnerMs = 0.0f;
         auto start = ProfileClock::now();
         for (int i = 0; i < kIterations; i++)
         {
@@ -44,6 +46,7 @@ namespace Shard::Engine::Debugging{
         auto total = ProfileClock::now() - start;
 
         m_SampleOverheadMs = std::chrono::duration<float, std::milli>(total).count() / kIterations;
+        m_SubSampleInnerMs = m_CurrentFrame.renderSubMs[static_cast<size_t>(RenderSubSample::CameraUpdate)] / kIterations;
 
         m_CurrentFrame = FrameProfile{};
         m_RenderSubSampleCount = 0;
@@ -74,6 +77,7 @@ namespace Shard::Engine::Debugging{
         m_RenderLocal.categoryMs = {};
         m_RenderLocal.renderSubMs = {};
         m_RenderLocal.subSampleCount = 0;
+        m_RenderLocal.subSamples.depth = 0;
         m_RenderLocal.swapEnd = {};
         m_RenderLocal.frameStart = ProfileClock::now();
 
@@ -101,15 +105,32 @@ namespace Shard::Engine::Debugging{
 
     void Profiler::BeginRenderSubSample(RenderSubSample sample)
     {
-        (t_RenderSide ? m_RenderLocal.subSampleStart : m_RenderSubSampleStart)[static_cast<size_t>(sample)] = ProfileClock::now();
+        SubSampleStack& stack = t_RenderSide ? m_RenderLocal.subSamples : m_SubSampleStack;
+        const auto now = ProfileClock::now();
+        if (stack.depth > 0 && stack.depth <= SubSampleStack::kDepth)
+            stack.ms[stack.depth - 1] += std::chrono::duration<float, std::milli>(now - stack.since).count();
+        if (stack.depth < SubSampleStack::kDepth)
+        {
+            stack.samples[stack.depth] = sample;
+            stack.ms[stack.depth] = 0.0f;
+        }
+        stack.depth++;
+        stack.since = now;
     }
 
     void Profiler::EndRenderSubSample(RenderSubSample sample)
     {
+        SubSampleStack& stack = t_RenderSide ? m_RenderLocal.subSamples : m_SubSampleStack;
+        const auto now = ProfileClock::now();
+        if (stack.depth == 0)
+            return;     // the render frame began inside this sample
+        stack.depth--;
+        if (stack.depth >= SubSampleStack::kDepth)
+            return;     // too deep : counted in the deepest one kept
         const size_t index = static_cast<size_t>(sample);
-        auto elapsed = ProfileClock::now() - (t_RenderSide ? m_RenderLocal.subSampleStart : m_RenderSubSampleStart)[index];
-        float ms = std::chrono::duration<float, std::milli>(elapsed).count();
-        ms -= m_SampleOverheadMs;
+        float ms = stack.ms[stack.depth] + std::chrono::duration<float, std::milli>(now - stack.since).count();
+        stack.since = now;
+        ms -= m_SubSampleInnerMs;
         if (t_RenderSide)
         {
             m_RenderLocal.renderSubMs[index] += ms > 0.0f ? ms : 0.0f;
@@ -183,6 +204,7 @@ namespace Shard::Engine::Debugging{
                 frame.categoryMs[i] += render->categoryMs[i];
             for (size_t i = 0; i < kRenderSubSampleCount; i++)
                 frame.renderSubMs[i] += render->renderSubMs[i];
+            frame.renderThreadSubMs = render->renderSubMs;
             subSampleCount += render->subSampleCount;
 
             if (render->swapEnd != ProfileClock::time_point{})

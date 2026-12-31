@@ -24,6 +24,8 @@
 #include "engine/renderer/features/lighting/probe_manager.hpp"
 #include "engine/renderer/features/lighting/lightmap_manager.hpp"
 #include "engine/renderer/features/raytracing/raytracer.hpp"
+#include "engine/renderer/features/raytracing/traced_scene_view.hpp"
+#include "engine/renderer/rhi/render_thread.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/features/immediate/thumbnail_service.hpp"
 #include "engine/renderer/rhi/gpu_memory.hpp"
@@ -314,12 +316,11 @@ namespace Shard::Engine::Core {
             [this](const std::vector<std::string>&) {
                 if (!m_Context.renderer)
                     return CommandResult{false, "no renderer"};
-                const Rendering::GIProvider* provider = m_Context.renderer->GetGIProvider();
-                if (!provider)
+                const Rendering::GIStatus status = m_Context.renderer->GetGIStatus();
+                if (status.id.empty())
                     return CommandResult{true, "no GI model yet (no frame drawn)"};
-                const Rendering::GIUsage usage = provider->GetUsage();
-                return CommandResult{true, "asked for : " + m_Context.renderer->GetGIModelRequested() + "\nin use : " + provider->GetId() + " (" + provider->GetDisplayName() + ")\nreads : lightmaps "
-                    + (usage.lightmaps ? "yes" : "no") + ", probe volumes " + (usage.probes ? "yes" : "no")};
+                return CommandResult{true, "asked for : " + status.requested + "\nin use : " + status.id + " (" + status.displayName + ")\nreads : lightmaps "
+                    + (status.usage.lightmaps ? "yes" : "no") + ", probe volumes " + (status.usage.probes ? "yes" : "no")};
             });
 
         registry.RegisterCommand("gi.timings", "gi.timings [prefix] : the GPU time of the last frame's scopes that start with prefix (default \"RC\") ; needs render.gpu_timers on",
@@ -378,6 +379,55 @@ namespace Shard::Engine::Core {
                     m_Context.renderer->SetLightingTerms(terms);
                 }
                 return CommandResult{true, "render.lighting_terms = " + Rendering::FormatLightingTerms(m_Context.renderer->GetLightingTerms())};
+            });
+
+        // Held by the renderer while it shows : "off" and the shutdown release it
+        auto tracedView = std::make_shared<std::weak_ptr<Rendering::Raytracing::TracedSceneView>>();
+        registry.RegisterCommand("rt.scene", "rt.scene albedo|normal|instance|difference|off|status : draws the ray traced scene with primary rays in place of the picture, and counts it pixel by pixel against the G-buffer of the deferred pipeline (Vulkan with ray queries ; see docs/design/path-tracing.md)",
+            [this, tracedView](const std::vector<std::string>& args) {
+                using View = Rendering::Raytracing::TracedSceneView;
+                const char* usage = "usage: rt.scene albedo|normal|instance|difference|off|status";
+                if (!m_Context.renderer || args.size() > 1)
+                    return CommandResult{false, usage};
+
+                std::shared_ptr<View> view = tracedView->lock();
+                const std::string what = args.empty() ? "status" : args[0];
+                if (what == "off")
+                {
+                    if (view)
+                        m_Context.renderer->RemoveRenderFeature(view);
+                    return CommandResult{true, "rt.scene = off"};
+                }
+                if (what == "status")
+                {
+                    if (!view)
+                        return CommandResult{true, "rt.scene = off"};
+                    return CommandResult{true, Rendering::RenderThread::Get().InvokeResult([&] { return view->Report(); })};
+                }
+
+                View::Mode mode;
+                if (what == "albedo") mode = View::Mode::Albedo;
+                else if (what == "normal") mode = View::Mode::Normal;
+                else if (what == "instance") mode = View::Mode::Instance;
+                else if (what == "difference") mode = View::Mode::Difference;
+                else return CommandResult{false, usage};
+
+                if (!view)
+                {
+                    view = std::make_shared<View>();
+                    *tracedView = view;
+                    m_Context.renderer->AddRenderFeature(view);
+                }
+                Rendering::RenderThread::Get().InvokeResult([&] { view->SetMode(mode); return true; });
+                return CommandResult{true, "rt.scene = " + what};
+            });
+
+        registry.RegisterCommand("pt.status", "pt.status : what the path-traced pipeline traces this frame and how many frames it has averaged (cvars pt.accumulate, pt.bounces, pt.firefly_clamp)",
+            [this](const std::vector<std::string>&) {
+                if (!m_Context.renderer)
+                    return CommandResult{false, "no renderer"};
+                const std::string report = m_Context.renderer->GetPipelineReport();
+                return CommandResult{true, report.empty() ? "pt.status = not drawing (render.pipeline path-traced)" : report};
             });
 
         registry.RegisterCommand("render.capture", "render.capture [frames] : takes a RenderDoc capture of the next frame(s) (start with SHARD_RENDERDOC=1, or from RenderDoc)",

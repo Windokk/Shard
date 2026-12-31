@@ -174,8 +174,17 @@ namespace Shard::Engine::Projects{
         bool ssao = true;
         bool ssr = true;
 
+        // Cap on the quality of a dynamic GI model (radiance cascades) : 0 off, 1 low, 2 medium, 3 high, 4 no cap. A world asks, the lower of the two applies.
+        uint32_t giQuality = 4;
+
         // Cap on the anisotropic filtering (the `render.anisotropy` variable asks for up to 16 ; the smaller of the two applies)
         uint32_t maxAnisotropy = 16;
+
+        // Small swaying instance batches (grass) : the share of them drawn and how far, as shares of what their owner asks. Set by the quality presets.
+        float foliageDensity = 1.0f;
+        float foliageDistance = 1.0f;
+        // Multiplies render.foliage_lod_bias : below 1 their levels of detail switch closer
+        float foliageDetail = 1.0f;
 
         ShadowSettings shadows;
     };

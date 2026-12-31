@@ -50,7 +50,7 @@ Place these two fonts in `resources/editor_resources/fonts/` (on both platforms)
 
     Then run `build.bat` (or `build.sh`). It compiles everything from the root : submodules, the engine, the editor and the game module. `SDL3.dll` is built with the project and lands in the build folder.
 
-    Copy the `resources/engine_resources` and `resources/editor_resources` folders inside the build directory.
+    The build copies `resources/engine_resources` and `resources/editor_resources` into the build directory.
 
     To start the editor by hand on the example project, with OpenGL core as the rendering API :
 

@@ -45,6 +45,7 @@
 #include "engine/world/components/registry/component_registry.hpp"
 #include "engine/renderer/frontend/renderer.hpp"
 #include "engine/renderer/features/lighting/probe_manager.hpp"
+#include "apps/editor/gui/ui_scale.hpp"
 
 using namespace Shard::Engine::Objects;
 using namespace Shard::Engine::Objects::Components;
@@ -65,7 +66,7 @@ namespace Shard::Editor::GUI{
         ImGui::PushID(label);
 
         float lineHeight = ImGui::GetFrameHeight();
-        ImVec2 fieldSize = ImVec2(ImGui::GetContentRegionAvail().x / 4.0f - 4.0f, 0);
+        ImVec2 fieldSize = ImVec2(ImGui::GetContentRegionAvail().x / 4.0f - Px(4.0f), 0);
 
         const ImU32 colors[4] = {
             IM_COL32(220, 50, 50, 255),
@@ -82,13 +83,13 @@ namespace Shard::Editor::GUI{
 
             ImGui::GetWindowDrawList()->AddRectFilled(
                 cursorPos,
-                ImVec2(cursorPos.x + 3.0f, cursorPos.y + lineHeight),
+                ImVec2(cursorPos.x + Px(3.0f), cursorPos.y + lineHeight),
                 colors[i]
             );
 
-            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + 4.0f, cursorPos.y));
+            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + Px(4.0f), cursorPos.y));
 
-            ImGui::PushItemWidth(fieldSize.x - 4.0f);
+            ImGui::PushItemWidth(fieldSize.x - Px(4.0f));
 
             if constexpr (std::is_same_v<T, int>) {
                 changed |= ImGui::DragInt("##v", &v[i], speed, (int)min, (int)max);
@@ -123,7 +124,7 @@ namespace Shard::Editor::GUI{
         ImGui::PushID(label);
 
         float lineHeight = ImGui::GetFrameHeight();
-        ImVec2 fieldSize = ImVec2(ImGui::GetContentRegionAvail().x / 3.0f - 4.0f, 0);
+        ImVec2 fieldSize = ImVec2(ImGui::GetContentRegionAvail().x / 3.0f - Px(4.0f), 0);
 
         const ImU32 colors[3] = {
             IM_COL32(220, 50, 50, 255),
@@ -139,13 +140,13 @@ namespace Shard::Editor::GUI{
 
             ImGui::GetWindowDrawList()->AddRectFilled(
                 cursorPos,
-                ImVec2(cursorPos.x + 3.0f, cursorPos.y + lineHeight),
+                ImVec2(cursorPos.x + Px(3.0f), cursorPos.y + lineHeight),
                 colors[i]
             );
 
-            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + 4.0f, cursorPos.y));
+            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + Px(4.0f), cursorPos.y));
 
-            ImGui::PushItemWidth(fieldSize.x - 4.0f);
+            ImGui::PushItemWidth(fieldSize.x - Px(4.0f));
             
             if constexpr (std::is_same_v<T, int>) {
                 changed |= ImGui::DragInt("##v", &v[i], speed, (int)min, (int)max);
@@ -179,7 +180,7 @@ namespace Shard::Editor::GUI{
         ImGui::PushID(label);
 
         float lineHeight = ImGui::GetFrameHeight();
-        ImVec2 fieldSize = ImVec2(ImGui::GetContentRegionAvail().x / 2.0f - 4.0f, 0);
+        ImVec2 fieldSize = ImVec2(ImGui::GetContentRegionAvail().x / 2.0f - Px(4.0f), 0);
 
         const ImU32 colors[2] = {
             IM_COL32(220, 50, 50, 255),
@@ -193,12 +194,12 @@ namespace Shard::Editor::GUI{
 
             ImGui::GetWindowDrawList()->AddRectFilled(
                 cursorPos,
-                ImVec2(cursorPos.x + 3.0f, cursorPos.y + lineHeight),
+                ImVec2(cursorPos.x + Px(3.0f), cursorPos.y + lineHeight),
                 colors[i]
             );
 
-            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + 4.0f, cursorPos.y));
-            ImGui::PushItemWidth(fieldSize.x - 4.0f);
+            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + Px(4.0f), cursorPos.y));
+            ImGui::PushItemWidth(fieldSize.x - Px(4.0f));
 
             if constexpr (std::is_same_v<T, int>) {
                 changed |= ImGui::DragInt("##v", &v[i], speed, (int)min, (int)max);
@@ -250,15 +251,15 @@ namespace Shard::Editor::GUI{
             {
                 ImGui::PushID(r * C + c);
 
-                ImGui::SetCursorScreenPos(ImVec2(pos.x + 8.0f + cellWidth * c, pos.y + 4 + lineHeight * r));
+                ImGui::SetCursorScreenPos(ImVec2(pos.x + Px(8.0f) + cellWidth * c, pos.y + Px(4) + lineHeight * r));
 
                 ImGui::GetWindowDrawList()->AddRectFilled(
                     ImGui::GetCursorScreenPos(),
-                    ImVec2(ImGui::GetCursorScreenPos().x - 3.0f, ImGui::GetCursorScreenPos().y + lineHeight),
+                    ImVec2(ImGui::GetCursorScreenPos().x - Px(3.0f), ImGui::GetCursorScreenPos().y + lineHeight),
                     axisColors[r]
                 );
 
-                ImGui::PushItemWidth(cellWidth - 6.0f);
+                ImGui::PushItemWidth(cellWidth - Px(6.0f));
 
                 float v = m[c][r];
 
@@ -382,7 +383,7 @@ namespace Shard::Editor::GUI{
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
             ImGui::SetTooltip("Pick an asset (%s)", field->assetFilter);
 
-        ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 120.0f), ImVec2(FLT_MAX, 420.0f));
+        ImGui::SetNextWindowSizeConstraints(Px(280.0f, 120.0f), ImVec2(FLT_MAX, Px(420.0f)));
         if (!ImGui::BeginPopup("##StringAssetPicker"))
             return false;
 
@@ -473,7 +474,7 @@ namespace Shard::Editor::GUI{
             ImGui::CloseCurrentPopup();
         }
 
-        ImGui::BeginChild("##PickerList", ImVec2(0.0f, 260.0f));
+        ImGui::BeginChild("##PickerList", Px(0.0f, 260.0f));
         if (candidates.empty())
             ImGui::TextDisabled("No matching asset in the project");
         ImGuiListClipper clipper;
@@ -567,7 +568,7 @@ namespace Shard::Editor::GUI{
             ImGui::SetNextItemWidth(-FLT_MIN);
             changed |= ImGui::DragFloat("##Concavity", &p.concavity, 0.005f, 0.01f, 1.0f, "%.3f");
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("How far a piece may stray from the mesh. Lower fits tighter and takes longer to build");
+                ImGui::SetTooltip("How far a piece may stray from the mesh. Lower fits tighter and gives more pieces");
             row("Max Pieces");
             ImGui::SetNextItemWidth(-FLT_MIN);
             changed |= ImGui::DragInt("##MaxHulls", &p.maxHulls, 0.2f, 1, 64);
@@ -1042,16 +1043,16 @@ namespace Shard::Editor::GUI{
 
             const ImU32 colors[3] = { IM_COL32(220, 50, 50, 255), IM_COL32(50, 200, 70, 255), IM_COL32(80, 120, 255, 255) };
             const float lineHeight = ImGui::GetFrameHeight();
-            const float width = ImGui::GetContentRegionAvail().x / 3.0f - 4.0f;
+            const float width = ImGui::GetContentRegionAvail().x / 3.0f - Px(4.0f);
 
             ImGui::PushID(id);
             for (int i = 0; i < 3; i++)
             {
                 ImGui::PushID(i);
                 const ImVec2 cursor = ImGui::GetCursorScreenPos();
-                ImGui::GetWindowDrawList()->AddRectFilled(cursor, ImVec2(cursor.x + 3.0f, cursor.y + lineHeight), colors[i]);
-                ImGui::SetCursorScreenPos(ImVec2(cursor.x + 4.0f, cursor.y));
-                ImGui::SetNextItemWidth(width - 4.0f);
+                ImGui::GetWindowDrawList()->AddRectFilled(cursor, ImVec2(cursor.x + Px(3.0f), cursor.y + lineHeight), colors[i]);
+                ImGui::SetCursorScreenPos(ImVec2(cursor.x + Px(4.0f), cursor.y));
+                ImGui::SetNextItemWidth(width - Px(4.0f));
 
                 glm::dvec3 edited = value;
                 // Scientific notation only for what would not fit, 10 reads "10.000" not "1.00e+01".
@@ -1356,7 +1357,7 @@ namespace Shard::Editor::GUI{
 
                     const float lineY = after ? headerMax.y : headerMin.y;
                     ImGui::GetForegroundDrawList()->AddLine(ImVec2(headerMin.x, lineY), ImVec2(headerMax.x, lineY),
-                                                            ImGui::GetColorU32(ImGuiCol_DragDropTarget), 2.5f);
+                                                            ImGui::GetColorU32(ImGuiCol_DragDropTarget), Px(2.5f));
 
                     if (payload->IsDelivery() && from < list.size() && to < list.size() && from != to)
                         pendingComponentMove = { from, to, true };
@@ -1551,7 +1552,7 @@ namespace Shard::Editor::GUI{
             ImGui::EndDragDropTarget();
         }
 
-        ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 120.0f), ImVec2(FLT_MAX, 420.0f));
+        ImGui::SetNextWindowSizeConstraints(Px(280.0f, 120.0f), ImVec2(FLT_MAX, Px(420.0f)));
         if (ImGui::BeginPopup("##AssetPicker"))
         {
             static char filter[128] = "";
@@ -1620,7 +1621,7 @@ namespace Shard::Editor::GUI{
                 ImGui::CloseCurrentPopup();
             }
 
-            ImGui::BeginChild("##PickerList", ImVec2(0.0f, 260.0f));
+            ImGui::BeginChild("##PickerList", Px(0.0f, 260.0f));
             ImGuiListClipper clipper;
             clipper.Begin((int)candidates.size());
             while (clipper.Step())
@@ -1922,6 +1923,24 @@ namespace Shard::Editor::GUI{
             {
                 bool* v = static_cast<bool*>(value);
                 if (ImGui::Checkbox(id.c_str(), v))
+                {
+                    FieldChangedEvent evt{ field };
+                    comp->OnFieldChanged(evt); MarkWorldDirty();
+                }
+                break;
+            }
+            case TypeID::BVec3:
+            {
+                bool* v = static_cast<bool*>(value);
+                bool changed = false;
+                static constexpr const char* axes[] = { "X", "Y", "Z" };
+                for (int i = 0; i < 3; i++)
+                {
+                    if (i > 0)
+                        ImGui::SameLine();
+                    changed |= ImGui::Checkbox((std::string(axes[i]) + id).c_str(), &v[i]);
+                }
+                if (changed)
                 {
                     FieldChangedEvent evt{ field };
                     comp->OnFieldChanged(evt); MarkWorldDirty();

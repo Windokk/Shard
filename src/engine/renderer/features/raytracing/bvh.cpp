@@ -158,8 +158,20 @@ namespace Shard::Engine::Rendering::Raytracing {
             }
         };
 
+        // Levels a tree of median splits needs below a node of this many triangles
+        uint32_t MedianLevels(uint32_t triCount)
+        {
+            uint32_t levels = 0;
+            while (triCount > kMaxLeafTriangles)
+            {
+                triCount = (triCount + 1) / 2;
+                levels++;
+            }
+            return levels;
+        }
+
         void Subdivide(std::vector<BVHNode>& nodes, std::atomic<uint32_t>& nodesUsed, uint32_t nodeIdx,
-            const std::vector<BVHPrimitive>& prims, std::vector<uint32_t>& order, BuildProgress& progress)
+            const std::vector<BVHPrimitive>& prims, std::vector<uint32_t>& order, BuildProgress& progress, uint32_t depth)
         {
             BVHNode& node = nodes[nodeIdx];
 
@@ -169,32 +181,46 @@ namespace Shard::Engine::Rendering::Raytracing {
                 return;
             }
 
-            int axis = 0;
-            float splitPos = 0.0f, splitCost = 0.0f;
-            if (!FindBestSplit(node, prims, order, axis, splitPos, splitCost))
-            {
-                progress.leaf(node.triCount);
-                return;
-            }
-
-            float parentCost = node.triCount * SurfaceArea(node.boundsMin, node.boundsMax);
-            if (splitCost >= parentCost)
-            {
-                progress.leaf(node.triCount);
-                return;
-            }
-
             auto rangeBegin = order.begin() + node.leftFirst;
             auto rangeEnd = rangeBegin + node.triCount;
-            auto mid = std::partition(rangeBegin, rangeEnd, [&](uint32_t primIdx) {
-                return prims[primIdx].centroid[axis] < splitPos;
-            });
+            uint32_t leftCount = 0;
 
-            uint32_t leftCount = (uint32_t)std::distance(rangeBegin, mid);
-            if (leftCount == 0 || leftCount == node.triCount)
+            // Lopsided splits could go past the bound : once only halving still fits under it, halve
+            if (depth + MedianLevels(node.triCount) >= BVHBuilder::kMaxDepth)
             {
-                progress.leaf(node.triCount);
-                return;
+                if (depth >= BVHBuilder::kMaxDepth)
+                {
+                    progress.leaf(node.triCount);
+                    return;
+                }
+                const glm::vec3 extent = node.boundsMax - node.boundsMin;
+                const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : (extent.y >= extent.z ? 1 : 2);
+                leftCount = node.triCount / 2;
+                std::nth_element(rangeBegin, rangeBegin + leftCount, rangeEnd, [&](uint32_t a, uint32_t b) {
+                    return prims[a].centroid[axis] < prims[b].centroid[axis];
+                });
+            }
+            else
+            {
+                int axis = 0;
+                float splitPos = 0.0f, splitCost = 0.0f;
+                if (!FindBestSplit(node, prims, order, axis, splitPos, splitCost)
+                    || splitCost >= node.triCount * SurfaceArea(node.boundsMin, node.boundsMax))
+                {
+                    progress.leaf(node.triCount);
+                    return;
+                }
+
+                auto mid = std::partition(rangeBegin, rangeEnd, [&](uint32_t primIdx) {
+                    return prims[primIdx].centroid[axis] < splitPos;
+                });
+
+                leftCount = (uint32_t)std::distance(rangeBegin, mid);
+                if (leftCount == 0 || leftCount == node.triCount)
+                {
+                    progress.leaf(node.triCount);
+                    return;
+                }
             }
 
             uint32_t leftFirst = node.leftFirst;
@@ -221,15 +247,15 @@ namespace Shard::Engine::Rendering::Raytracing {
                 if (Core::JobSystem* jobs = Core::GetEngine().GetJobSystem())
                 {
                     Core::JobGroup group;
-                    jobs->Submit(group, [&] { Subdivide(nodes, nodesUsed, rightIdx, prims, order, progress); });
-                    Subdivide(nodes, nodesUsed, leftIdx, prims, order, progress);
+                    jobs->Submit(group, [&] { Subdivide(nodes, nodesUsed, rightIdx, prims, order, progress, depth + 1); });
+                    Subdivide(nodes, nodesUsed, leftIdx, prims, order, progress, depth + 1);
                     jobs->Wait(group);
                     return;
                 }
             }
 
-            Subdivide(nodes, nodesUsed, leftIdx, prims, order, progress);
-            Subdivide(nodes, nodesUsed, rightIdx, prims, order, progress);
+            Subdivide(nodes, nodesUsed, leftIdx, prims, order, progress, depth + 1);
+            Subdivide(nodes, nodesUsed, rightIdx, prims, order, progress, depth + 1);
         }
 
     }
@@ -258,7 +284,7 @@ namespace Shard::Engine::Rendering::Raytracing {
         progress.fn = &onProgress;
         progress.total = n;
 
-        Subdivide(nodes, nodesUsed, 0, primitives, outOrder, progress);
+        Subdivide(nodes, nodesUsed, 0, primitives, outOrder, progress, 0);
 
         if (onProgress)
             onProgress(1.0f);

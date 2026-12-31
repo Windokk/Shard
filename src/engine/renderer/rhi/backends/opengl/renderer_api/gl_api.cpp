@@ -299,6 +299,7 @@ namespace Shard::Engine::Rendering{
         const bool useCulled = m_Scene && m_Scene->GetCulledInstances(command, culled);
         if (!useCulled && command.instanceLod > 0)
             return;
+        SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::DrawElements);
         command.instances->buffer->Bind(InstanceDraw::kBinding);
         if (useCulled)
             culled.visible->Bind(InstanceDraw::kVisibleBinding);
@@ -311,6 +312,13 @@ namespace Shard::Engine::Rendering{
             BindInstanceExtras(shader, *command.instances, command.instanceBillboard, frame.eye, glm::vec3(command.modelMatrix[3]));
         }
 
+        // In an occlusion culled pass the arguments are the culling's (already bound), as in Vulkan : they carry the per instance culling's count over, and are
+        // zero for what this phase must not draw. The instance culling's own arguments would draw every batch in both phases.
+        if (m_IndirectBuffer != 0 && command.cullSlot >= 0)
+        {
+            glDrawElementsIndirect(PrimitiveTopologyToGL(pipeline->GetSpecifications().topology), GL_UNSIGNED_INT, (const void*)(uintptr_t(command.cullSlot) * 5 * sizeof(uint32_t)));
+            return;
+        }
         if (useCulled)
         {
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, culled.args->GetHandle());
@@ -370,7 +378,7 @@ namespace Shard::Engine::Rendering{
     {
         if (command.fullscreenTri || !command.material || !command.mesh || pass.overridePipeline)
             return false;
-        if (command.material->GetOpacity() != Opacity::Opaque)
+        if (command.material->GetOpacity() == Opacity::Translucent)
             return false;
 
         const std::shared_ptr<Pipeline>& pipeline = command.material->GetPipeline();
@@ -416,6 +424,13 @@ namespace Shard::Engine::Rendering{
         InvalidateStateCache();
     }
 
+    void GLRendererAPI::EnableDepthPrepassSwitch(const std::shared_ptr<Shader>& shader)
+    {
+        shader->SetBool("depthPrepass", true);
+        if (std::find(m_PrepassShaders.begin(), m_PrepassShaders.end(), shader) == m_PrepassShaders.end())
+            m_PrepassShaders.push_back(shader);
+    }
+
     void GLRendererAPI::ExecuteDepthOnlyDraw(const DrawCommand& command)
     {
         if (command.mesh && !command.mesh->IsResident())
@@ -443,11 +458,10 @@ namespace Shard::Engine::Rendering{
             const GLuint program = std::static_pointer_cast<GLShader>(shader)->GetProgram();
 
             if (GLStateCache::NeedsPassGlobalsUpdate(program, GLStateCache::PassGlobalsKind::DepthSweep))
-            {
-                shader->SetBool("depthPrepass", true);
-                if (std::find(m_PrepassShaders.begin(), m_PrepassShaders.end(), shader) == m_PrepassShaders.end())
-                    m_PrepassShaders.push_back(shader);
-            }
+                EnableDepthPrepassSwitch(shader);
+            // A program uniform : a masked material drawn before, in this sweep or in the last frame, may have left it on
+            if (m_LastDraw.pipeline != pipeline.get() || m_LastDraw.material)
+                shader->SetBool("masked", false);
 
             if (command.bindCameraState && GLStateCache::NeedsPassGlobalsUpdate(program, GLStateCache::PassGlobalsKind::Camera))
             {
@@ -478,6 +492,7 @@ namespace Shard::Engine::Rendering{
             for (const auto& [binding, buffer] : command.material->GetStorageBuffers())
                 buffer->Bind(binding);
 
+        SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::DrawElements);
         if (command.surface)
             DrawSurface(command, pipeline);
         else if (command.indirectArgs)
@@ -518,14 +533,18 @@ namespace Shard::Engine::Rendering{
         SHARD_ASSERT_GRAPHICS_THREAD();
         if (!command.fullscreenTri && command.mesh && !command.mesh->IsResident())
             return;
-        if (m_Sweep == DepthSweep::Prepass)
+        // A masked material needs its textures and uniforms to know where its holes are : in the depth sweep too it takes the whole path below. Its program
+        // there is the one made for that (SHARD_DEPTH_ONLY) or, for a shader that has none, the one of the shaded sweep
+        const bool depthSweep = m_Sweep == DepthSweep::Prepass;
+        if (depthSweep && command.material->GetOpacity() != Opacity::Masked)
         {
             ExecuteDepthOnlyDraw(command);
             return;
         }
 
+        const bool depthEqual = m_Sweep == DepthSweep::Equal && IsDepthPrepassCandidate(command, *pass);
         if (m_Sweep == DepthSweep::Equal)
-            GLStateCache::SetDepthMode(IsDepthPrepassCandidate(command, *pass) ? GLStateCache::DepthMode::Equal : GLStateCache::DepthMode::Normal);
+            GLStateCache::SetDepthMode(depthEqual ? GLStateCache::DepthMode::Equal : GLStateCache::DepthMode::Normal);
 
         std::shared_ptr<Pipeline> pipeline = nullptr;
 
@@ -541,9 +560,11 @@ namespace Shard::Engine::Rendering{
             {
                 pipeline = command.material->GetPipeline();
 
-                if(!pass->shaderVariant.empty())
+                const bool depthOnly = depthSweep && pipeline->GetSpecifications().shader->HasDepthOnlyVariant();
+                const std::string variantName = depthOnly ? "SHARD_DEPTH_ONLY" : pass->shaderVariant;
+                if(!variantName.empty())
                 {
-                    if(std::shared_ptr<Pipeline> variant = pipeline->GetVariant(pass->shaderVariant))
+                    if(std::shared_ptr<Pipeline> variant = pipeline->GetVariant(variantName))
                         pipeline = variant;
                 }
             }
@@ -642,12 +663,22 @@ namespace Shard::Engine::Rendering{
                 BindPassData(pass, command.material);
                 BindMaterial(command.material, pipeline->GetSpecifications().shader);
             }
+
+            // Where the depth sweep had a program of its own, it alone says which pixels of a masked material exist. This one may read another mip level :
+            // testing the alpha again would leave pixels that nothing shades. The equal depth test keeps the holes of the material.
+            if(depthEqual && !sameAsLastDraw && command.material->GetOpacity() == Opacity::Masked
+                && command.material->GetPipeline()->GetSpecifications().shader->HasDepthOnlyVariant())
+                pipeline->GetSpecifications().shader->SetBool("masked", false);
+
+            if(depthSweep)
+                EnableDepthPrepassSwitch(pipeline->GetSpecifications().shader);
         }
 
         if(command.material)
             for(const auto& [binding, buffer] : command.material->GetStorageBuffers())
                 buffer->Bind(binding);
 
+        SHARD_PROFILE_RENDER_SUB_SCOPE(Debugging::RenderSubSample::DrawElements);
         if(command.fullscreenTri){
             if(command.proceduralVertexCount > 0)
             {
@@ -827,6 +858,11 @@ namespace Shard::Engine::Rendering{
 }
 
 namespace Shard::Engine::Rendering{
+
+    bool GLRendererAPI::SupportsBindlessTextures()
+    {
+        return GLAD_GL_ARB_bindless_texture != 0;
+    }
 
     bool GLRendererAPI::SupportsBlockCompression()
     {

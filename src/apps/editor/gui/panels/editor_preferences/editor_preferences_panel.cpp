@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -31,7 +32,7 @@ namespace Shard::Editor::GUI{
 
     void EditorPreferencesPanel::Draw(bool* open)
     {
-        ImGui::SetNextWindowSize(ImVec2(780, 480), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Px(780, 480), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin("Editor Preferences", open))
         {
             ImGui::End();

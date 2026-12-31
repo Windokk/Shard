@@ -12,6 +12,7 @@
 #include "engine/renderer/rhi/shader/compute_shader.hpp"
 #include "engine/renderer/rhi/pipelines/compute_pipeline.hpp"
 
+#include "engine/core/config/cvar.hpp"
 #include "engine/core/diagnostics/logger.hpp"
 
 #include <algorithm>
@@ -24,6 +25,24 @@ namespace Shard::Engine::Rendering {
         "InstanceGPU must stay tightly packed to match occlusion_cull.comp's std430 Instance");
 
     namespace {
+
+        // Each pass builds a pyramid of its depth and runs two culling dispatches : a small scene draws faster than that
+        Core::CVar<int> cvMinTriangles("render.occlusion_min_triangles", 250000,
+            "A pass that submits fewer triangles than this draws them all, without the GPU occlusion culling (0 : always cull)");
+
+        // Stops counting at `enough`
+        bool SubmitsTriangles(const std::vector<DrawCommand>& drawList, uint64_t enough)
+        {
+            uint64_t triangles = 0;
+            for (const DrawCommand& command : drawList)
+            {
+                const uint32_t instances = command.instances ? command.instances->Count() : 1u;
+                triangles += uint64_t(command.indexCount / 3) * instances;
+                if (triangles >= enough)
+                    return true;
+            }
+            return false;
+        }
 
         std::shared_ptr<ComputePipeline> MakePipeline(IRenderContext* renderer, const std::shared_ptr<ComputeShader>& shader, const char* debugName)
         {
@@ -181,6 +200,12 @@ namespace Shard::Engine::Rendering {
     {
         if (!m_Ready || target.width == 0 || target.height == 0 || target.depthTexture == 0)
             return false;
+
+        if (!SubmitsTriangles(drawList, uint64_t(std::max(cvMinTriangles.Get(), 0))))
+        {
+            m_Stats.erase(passKey);
+            return false;
+        }
 
         PassState& pass = m_Passes[passKey];
         pass.frame++;

@@ -1,6 +1,6 @@
 /* Interface "shard.plugin" 1.2 : who the plugin is, as the host read it from the manifest, and where it runs. Thread : any.
- * 1.1 added host and has_permission : ask for minor 1 (query_interface(SHARD_IFACE_PLUGIN, 1, 1, ...)) to call them.
- * 1.2 added random_stream : ask for minor 2. */
+ * host and has_permission need minor 1 : ask for it (query_interface(SHARD_IFACE_PLUGIN, 1, 1, ...)) to call them.
+ * random_stream needs minor 2. */
 #ifndef SHARD_PLUGIN_H
 #define SHARD_PLUGIN_H
 

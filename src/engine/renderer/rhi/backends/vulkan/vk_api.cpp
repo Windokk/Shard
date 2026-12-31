@@ -365,6 +365,12 @@ namespace Shard::Engine::Rendering {
             m_StorageBuffers[binding] = bufferId;
     }
 
+    void VKRendererAPI::BindAccelerationStructure(uint32_t binding, VkAccelerationStructureKHR structure)
+    {
+        if (binding < m_AccelerationStructures.size())
+            m_AccelerationStructures[binding] = structure;
+    }
+
     void VKRendererAPI::BindStorageImage(uint32_t unit, uint32_t textureId, TextureAccess access, uint32_t mip)
     {
         if (unit < m_ImageUnits.size())
@@ -392,6 +398,32 @@ namespace Shard::Engine::Rendering {
         m_BoundPipeline = VK_NULL_HANDLE;
         m_DynamicStateValid = false;
         m_BoundViewportValid = false;
+    }
+
+    bool VKRendererAPI::ReconstructRays(const RayReconstructionFrame& frame)
+    {
+        VK::Context& context = VK::Context::Get();
+        context.EnsureOutsideRendering();
+        const bool done = context.GetRayReconstruction().Evaluate(frame);
+
+        // What NGX bound is not what was bound here
+        m_BoundVertexBuffer = VK_NULL_HANDLE;
+        m_BoundIndexBuffer = VK_NULL_HANDLE;
+        m_BoundLayout = VK_NULL_HANDLE;
+        m_BoundSets = {};
+        InvalidateStateCache();
+        return done;
+    }
+
+    void VKRendererAPI::ShutdownRayReconstruction()
+    {
+        VK::Context& context = VK::Context::Get();
+        if (!context.GetRayReconstruction().IsAvailable())
+            return;
+
+        context.EnsureOutsideRendering();
+        context.Flush();
+        context.GetRayReconstruction().Shutdown(context.GetDevice());
     }
 
     bool VKRendererAPI::NeedsPassGlobalsUpdate(uint32_t shaderId, PassGlobalsKind kind)
@@ -611,7 +643,7 @@ namespace Shard::Engine::Rendering {
     {
         if (command.fullscreenTri || !command.material || !command.mesh || pass.overridePipeline)
             return false;
-        if (command.material->GetOpacity() != Opacity::Opaque)
+        if (command.material->GetOpacity() == Opacity::Translucent)
             return false;
 
         const std::shared_ptr<Pipeline>& pipeline = command.material->GetPipeline();
@@ -753,6 +785,13 @@ namespace Shard::Engine::Rendering {
         }
     }
 
+    void VKRendererAPI::EnableDepthPrepassSwitch(const std::shared_ptr<Shader>& shader)
+    {
+        shader->SetBool("depthPrepass", true);
+        if (std::find(m_PrepassShaders.begin(), m_PrepassShaders.end(), shader) == m_PrepassShaders.end())
+            m_PrepassShaders.push_back(shader);
+    }
+
     void VKRendererAPI::ExecuteDepthOnlyDraw(const DrawCommand& command)
     {
         std::shared_ptr<Pipeline> pipeline = command.material->GetPipeline();
@@ -770,11 +809,10 @@ namespace Shard::Engine::Rendering {
         const uint32_t program = vkShader->Program().GetId();
 
         if (NeedsPassGlobalsUpdate(program, PassGlobalsKind::DepthSweep))
-        {
-            shader->SetBool("depthPrepass", true);
-            if (std::find(m_PrepassShaders.begin(), m_PrepassShaders.end(), shader) == m_PrepassShaders.end())
-                m_PrepassShaders.push_back(shader);
-        }
+            EnableDepthPrepassSwitch(shader);
+        // A program uniform : a masked material drawn before, in this sweep or in the last frame, may have left it on
+        if (m_LastDraw.pipeline != pipeline.get() || m_LastDraw.material)
+            shader->SetBool("masked", false);
 
         if (command.bindCameraState && NeedsPassGlobalsUpdate(program, PassGlobalsKind::Camera))
         {
@@ -805,7 +843,10 @@ namespace Shard::Engine::Rendering {
 
     void VKRendererAPI::ExecuteDrawCommand(const DrawCommand& command, const std::shared_ptr<RenderPass> pass)
     {
-        if (m_Sweep == DepthSweep::Prepass)
+        // A masked material needs its textures and uniforms to know where its holes are : in the depth sweep too it takes the whole path below. Its program
+        // there is the one made for that (SHARD_DEPTH_ONLY) or, for a shader that has none, the one of the shaded sweep
+        const bool depthSweep = m_Sweep == DepthSweep::Prepass;
+        if (depthSweep && command.material->GetOpacity() != Opacity::Masked)
         {
             ExecuteDepthOnlyDraw(command);
             return;
@@ -815,9 +856,11 @@ namespace Shard::Engine::Rendering {
 
         std::shared_ptr<Pipeline> pipeline = pass->overridePipeline ? pass->customPipeline : command.material->GetPipeline();
 
-        if (!pass->overridePipeline && !pass->shaderVariant.empty())
+        const bool depthOnly = depthSweep && pipeline->GetSpecifications().shader->HasDepthOnlyVariant();
+        const std::string variantName = depthOnly ? "SHARD_DEPTH_ONLY" : pass->shaderVariant;
+        if (!pass->overridePipeline && !variantName.empty())
         {
-            if (std::shared_ptr<Pipeline> variant = pipeline->GetVariant(pass->shaderVariant))
+            if (std::shared_ptr<Pipeline> variant = pipeline->GetVariant(variantName))
                 pipeline = variant;
         }
 
@@ -921,10 +964,13 @@ namespace Shard::Engine::Rendering {
             static_cast<VKMaterial*>(command.material.get())->Bind(pipeline->GetSpecifications().shader);
         }
 
+        if (depthSweep)
+            EnableDepthPrepassSwitch(shader);
+
         if (!command.fullscreenTri && command.indexCount == 0)
             return;
 
-        IssueDraw(command, pipeline, command.fullscreenTri, false);
+        IssueDraw(command, pipeline, command.fullscreenTri, depthSweep);
     }
 
     void VKRendererAPI::IssueDraw(const DrawCommand& command, const std::shared_ptr<Pipeline>& pipelineBase, bool fullscreen, bool depthOnly)
@@ -1143,13 +1189,13 @@ namespace Shard::Engine::Rendering {
         if (perInstance)
         {
             Shader& each = *pipelineBase->GetSpecifications().shader;
-            for (const glm::mat4& transform : instances->set->transforms)
+            instances->ForEachTransform([&](const glm::mat4& transform)
             {
                 each.SetMat4("model", command.modelMatrix * transform);
                 each.SetMat4("previousModel", (command.hasPreviousModel ? command.previousModelMatrix : command.modelMatrix) * transform);
                 if (BindDescriptors(program, VK_PIPELINE_BIND_POINT_GRAPHICS, false, false))
                     vkCmdDrawIndexed(cmd, command.indexCount, 1, command.indexOffset, 0, 0);
-            }
+            });
             // the next draw sets its matrices again
             m_LastDraw = LastDraw{};
             return;
@@ -1359,9 +1405,31 @@ namespace Shard::Engine::Rendering {
             bindings.clear();
             infos.reserve(16);
 
+            static thread_local std::vector<std::pair<uint32_t, VkAccelerationStructureKHR>> structures;
+            structures.clear();
+
             for (const ReflectedBinding& binding : reflection.bindings)
             {
-                if (binding.set != BindingSets::StorageBuffers || binding.kind != BindingKind::StorageBuffer)
+                if (binding.set != BindingSets::StorageBuffers)
+                    continue;
+
+                if (binding.kind == BindingKind::AccelerationStructure)
+                {
+                    const VkAccelerationStructureKHR structure = binding.binding < m_AccelerationStructures.size() ? m_AccelerationStructures[binding.binding] : VK_NULL_HANDLE;
+                    if (structure == VK_NULL_HANDLE)
+                    {
+                        // there is no dummy to stand in : the dispatch is dropped
+                        DEBUG_WARNING("The shader '", program.GetName(), "' has an acceleration structure nothing is bound to.");
+                        return false;
+                    }
+
+                    key = HashCombine64(key, reinterpret_cast<uint64_t>(structure));
+                    key = HashCombine64(key, binding.binding);
+                    structures.emplace_back(binding.binding, structure);
+                    continue;
+                }
+
+                if (binding.kind != BindingKind::StorageBuffer)
                     continue;
 
                 VKStorageBuffer* buffer = binding.binding < m_StorageBuffers.size() ? VKStorageBuffer::Find(m_StorageBuffers[binding.binding]) : nullptr;
@@ -1384,7 +1452,7 @@ namespace Shard::Engine::Rendering {
                 bindings.push_back(&binding);
             }
 
-            if (!bindings.empty())
+            if (!bindings.empty() || !structures.empty())
             {
                 VkDescriptorSet set = context.FindCachedSet(key);
                 if (set == VK_NULL_HANDLE)
@@ -1402,6 +1470,21 @@ namespace Shard::Engine::Rendering {
                             write.descriptorCount = 1;
                             write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                             write.pBufferInfo = &infos[i];
+                            writes.push_back(write);
+                        }
+                        static thread_local std::vector<VkWriteDescriptorSetAccelerationStructureKHR> structureInfos;
+                        structureInfos.assign(structures.size(), {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR});
+                        for (size_t i = 0; i < structures.size(); i++)
+                        {
+                            structureInfos[i].accelerationStructureCount = 1;
+                            structureInfos[i].pAccelerationStructures = &structures[i].second;
+
+                            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                            write.pNext = &structureInfos[i];
+                            write.dstSet = set;
+                            write.dstBinding = structures[i].first;
+                            write.descriptorCount = 1;
+                            write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
                             writes.push_back(write);
                         }
                         vkUpdateDescriptorSets(context.GetDevice(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);

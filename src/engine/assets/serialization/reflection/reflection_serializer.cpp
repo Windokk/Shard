@@ -142,6 +142,7 @@ namespace Shard::Engine::Serialization
             case TypeID::Vec2:  WriteComponents<float>(value, out, kXY);   return true;
             case TypeID::Vec3:  WriteComponents<float>(value, out, kXYZ);  return true;
             case TypeID::Vec4:  WriteComponents<float>(value, out, kXYZW); return true;
+            case TypeID::BVec3: WriteComponents<bool>(value, out, kXYZ);   return true;
             case TypeID::IVec2: WriteComponents<int>(value, out, kXY);     return true;
             case TypeID::IVec3: WriteComponents<int>(value, out, kXYZ);    return true;
             case TypeID::IVec4: WriteComponents<int>(value, out, kXYZW);   return true;
@@ -265,6 +266,19 @@ namespace Shard::Engine::Serialization
             case TypeID::Vec2:  return ReadComponents<float>(value, in, kXY);
             case TypeID::Vec3:  return ReadComponents<float>(value, in, kXYZ);
             case TypeID::Vec4:  return ReadComponents<float>(value, in, kXYZW);
+            case TypeID::BVec3:
+            {
+                if (!in.is_object())
+                    return false;
+
+                bool* components = static_cast<bool*>(value);
+                for (size_t i = 0; i < 3; ++i)
+                {
+                    if (in.contains(kXYZ[i]) && in[kXYZ[i]].is_boolean())
+                        components[i] = in[kXYZ[i]].get<bool>();
+                }
+                return true;
+            }
             case TypeID::IVec2: return ReadComponents<int>(value, in, kXY);
             case TypeID::IVec3: return ReadComponents<int>(value, in, kXYZ);
             case TypeID::IVec4: return ReadComponents<int>(value, in, kXYZW);

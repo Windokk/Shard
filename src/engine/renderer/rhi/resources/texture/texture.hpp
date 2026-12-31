@@ -116,6 +116,9 @@ namespace Shard::Engine::Rendering {
 
         // Colour textures in the sRGB curve: sampled to linear, mips averaged in linear light. Float, 1-2 channel, normal and mask formats stay linear.
         bool srgb = false;
+
+        // Texture arrays : a compute shader writes it as an image (Texture2DArray::BindImage, Vulkan)
+        bool storage = false;
     };
 
     struct TextureDecodeResult

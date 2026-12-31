@@ -17,7 +17,8 @@ namespace Shard::Engine::Rendering {
         public:
             void Init(IRenderContext* renderer, int width, int height);
 
-            void Update(bool active, uint32_t width, uint32_t height);
+            // upscalerPhases : above 0, something else rebuilds the picture from the jitter (RenderPipeline::Upscale) ; the camera is jittered over that many positions
+            void Update(bool active, uint32_t width, uint32_t height, uint32_t upscalerPhases = 0);
 
             glm::mat4 JitterProjection(const glm::mat4& projection) const;
 
@@ -25,7 +26,10 @@ namespace Shard::Engine::Rendering {
 
             bool IsActive() const { return m_Active; }
 
-            int GetNoiseFrame() const { return m_Active ? int(m_Frame % 24) : 0; }
+            int GetNoiseFrame() const { return m_Jittered ? int(m_Frame % 24) : 0; }
+
+            // How far the jitter moves the picture, in pixels of a width x height target (rows as they are stored)
+            glm::vec2 GetJitterPixels(uint32_t width, uint32_t height) const { return m_Jitter * 0.5f * glm::vec2(float(width), float(height)); }
 
             std::shared_ptr<Framebuffer> GetOutput() const;
 
@@ -35,7 +39,8 @@ namespace Shard::Engine::Rendering {
             std::shared_ptr<Material> m_Material;
             std::shared_ptr<Framebuffer> m_History[2];
 
-            bool m_Active = false;
+            bool m_Active = false;          // TAA resolves this frame
+            bool m_Jittered = false;        // the camera is jittered this frame, for TAA or for an upscaler
             bool m_HaveHistory = false;
             uint32_t m_Index = 0;
             uint32_t m_Frame = 0;

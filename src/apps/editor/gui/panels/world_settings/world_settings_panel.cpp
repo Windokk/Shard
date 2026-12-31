@@ -13,10 +13,14 @@
 #include "apps/editor/gui/dragdrop/asset_drag_drop.hpp"
 #include "apps/editor/gui/IconsLucide.h"
 #include "apps/editor/gui/tag_widgets.hpp"
+#include "apps/editor/gui/notifications.hpp"
+#include "apps/editor/gui/panels/path_tracing.hpp"
+#include "engine/assets/project/project.hpp"
 
 #include "imgui/imgui.h"
 
 #include <cstring>
+#include "apps/editor/gui/ui_scale.hpp"
 
 using namespace Shard::Engine;
 using Shard::Engine::Core::GetEngine;
@@ -235,15 +239,24 @@ namespace Shard::Editor::GUI{
         if (changed)
             world->SetDirty(true);
 
-        ImGui::TextDisabled("The scene is lit in linear HDR and mapped to the screen by this, then sRGB encoded.");
-
         ImGui::TreePop();
+    }
+
+    bool WorldSettingsPanel::IsPathTraced()
+    {
+        Rendering::Renderer* renderer = GetEngine().GetRenderer();
+        return renderer && renderer->GetGICaps().rayQuery && PathTracing::IsPathTraced(renderer->GetRenderPipelineName());
     }
 
     void WorldSettingsPanel::DrawReflectionsSection(Worlds::World* world)
     {
         if (!ImGui::TreeNodeEx("Screen-Space Reflections", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_Framed))
             return;
+
+        const bool pathTraced = IsPathTraced();
+        if (pathTraced)
+            ImGui::TextDisabled("Not used by the path-traced pipeline.");
+        ImGui::BeginDisabled(pathTraced);
 
         Rendering::SSRSettings& ssr = world->Ext<Rendering::RenderWorldData>().ssr;
         bool changed = false;
@@ -365,7 +378,7 @@ namespace Shard::Editor::GUI{
         if (changed)
             world->SetDirty(true);
 
-        ImGui::TextDisabled("Traced against the depth of the view, lit from the previous frame's picture.");
+        ImGui::EndDisabled();
 
         ImGui::TreePop();
     }
@@ -382,6 +395,10 @@ namespace Shard::Editor::GUI{
 
         const bool baking = lightmaps && bakeStatus.baking;
         const bool baked = !data.lightmapData.empty();
+
+        // Still bakeable : the other pipelines use them, and this one where it falls back to deferred
+        if (IsPathTraced())
+            ImGui::TextDisabled("Not used by the path-traced pipeline.");
 
         if (baking)
             ImGui::TextDisabled("Baking - %s (%d%%)", bakeStatus.phase, int(bakeStatus.progress * 100.0f + 0.5f));
@@ -463,7 +480,7 @@ namespace Shard::Editor::GUI{
             ImGui::TreePop();
         }
 
-        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SetNextItemWidth(Px(120.0f));
         changed |= ImGui::DragFloat("Firefly clamp", &settings.fireflyClamp, 0.5f, 0.0f, 1000.0f, settings.fireflyClamp > 0.0f ? "%.1f" : "off");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Limits the brightness one path may bring back, so a rare very bright one doesn't leave a white speck. 0 = off.");
@@ -522,9 +539,6 @@ namespace Shard::Editor::GUI{
             }
         }
 
-        ImGui::TextDisabled("Static light : set a Light's Bake Mode to Static (baked) or Stationary (indirect light baked).");
-        ImGui::TextDisabled("Moving models : untick Static Lighting in their Model component.");
-
         ImGui::TreePop();
     }
 
@@ -535,10 +549,28 @@ namespace Shard::Editor::GUI{
 
         Rendering::GISettings& gi = world->Ext<Rendering::RenderWorldData>().gi;
         Rendering::Renderer* renderer = GetEngine().GetRenderer();
-        const Rendering::GIProvider* active = renderer ? renderer->GetGIProvider() : nullptr;
+        // A copy : the model belongs to the render thread, which destroys it when the choice below changes
+        const Rendering::GIStatus active = renderer ? renderer->GetGIStatus() : Rendering::GIStatus{};
 
         Rendering::GIRendererCaps caps;
-        caps.headless = renderer == nullptr;
+        caps.headless = true;
+        if (renderer)
+            caps = renderer->GetGICaps();
+
+        // The path tracer computes all the lighting : while its pipeline draws, it is the one choice. The world's model is left as it is, for the other pipelines.
+        if (IsPathTraced())
+        {
+            if (ImGui::BeginCombo("Model", PathTracing::kName))
+            {
+                ImGui::Selectable(PathTracing::kName, true);
+                ImGui::EndCombo();
+            }
+            if (ImGui::Button(ICON_LC_SETTINGS " Path tracing settings"))
+                PathTracing::SettingsRequested() = true;
+
+            ImGui::TreePop();
+            return;
+        }
 
         const std::vector<Rendering::GIModelInfo> models = Rendering::GIRegistry::Get().List();
 
@@ -579,22 +611,45 @@ namespace Shard::Editor::GUI{
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("%s", info.description.c_str());
             }
+
+            // Not a model of the world's : the project's render pipeline
+            ImGui::Separator();
+            auto project = GetEngine().GetCurrentProject();
+            const bool available = caps.rayQuery && project && !GetEngine().GetSettings().readOnly;
+            ImGui::BeginDisabled(!available);
+            if (ImGui::Selectable(PathTracing::kName, false))
+            {
+                project->GetRenderingSettings()->renderPipeline = PathTracing::kPipeline;
+                renderer->SetRenderPipeline(PathTracing::kPipeline);
+                Notifications::Info("Render pipeline switched to path-traced. Save the project settings to keep it.");
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip(available ? "Switches the project to the path-traced render pipeline, which computes all the lighting."
+                                            : "Needs hardware ray tracing (Vulkan and a GPU with it), and a project that can be changed.");
             ImGui::EndCombo();
         }
 
-        if (active)
+        if (!active.id.empty())
         {
-            ImGui::TextDisabled("In use : %s", active->GetDisplayName());
+            ImGui::TextDisabled("In use : %s", active.displayName.c_str());
 
-            const Rendering::GIStats stats = active->GetStats();
-            if (stats.gpuMs > 0.0f || stats.vramBytes > 0)
+            const Rendering::GIStats& stats = active.stats;
+            if (stats.gpuMs > 0.0f)
                 ImGui::TextDisabled("%.2f ms GPU, %.1f MB", stats.gpuMs, double(stats.vramBytes) / (1024.0 * 1024.0));
+            else if (stats.vramBytes > 0)
+            {
+                ImGui::TextDisabled("%.1f MB", double(stats.vramBytes) / (1024.0 * 1024.0));
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("GPU time : set render.gpu_timers to true");
+            }
+            if (!stats.note.empty())
+                ImGui::TextDisabled("%s", stats.note.c_str());
         }
 
         {
             const Rendering::RenderWorldData& data = world->Ext<Rendering::RenderWorldData>();
-            const Rendering::GIUsage usage = active ? active->GetUsage() : Rendering::GIUsage{};
-            ImGui::TextDisabled("Lightmaps : %s%s", data.lightmapData.empty() ? "not baked" : "baked", usage.lightmaps ? "" : " (not used by this model)");
+            ImGui::TextDisabled("Lightmaps : %s%s", data.lightmapData.empty() ? "not baked" : "baked", active.usage.lightmaps ? "" : " (not used by this model)");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Bake or delete them in the Lightmaps section below : the lightmap baker works whatever the model.");
         }
@@ -674,6 +729,11 @@ namespace Shard::Editor::GUI{
 
         if (ImGui::TreeNodeEx("Screen-Space Ambient Occlusion", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_Framed))
         {
+            const bool pathTraced = IsPathTraced();
+            if (pathTraced)
+                ImGui::TextDisabled("Not used by the path-traced pipeline.");
+            ImGui::BeginDisabled(pathTraced);
+
             if (ImGui::Checkbox("Enabled", &world->ssaoEnabled))
                 world->SetDirty(true);
 
@@ -692,6 +752,7 @@ namespace Shard::Editor::GUI{
 
             if (!world->ssaoEnabled)
                 ImGui::EndDisabled();
+            ImGui::EndDisabled();
 
             ImGui::TreePop();
         }

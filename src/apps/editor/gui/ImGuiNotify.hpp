@@ -24,11 +24,12 @@
 
 #include "IconsLucide.h"
 #include "loading_widgets.hpp"
+#include "apps/editor/gui/ui_scale.hpp"
 
 #define NOTIFY_MAX_MSG_LENGTH				4096		// Max message content length
-#define NOTIFY_PADDING_X					20.f		// Bottom-left X padding
-#define NOTIFY_PADDING_Y					20.f		// Bottom-left Y padding
-#define NOTIFY_PADDING_MESSAGE_Y			10.f		// Padding Y between each message
+#define NOTIFY_PADDING_X					Shard::Editor::GUI::Px(20.f)		// Bottom-left X padding
+#define NOTIFY_PADDING_Y					Shard::Editor::GUI::Px(20.f)		// Bottom-left Y padding
+#define NOTIFY_PADDING_MESSAGE_Y			Shard::Editor::GUI::Px(10.f)		// Padding Y between each message
 #define NOTIFY_FADE_IN_OUT_TIME				150			// Fade in and out duration
 #define NOTIFY_DEFAULT_DISMISS				3000		// Auto dismiss after X ms (default, applied only of no data provided in constructors)
 #define NOTIFY_OPACITY						1.0f		// 0-1 Toast opacity
@@ -655,9 +656,9 @@ namespace ImGui
             {
                 PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.09f, 0.10f, 0.11f, 1.0f));
                 PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.34f, 0.38f, 1.0f));
-                PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
-                PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
-                PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+                PushStyleVar(ImGuiStyleVar_WindowRounding, Shard::Editor::GUI::Px(10.0f));
+                PushStyleVar(ImGuiStyleVar_WindowBorderSize, Shard::Editor::GUI::Px(1.5f));
+                PushStyleVar(ImGuiStyleVar_WindowPadding, Shard::Editor::GUI::Px(16.0f, 14.0f));
             }
 
             SetNextWindowBgAlpha(opacity);
@@ -698,7 +699,7 @@ namespace ImGui
                     float r = GetFontSize() * 0.5f;
                     ImVec2 topLeft = GetCursorScreenPos();
                     Shard::Editor::GUI::LoadingWidgets::SpinnerFadePulsar(GetWindowDrawList(),
-                        ImVec2(topLeft.x + r, topLeft.y + r), r, ColorConvertFloat4ToU32(textColor), 1.8f, 2);
+                        ImVec2(topLeft.x + r, topLeft.y + r), r, ColorConvertFloat4ToU32(textColor), Shard::Editor::GUI::Px(1.8f), 2);
                     Dummy(ImVec2(r * 2.0f, r * 2.0f));
                     wasTitleRendered = true;
                 }
@@ -757,7 +758,7 @@ namespace ImGui
                 // In case ANYTHING was rendered in the top, we want to add a small padding so the text (or icon) looks centered vertically
                 if (wasTitleRendered && !NOTIFY_NULL_OR_EMPTY(content))
                 {
-                    SetCursorPosY(GetCursorPosY() + 5.f); // Must be a better way to do this!!!!
+                    SetCursorPosY(GetCursorPosY() + Shard::Editor::GUI::Px(5.f)); // Must be a better way to do this!!!!
                 }
 
                 // If a content is set
@@ -777,7 +778,7 @@ namespace ImGui
                 if (hasProgressBar)
                 {
                     if (wasTitleRendered || !NOTIFY_NULL_OR_EMPTY(content))
-                        SetCursorPosY(GetCursorPosY() + 5.f);
+                        SetCursorPosY(GetCursorPosY() + Shard::Editor::GUI::Px(5.f));
 
                     ImVec4 barColor = currentToast->getColor();
                     barColor.w = opacity;
@@ -786,7 +787,7 @@ namespace ImGui
                     ImU32 borderColor = ColorConvertFloat4ToU32(ImVec4(0.24f, 0.27f, 0.30f, opacity));
 
                     ImVec2 barPos = GetCursorScreenPos();
-                    ImVec2 barSize(mainWindowSize.x / 5.f, 10.0f);
+                    ImVec2 barSize(mainWindowSize.x / 5.f, Shard::Editor::GUI::Px(10.0f));
                     Shard::Editor::GUI::LoadingWidgets::DrawProgressBar(GetWindowDrawList(), barPos, barSize,
                         toastProgress, bgColor, fillColor, borderColor);
                     Dummy(barSize);

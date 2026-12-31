@@ -5,8 +5,17 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
+#ifdef SHARD_RTXGI
+// The ray data texture of the RTXGI SDK : x the ray, y the probe inside its plane (x, z), layer the plane (y). rgb radiance, a the hit distance (negative : a back face).
+// Dispatched with one row of groups per probe.
+layout(rgba32f, binding = 0) uniform writeonly image2DArray uRayData;
+uniform int uRaysPerProbe;
+uniform int uFixedRays;             // 32 with relocation or classification : unrotated rays, the only ones an inactive probe traces
+uniform vec4 uRayQuaternion;        // the SDK's random rotation of this frame (DDGIVolumeDescGPU.probeRayRotation)
+#else
 layout(rgba16f, binding = 0) uniform image2D uAtlas;
 layout(rg16f, binding = 1) uniform image2D uDistAtlas;
+#endif
 // Sampler bindings start at 40, clear of lit.frag's. ProbeManager binds with a raw Texture2D::Bind() that bypasses GLStateCache, which would leave units 1-3 stale and make the forward pass sample probe data as a normal map.
 layout(binding = 40) uniform sampler2D uPrevIrradianceAtlas;
 layout(binding = 41) uniform sampler2D uPrevDistanceAtlas;
@@ -278,6 +287,53 @@ vec3 TraceAndShadeDirect(vec3 ro, vec3 rd, out float outHitDist, out float outVa
     return radiance;
 }
 
+#ifdef SHARD_RTXGI
+// Evenly spread directions, as RTXGISphericalFibonacci gives them : the blending shader of the SDK rebuilds the direction of each ray from its index
+vec3 FibonacciDirection(int sampleIndex, int sampleCount)
+{
+    const float golden = (sqrt(5.0) + 1.0) * 0.5 - 1.0;
+    float phi = 2.0 * PI * fract(float(sampleIndex) * golden);
+    float cosTheta = 1.0 - (2.0 * float(sampleIndex) + 1.0) / float(sampleCount);
+    float sinTheta = sqrt(clamp(1.0 - cosTheta * cosTheta, 0.0, 1.0));
+    return vec3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta);
+}
+
+vec3 RotateByQuaternion(vec3 v, vec4 q)
+{
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+void main()
+{
+    int rayIndex = int(gl_GlobalInvocationID.x);
+    int probeIndex = int(gl_GlobalInvocationID.y);
+    if (rayIndex >= uRaysPerProbe || probeIndex >= uProbeCount)
+        return;
+
+    bool fixedRay = rayIndex < uFixedRays;
+    if (!fixedRay && probeState[probeIndex].w == 0.0)
+        return;
+
+    vec3 dir = fixedRay
+        ? FibonacciDirection(rayIndex, uFixedRays)
+        : RotateByQuaternion(FibonacciDirection(rayIndex - uFixedRays, uRaysPerProbe - uFixedRays), vec4(-uRayQuaternion.xyz, uRayQuaternion.w));
+
+    float hitDist;
+    float validity;
+    vec3 radiance = TraceAndShadeDirect(probes[probeIndex].position.xyz + probeState[probeIndex].xyz, normalize(dir), hitDist, validity);
+
+    // validity 0 : the inside of a model (hitDist is already a fifth of the distance), 2 : nothing hit
+    vec4 data = vec4(radiance, hitDist);
+    if (validity == 0.0)
+        data = vec4(0.0, 0.0, 0.0, -hitDist);
+    else if (validity == 2.0)
+        data.a = 1e27;
+
+    ivec3 counts = ivec3(uProbeCounts);
+    ivec3 probe = ivec3(probeIndex % counts.x, (probeIndex / counts.x) % counts.y, probeIndex / (counts.x * counts.y));
+    imageStore(uRayData, ivec3(rayIndex, probe.x + probe.z * counts.x, probe.y), data);
+}
+#else
 void main()
 {
     uint gid = gl_GlobalInvocationID.x;
@@ -311,3 +367,4 @@ void main()
     hitDist = min(hitDist, 2.0 * length(uGridSpacing));
     imageStore(uDistAtlas, texel, vec4(hitDist, hitDist * hitDist, 0.0, 0.0));
 }
+#endif

@@ -13,7 +13,8 @@ namespace Shard::Engine::Rendering {
     // How the instances of a batch move in their vertex shader, the same in every pass. As shaders/common/instancing.glsl declares it, ahead of the transforms.
     struct InstanceMotion {
         glm::vec4 wind{ 0.0f };     // sway of the top in metres, the lowest point of the mesh, 1 / its height, the batch's place in the gusts (radians)
-        glm::vec4 fade{ 0.0f };     // the distance to the camera where an instance starts to shrink, the one where it is gone (0 : no fade), the wind mode
+        glm::vec4 fade{ 0.0f };     // the distance to the camera where an instance starts to shrink, the one where it is gone (0 : no fade), the wind mode, 1 for foliage
+        bool IsFoliage() const { return fade.w > 0.5f; }    // drawn and lit as grass, whether the wind moves it or not
     };
 
     // What changes from a frame to the next for every instance batch
@@ -73,6 +74,22 @@ namespace Shard::Engine::Rendering {
         mutable bool generated = false;                 // the GPU has made the transforms of `buffer`
         uint64_t serial = 0;            // says to the passes that cache their output that the instances changed
 
+        // for a group of batches drawn by one call (features/culling/instance_grouping.hpp), whose set holds neither transforms nor field
+        struct GroupedPart {
+            uint32_t first = 0;                         // where the batch starts in `buffer`
+            glm::vec3 offset{ 0.0f };                   // of the batch from the group
+            std::shared_ptr<const InstanceSet> set;
+        };
+        struct PendingField {
+            std::shared_ptr<const InstanceField> field;
+            std::shared_ptr<StorageBuffer> samples;
+            uint32_t first = 0;
+            glm::vec3 offset{ 0.0f };
+        };
+        uint32_t slots = 0;             // the transforms of `buffer` in use, free ones included ; 0 : a batch drawn alone
+        std::shared_ptr<const std::vector<GroupedPart>> parts;
+        std::shared_ptr<std::vector<PendingField>> pending;    // fields the GPU has yet to make instances of
+
         // for the per-instance culling (features/culling/instance_culling_manager.hpp)
         glm::vec4 sphere{ 0.0f };       // bounding sphere of the mesh : centre, radius
         uint32_t lodCount = 1;          // levels of detail of the mesh that have draw commands
@@ -80,7 +97,24 @@ namespace Shard::Engine::Rendering {
         mutable uint32_t impostorLevel = 0;     // above 0 : the level that is a billboard baked from the mesh (the last one) ; 0 : none
         mutable glm::vec3 impostorCenter{ 0.0f };   // the mesh's bounds centre : the billboard turns around it
 
-        uint32_t Count() const { return !set ? 0u : set->field ? set->field->cells * set->field->cells : uint32_t(set->transforms.size()); }
+        uint32_t Count() const { return !set ? 0u : slots > 0 ? slots : set->field ? set->field->cells * set->field->cells : uint32_t(set->transforms.size()); }
+
+        // The transforms the CPU knows, in the batch's space : for a shader that cannot read them from `buffer`
+        template <typename Visit> void ForEachTransform(Visit&& visit) const
+        {
+            if (!parts)
+            {
+                for (const glm::mat4& transform : set->transforms)
+                    visit(transform);
+                return;
+            }
+            for (const GroupedPart& part : *parts)
+                for (glm::mat4 transform : part.set->transforms)
+                {
+                    transform[3] += glm::vec4(part.offset, 0.0f);
+                    visit(transform);
+                }
+        }
     };
 
     // The instances of a batch that one view draws, for one level of detail of one submesh

@@ -81,12 +81,16 @@ namespace Shard::Engine::Rendering::VK {
 
             Image image;
             SamplerKey samplerKey;
+            bool followsMipBias = false;        // a texture of the project's : sampled with Context's mip bias
 
             uint32_t GetId() const { return m_Id; }
             VkSampler GetSampler() const { return m_Sampler; }
             VkImageView GetView() const { return image.view; }
 
             void SetSampler(const SamplerKey& key);
+
+            // Gives every texture that follows the mip bias the sampler of the current one
+            static void ApplyMipBias();
 
             void PublishBindless();
 

@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <sstream>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI{
 
@@ -78,19 +79,19 @@ namespace Shard::Editor::GUI{
 
         void Badge(const char* text, const ImVec4& color)
         {
-            const ImVec2 padding(6.0f, 2.0f);
+            const ImVec2 padding = Px(6.0f, 2.0f);
             const ImVec2 size = ImGui::CalcTextSize(text);
             const ImVec2 min = ImGui::GetCursorScreenPos();
             const ImVec2 max(min.x + size.x + padding.x * 2.0f, min.y + size.y + padding.y * 2.0f);
             ImDrawList* draw = ImGui::GetWindowDrawList();
-            draw->AddRectFilled(min, max, ImGui::GetColorU32(ImVec4(color.x, color.y, color.z, 0.18f)), 4.0f);
+            draw->AddRectFilled(min, max, ImGui::GetColorU32(ImVec4(color.x, color.y, color.z, 0.18f)), Px(4.0f));
             draw->AddText(ImVec2(min.x + padding.x, min.y + padding.y), ImGui::GetColorU32(color), text);
             ImGui::Dummy(ImVec2(max.x - min.x, max.y - min.y));
         }
 
         void NextBadge(const char* text)
         {
-            const float width = ImGui::CalcTextSize(text).x + 12.0f;
+            const float width = ImGui::CalcTextSize(text).x + Px(12.0f);
             const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
             if(ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width < right)
                 ImGui::SameLine();
@@ -142,7 +143,7 @@ namespace Shard::Editor::GUI{
 
     void PluginsPanel::Draw(bool* open)
     {
-        ImGui::SetNextWindowSize(ImVec2(920, 600), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Px(920, 600), ImGuiCond_FirstUseEver);
         if(!ImGui::Begin("Plugins", open)){
             ImGui::End();
             return;

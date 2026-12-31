@@ -4,6 +4,7 @@
 #include "engine/renderer/features/raytracing/bvh.hpp"
 #include "engine/assets/resources_manager.hpp"
 #include "engine/renderer/features/raytracing/raytrace_scene.hpp"
+#include "engine/renderer/features/gi/rtxgi/rtxgi_volume.hpp"
 
 
 #include "engine/world/engine.hpp"
@@ -87,6 +88,22 @@ namespace Shard::Engine::Rendering {
 
     }
 
+    bool SameSceneContent(const std::vector<uint64_t>& a, const std::vector<uint64_t>& b, const std::unordered_set<uint64_t>& moving)
+    {
+        size_t i = 0, j = 0;
+        while (true)
+        {
+            while (i < a.size() && moving.count(a[i]))
+                i++;
+            while (j < b.size() && moving.count(b[j]))
+                j++;
+            if (i == a.size() || j == b.size())
+                return i == a.size() && j == b.size();
+            if (a[i++] != b[j++])
+                return false;
+        }
+    }
+
     ProbeManager::ProbeManager() : m_RayRNG(std::random_device{}()) {}
     ProbeManager::~ProbeManager()
     {
@@ -99,6 +116,13 @@ namespace Shard::Engine::Rendering {
         if (!m_StaticExcluded.empty())
             include = [this](const MeshProxy& proxy) { return proxy.instances || !m_StaticExcluded.count(proxy.key); };
         Raytracing::RaytraceSceneSnapshot snapshot = Raytracing::SceneBuilder::CaptureSnapshot(scene, false, include);
+
+        m_PendingContentKeys.clear();
+        m_PendingContentKeys.reserve(scene.meshes.size());
+        for (const MeshProxy& proxy : scene.meshes)
+            m_PendingContentKeys.push_back(proxy.key);
+        std::sort(m_PendingContentKeys.begin(), m_PendingContentKeys.end());
+        m_PendingContentMoving = m_StaticExcluded;
 
         // std::async futures block in their destructor, so park the old build instead of reassigning.
         if (m_PendingSceneBuild.valid())
@@ -132,6 +156,18 @@ namespace Shard::Engine::Rendering {
         // A rebuild that only follows a change of the world's models leaves the scene traceable meanwhile (it is replaced when the new one is ready)
         if (!keepOldScene)
             m_SceneBuilt = false;
+    }
+
+    namespace {
+
+        // A material whose hits the shader has to look at : cut by its alpha, or letting the shadow rays through
+        bool NeedsCandidates(const std::vector<Raytracing::GPUMaterial>& materials)
+        {
+            for (const Raytracing::GPUMaterial& material : materials)
+                if ((material.flags & Raytracing::GPUMaterialAlphaTested) != 0 || material.glass.x >= 0.5f)
+                    return true;
+            return false;
+        }
     }
 
     void ProbeManager::UploadScene(const Raytracing::RaytraceScene &scene)
@@ -170,6 +206,13 @@ namespace Shard::Engine::Rendering {
         m_MatBuffer = make(m_MatCapacity, sizeof(Raytracing::GPUMaterial), scene.materials.data(), scene.materials.size());
 
         m_SceneBuilt = true;
+        m_SceneRevision++;
+        m_StaticRevision++;
+        m_StaticNeedsCandidates = NeedsCandidates(scene.materials);
+        m_LastDynTris = 0;      // until ApplyDynamicScene appends them again
+        if (!SameSceneContent(m_ContentKeys, m_PendingContentKeys, m_PendingContentMoving))
+            m_ContentRevision++;
+        m_ContentKeys = m_PendingContentKeys;
 
         if (m_HaveDynScene)
             ApplyDynamicScene();
@@ -186,6 +229,7 @@ namespace Shard::Engine::Rendering {
         {
             m_LastDynTris = 0;
             // Nothing moves : the static root is the root again
+            m_SceneRevision++;
             m_BVHBuffer->SetSubData(&m_StaticRoot, sizeof(Raytracing::BVHNode), 0);
             return;
         }
@@ -193,6 +237,8 @@ namespace Shard::Engine::Rendering {
         if (dynTris != m_LastDynTris)
             DEBUG_INFO("ProbeManager : ", dynTris, " triangle(s) of moving models traced from their own BVH.");
         m_LastDynTris = dynTris;
+        m_DynNeedsCandidates = NeedsCandidates(dyn.materials);
+        m_SceneRevision++;
         const uint32_t dynNodes = (uint32_t)dyn.bvhNodes.size();
         const uint32_t dynMats = (uint32_t)dyn.materials.size();
 
@@ -369,6 +415,7 @@ namespace Shard::Engine::Rendering {
         slot.distanceAtlas = Texture2D::Create(distAtlasSpec, zeros.data());
         slot.publishedDistanceAtlas = Texture2D::Create(publishedDistSpec, zeros.data());
 
+        slot.rtxgi.reset();
         slot.frameIndex = 0;
     }
 
@@ -384,6 +431,7 @@ namespace Shard::Engine::Rendering {
         slot.irradianceAtlas.reset();
         slot.rayDistAtlas.reset();
         slot.distanceAtlas.reset();
+        slot.rtxgi.reset();
     }
 
     void ProbeManager::ApplyBake(VolumeSlot& slot, const ProbeBakeData& baked)
@@ -1091,6 +1139,11 @@ namespace Shard::Engine::Rendering {
             EndBake(false);
         }
 
+        // Released here, on the graphics thread, and not in SetRTXGI
+        if (!m_UseRTXGI)
+            for (VolumeSlot& slot : m_Volumes)
+                slot.rtxgi.reset();
+
         const bool anyLive = (m_LiveTracing || m_Bake.active) && std::any_of(m_Volumes.begin(), m_Volumes.end(),
             [](const VolumeSlot& slot) { return !slot.baked; });
 
@@ -1134,8 +1187,57 @@ namespace Shard::Engine::Rendering {
             if (m_Bake.active && slot.key == m_Bake.key)
                 continue;
 
-            UpdateVolume(slot, renderer);
+            if (!UpdateRTXGI(slot, renderer))
+                UpdateVolume(slot, renderer);
         }
+    }
+
+    bool ProbeManager::UpdateRTXGI(VolumeSlot& slot, IRenderContext* renderer)
+    {
+#ifdef SHARD_HAS_RTXGI
+        if (!m_UseRTXGI || m_RTXGIFailed)
+            return false;
+
+        if (!m_RTXGIPrograms)
+            m_RTXGIPrograms = std::make_shared<RTXGIPrograms>();
+        if (!m_RTXGIPrograms->Load(*renderer))
+            return false;
+
+        if (!slot.rtxgi || !slot.rtxgi->Matches(slot.params))
+        {
+            slot.rtxgi = std::make_shared<RTXGIVolume>();
+            if (!slot.rtxgi->Build(slot.params))
+            {
+                DEBUG_ERROR("ProbeManager : cannot create the RTXGI textures. The probe volumes keep the engine's own update.");
+                slot.rtxgi.reset();
+                m_RTXGIFailed = true;
+                return false;
+            }
+        }
+
+        RTXGIWorld world;
+        world.bvh = m_BVHBuffer;
+        world.positions = m_PosBuffer;
+        world.attribs = m_AttribBuffer;
+        world.materials = m_MatBuffer;
+        world.lights = m_LightBuffer;
+        world.lightCount = (int)m_FlatLights.size();
+        world.sky = m_SkyRadiance;
+        world.skyIntensity = m_SkyIntensity;
+
+        slot.rtxgi->Update(*renderer, *m_RTXGIPrograms, slot.params, world, kBaseTemporalHysteresis);
+        return true;
+#else
+        (void)slot;
+        (void)renderer;
+        return false;
+#endif
+    }
+
+    const RTXGIVolume* ProbeManager::LiveRTXGI(const VolumeSlot& slot) const
+    {
+        const bool baking = m_Bake.active && m_Bake.key == slot.key;
+        return slot.rtxgi && !slot.baked && !baking && slot.rtxgi->IsReady() ? slot.rtxgi.get() : nullptr;
     }
 
     void ProbeManager::StepBake(IRenderContext* renderer)
@@ -1223,7 +1325,7 @@ namespace Shard::Engine::Rendering {
     bool ProbeManager::IsReady() const
     {
         for (auto& slot : m_Volumes)
-            if (IsSlotReady(slot, m_SceneBuilt))
+            if (LiveRTXGI(slot) || IsSlotReady(slot, m_SceneBuilt))
                 return true;
 
         return false;
@@ -1232,25 +1334,34 @@ namespace Shard::Engine::Rendering {
     bool ProbeManager::IsVolumeReady(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot && IsSlotReady(*slot, m_SceneBuilt);
+        return slot && (LiveRTXGI(*slot) || IsSlotReady(*slot, m_SceneBuilt));
     }
 
     std::shared_ptr<Texture2D> ProbeManager::GetIrradianceAtlas(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot ? slot->publishedAtlas : nullptr;
+        if (!slot)
+            return nullptr;
+        const RTXGIVolume* rtxgi = LiveRTXGI(*slot);
+        return rtxgi ? rtxgi->GetIrradianceAtlas() : slot->publishedAtlas;
     }
 
     std::shared_ptr<Texture2D> ProbeManager::GetDistanceAtlas(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot ? slot->publishedDistanceAtlas : nullptr;
+        if (!slot)
+            return nullptr;
+        const RTXGIVolume* rtxgi = LiveRTXGI(*slot);
+        return rtxgi ? rtxgi->GetDistanceAtlas() : slot->publishedDistanceAtlas;
     }
 
     std::shared_ptr<StorageBuffer> ProbeManager::GetProbeStateBuffer(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot ? slot->probeStateBuffer : nullptr;
+        if (!slot)
+            return nullptr;
+        const RTXGIVolume* rtxgi = LiveRTXGI(*slot);
+        return rtxgi ? rtxgi->GetProbeStateBuffer() : slot->probeStateBuffer;
     }
 
     glm::vec3 ProbeManager::GetGridOrigin(int index) const
@@ -1278,19 +1389,27 @@ namespace Shard::Engine::Rendering {
     uint32_t ProbeManager::GetTileSize(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot ? slot->tileSize : 0;
+        if (!slot)
+            return 0;
+        return LiveRTXGI(*slot) ? kRTXGIProbeTexels : slot->tileSize;
     }
 
     uint32_t ProbeManager::GetAtlasProbesPerRow(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot ? slot->atlasProbesPerRow : 0;
+        if (!slot)
+            return 0;
+        const RTXGIVolume* rtxgi = LiveRTXGI(*slot);
+        return rtxgi ? rtxgi->GetAtlasProbesPerRow() : slot->atlasProbesPerRow;
     }
 
     uint32_t ProbeManager::GetAtlasSize(int index) const
     {
         const VolumeSlot* slot = FindSlot(index);
-        return slot ? slot->atlasSize : 0;
+        if (!slot)
+            return 0;
+        const RTXGIVolume* rtxgi = LiveRTXGI(*slot);
+        return rtxgi ? rtxgi->GetAtlasSize() : slot->atlasSize;
     }
 
 }

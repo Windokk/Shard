@@ -24,6 +24,17 @@ namespace Shard::Engine::Rendering {
             shader.SetVec3("rc_base", glm::vec3(params.rcBase));
             shader.SetFloat("rc_intensity", params.rcIntensity);
             shader.SetInt("rc_debug", params.rcDebug);
+            shader.SetInt("rc_farGrid", params.rcFarGrid);
+            shader.SetFloat("rc_farSpacing", params.rcFarSpacing);
+            shader.SetVec3("rc_farBase", glm::vec3(params.rcFarBase));
+        }
+
+        shader.SetBool("rt_enabled", params.rt);
+        if (params.rt)
+        {
+            shader.SetUVec2("rt_handle", static_cast<uint32_t>(params.rtHandle & 0xFFFFFFFFu), static_cast<uint32_t>(params.rtHandle >> 32));
+            shader.SetFloat("rt_intensity", params.rtIntensity);
+            shader.SetInt("rt_debug", params.rtDebug);
         }
 
         if (!params.probes)

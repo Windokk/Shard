@@ -21,6 +21,8 @@ namespace Shard::Editor::GUI{
             void DrawGISection(Engine::Worlds::World* world);
             void DrawDisplaySection(Engine::Worlds::World* world);
             void DrawReflectionsSection(Engine::Worlds::World* world);
+            // The path-traced pipeline draws : the other lighting settings of the world are not used
+            static bool IsPathTraced();
 
             void ApplySkybox(Engine::Worlds::World* world, const std::string& pathInProject);
 

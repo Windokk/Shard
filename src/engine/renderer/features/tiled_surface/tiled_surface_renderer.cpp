@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstring>
 #include <deque>
+#include <unordered_set>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -61,6 +62,7 @@ namespace Shard::Engine::Rendering::TiledSurface {
     public:
         Surface(const TiledSurfaceDesc& desc, uint32_t serial)
             : m_Desc(desc), m_Cache(desc.pageCapacity), m_LayerRange(desc.pageCapacity, PageHeightRange{ desc.heightOffset, desc.heightScale }),
+              m_LayerWrites(desc.pageCapacity, 0),
               m_MinHeight(std::min(desc.heightOffset, desc.heightOffset + desc.heightScale)),
               m_MaxHeight(std::max(desc.heightOffset, desc.heightOffset + desc.heightScale)), m_ModelId(kModelIdBase + serial) {}
 
@@ -145,6 +147,50 @@ namespace Shard::Engine::Rendering::TiledSurface {
             if (m_Desc.castShadows)
                 renderer.AddOrUpdateCommands({ MakeCommand(m_AroundBounds, true) }, {}, true);
             m_HasCommands = true;
+            return true;
+        }
+
+        // False : nothing of this surface is drawn
+        bool TracedInto(TracedTiles& out)
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            if (m_Closed || !m_HasCommands || !m_Draw || !m_Mesh)
+                return false;
+
+            out.draw = m_Draw.get();
+            out.grid = m_Mesh;
+            out.material = m_Desc.material;
+            out.records.clear();
+            out.shapes.clear();
+
+            // The records hold the view's tiles, then those around. The view reaches beyond the shadow distance the latter stop at : what it has and they lack is added.
+            std::unordered_set<TileId, TileIdHash> taken;
+            const auto take = [&](const std::vector<SelectedTile>& tiles, size_t first) {
+                for (size_t i = 0; i < tiles.size() && first + i < m_Records.size(); ++i)
+                {
+                    if (!taken.insert(tiles[i].id).second)
+                        continue;
+                    const TileInstance& record = m_Records[first + i];
+                    out.records.push_back(record);
+                    uint64_t shape = 1469598103934665603ULL;
+                    const auto mix = [&shape](const void* data, size_t size) {
+                        for (size_t b = 0; b < size; ++b)
+                            shape = (shape ^ static_cast<const uint8_t*>(data)[b]) * 1099511628211ULL;
+                    };
+                    const uint64_t id = tiles[i].id.Key();
+                    mix(&id, sizeof(id));
+                    mix(record.pageScaleOffset, sizeof(record.pageScaleOffset));
+                    mix(&record.pageLayer, sizeof(record.pageLayer));
+                    mix(&record.skirt, sizeof(record.skirt));
+                    mix(&record.heightOffset, sizeof(record.heightOffset));
+                    mix(&record.heightScale, sizeof(record.heightScale));
+                    if (record.pageLayer >= 0)
+                        mix(&m_LayerWrites[size_t(record.pageLayer)], sizeof(uint32_t));
+                    out.shapes.push_back(shape);
+                }
+            };
+            take(m_AroundTiles, m_ViewTiles.size());
+            take(m_ViewTiles, 0);
             return true;
         }
 
@@ -284,6 +330,7 @@ namespace Shard::Engine::Rendering::TiledSurface {
                 else
                 {
                     m_LayerRange[layer] = page.range;
+                    ++m_LayerWrites[size_t(layer)];
                     m_MinHeight = std::min({ m_MinHeight, page.range.offset, page.range.offset + page.range.scale });
                     m_MaxHeight = std::max({ m_MaxHeight, page.range.offset, page.range.offset + page.range.scale });
                 }
@@ -397,6 +444,7 @@ namespace Shard::Engine::Rendering::TiledSurface {
         TilePageCache m_Cache;
         std::deque<Arrived> m_Arrived;
         std::vector<PageHeightRange> m_LayerRange;   // of the page in each layer of the atlas
+        std::vector<uint32_t> m_LayerWrites;         // pages written into each layer
         float m_MinHeight, m_MaxHeight;              // what the tiles are culled within : it only widens
         TiledSurfaceStats m_Stats;
         bool m_Closed = false;
@@ -472,6 +520,14 @@ namespace Shard::Engine::Rendering::TiledSurface {
         ++m_Frame;
         m_Surfaces.erase(std::remove_if(m_Surfaces.begin(), m_Surfaces.end(),
             [&](const std::shared_ptr<Surface>& surface) { return !surface->Sync(renderer, snapshot, m_Frame); }), m_Surfaces.end());
+    }
+
+    void TiledSurfaceRenderer::VisitTracedTiles(const std::function<void(const TracedTiles& tiles)>& visit)
+    {
+        TracedTiles tiles;
+        for (const std::shared_ptr<Surface>& surface : m_Surfaces)
+            if (surface->TracedInto(tiles))
+                visit(tiles);
     }
 
     void TiledSurfaceRenderer::Shutdown(IRenderContext& renderer)

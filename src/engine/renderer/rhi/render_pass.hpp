@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -56,8 +57,14 @@ namespace Shard::Engine::Rendering {
         std::unordered_map<uint64_t, size_t> drawCommandsLookup;
         std::vector<DrawCommand>* externalDrawList = nullptr;
 
+        // Set : the pass is this work (compute dispatches), not draws into a target. It may have no target, and no draw list.
+        std::function<void()> execute;
+
         std::vector<PassAccess> graphAccesses;
         bool graphSideEffects = false;
+        // The target has the display's size, not the scene's, which is smaller while the picture is upscaled : what is drawn over the finished picture through
+        // targets of its own (the editor's outlines)
+        bool displaySized = false;
 
         RenderPass& Reads(const std::string& resource, ResourceUsage usage = ResourceUsage::ShaderRead) { graphAccesses.push_back({resource, usage}); return *this; }
         RenderPass& Writes(const std::string& resource, ResourceUsage usage = ResourceUsage::StorageWrite) { graphAccesses.push_back({resource, usage}); return *this; }

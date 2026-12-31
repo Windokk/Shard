@@ -185,6 +185,10 @@ TEST(QualityPresets, HighIsWhatTheProjectHadBefore) {
     EXPECT_EQ(rendering.maxAnisotropy, renderingBefore.maxAnisotropy);
     EXPECT_EQ(rendering.ssao, renderingBefore.ssao);
     EXPECT_EQ(rendering.ssr, renderingBefore.ssr);
+    EXPECT_EQ(rendering.giQuality, renderingBefore.giQuality);
+    EXPECT_EQ(rendering.foliageDensity, renderingBefore.foliageDensity);
+    EXPECT_EQ(rendering.foliageDistance, renderingBefore.foliageDistance);
+    EXPECT_EQ(rendering.foliageDetail, renderingBefore.foliageDetail);
     EXPECT_EQ(rendering.shadows.enabled, renderingBefore.shadows.enabled);
     EXPECT_EQ(rendering.shadows.directionalResolution, renderingBefore.shadows.directionalResolution);
     EXPECT_EQ(rendering.shadows.cascadeSplits, renderingBefore.shadows.cascadeSplits);
@@ -222,6 +226,8 @@ TEST(QualityPresets, CostGoesUpWithTheLevel) {
         spot = preset.spotResolution;
         point = preset.pointResolution;
     }
+    EXPECT_LT(GetQualityPreset(QualityLevel::UltraLow).foliageDensity, GetQualityPreset(QualityLevel::High).foliageDensity);
+    EXPECT_LT(GetQualityPreset(QualityLevel::UltraLow).foliageDistance, GetQualityPreset(QualityLevel::High).foliageDistance);
     EXPECT_EQ(GetQualityPreset(QualityLevel::UltraLow).msaaSamples, 1u);
     EXPECT_EQ(GetQualityPreset(QualityLevel::UltraHigh).msaaSamples, 8u);
     // the simulation gets finer from Ultra Low to Ultra High
@@ -378,12 +384,14 @@ TEST(QualityResolve, PublishesTheGates) {
     SetActiveQuality(ResolveQuality(RenderingSettings{}, PhysicsSettings{}, selection, hardware, false), hardware);
     EXPECT_FALSE(QualityAllowsSSAO());
     EXPECT_FALSE(QualityAllowsSSR());
+    EXPECT_EQ(QualityMaxGI(), 1u);
     EXPECT_EQ(QualityMaxAnisotropy(), 4u);
     EXPECT_EQ(GetDetectedHardware().gpuName, "NVIDIA GeForce RTX 5060");
 
     SetActiveQuality(ResolveQuality(RenderingSettings{}, PhysicsSettings{}, QualitySelection{}, hardware, false), hardware);
     EXPECT_TRUE(QualityAllowsSSAO());
     EXPECT_TRUE(QualityAllowsSSR());
+    EXPECT_EQ(QualityMaxGI(), 4u);
     EXPECT_EQ(QualityMaxAnisotropy(), 16u);
 }
 
@@ -445,6 +453,7 @@ TEST(QualityProjectFile, SelectionAndNewSettingsRoundTrip) {
     ASSERT_TRUE(ParseQualitySelection("ultra_low", project->GetQualitySettings()->preset));
     project->GetRenderingSettings()->msaaSamples = 1;
     project->GetRenderingSettings()->ssr = false;
+    project->GetRenderingSettings()->giQuality = 2;
     project->GetRenderingSettings()->maxAnisotropy = 8;
     project->GetPhysicsSettings()->velocitySteps = 6;
     project->GetPhysicsSettings()->collisionSteps = 2;
@@ -458,6 +467,7 @@ TEST(QualityProjectFile, SelectionAndNewSettingsRoundTrip) {
     EXPECT_EQ(loaded->GetQualitySettings()->preset.level, QualityLevel::UltraLow);
     EXPECT_EQ(loaded->GetRenderingSettings()->msaaSamples, 1u) << "MSAA off is a value the file keeps";
     EXPECT_FALSE(loaded->GetRenderingSettings()->ssr);
+    EXPECT_EQ(loaded->GetRenderingSettings()->giQuality, 2u);
     EXPECT_EQ(loaded->GetRenderingSettings()->maxAnisotropy, 8u);
     EXPECT_EQ(loaded->GetPhysicsSettings()->velocitySteps, 6u);
     EXPECT_EQ(loaded->GetPhysicsSettings()->collisionSteps, 2u);

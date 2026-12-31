@@ -38,6 +38,9 @@ namespace Shard::Engine::Rendering {
 
             virtual void Bind(uint32_t slot = 0) const = 0;
 
+            // Level 0 of every layer as the image2DArray of `unit`, for a compute shader. False : the backend or the format has no load/store on arrays (only Vulkan has it).
+            virtual bool BindImage(uint32_t unit, TextureAccess access) const { (void)unit; (void)access; return false; }
+
             uint32_t GetWidth() const { return m_Specifications.width; }
             uint32_t GetHeight() const { return m_Specifications.height; }
             uint32_t GetLayerCount() const { return m_Layers; }

@@ -87,7 +87,7 @@ Use the events to react to a change (a press, a plug), and the polled state (`Is
 
 ## Script callbacks are not dispatcher events
 
-The contact events of physics (`ContactAddedEvent`, `ContactPersistedEvent`, `ContactRemovedEvent`, in `engine/physics/physics_events.hpp`) reuse the `Event` base, but they are not sent through the dispatcher : they are handed straight to the scripts of the actors involved, as the `OnContactAdded`, `OnContactPersisted` and `OnContactEnded` overrides of `Script`. They are delivered after the physics step, on the thread that ran it ; a script may read and change bodies, or destroy actors, there.
+The contact events of physics (`ContactAddedEvent`, `ContactPersistedEvent`, `ContactRemovedEvent`, in `engine/physics/physics_events.hpp`) reuse the `Event` base, but they are not sent through the dispatcher : they are handed straight to the scripts of the actors involved, as the `OnContactAdded`, `OnContactPersisted` and `OnContactEnded` overrides of `Script`. The overlap and hit events of the [collision rules](collision.md#events) (`OnOverlapBegin`, `OnOverlapEnd`, `OnHit`) reach scripts the same way. They are delivered after the physics step, on the thread that ran it ; a script may read and change bodies, or destroy actors, there.
 
 The other lifecycle hooks of a script (`OnCreate`, `OnPlay`, `OnTick`, `OnStop`, `OnActivated`, `OnDeactivated`, `OnDestroyed`, `OnWorldLoaded`, `OnWorldUnloaded`) are plain virtual calls too. Use the dispatcher when the sender and the receiver do not know each other ; use the callbacks for what concerns the script's own actor.
 

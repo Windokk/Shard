@@ -16,7 +16,7 @@ sRGB textures --(decoded by the GPU when sampled)--> linear HDR scene --(tonemap
 | Tonemap (`shaders/fb/tonemap.frag`) | Resolves the scene, applies exposure, the tonemapper and the sRGB curve, adds a little dithering against banding in skies and soft shadows, and writes the 8-bit viewport. |
 | Overlays | Grid, outlines, billboards and debug shapes are drawn after tonemapping with their colors unchanged. They depth-test against a copy of the scene depth. |
 
-`Renderer::GetViewportTextureHandle` still returns the final image, used by the editor, `--screenshot` and the player.
+`Renderer::GetViewportTextureHandle` returns the final image, used by the editor, `--screenshot` and the player.
 
 Thumbnails and material previews render straight to an 8-bit target, so `lit.frag` converts the color itself in that case (`outputDisplayColors`, ACES, no exposure).
 
@@ -41,6 +41,6 @@ Debug views treat this differently. *Lit* goes through the full transform. *Unli
 
 ## Notes
 
-- A scene that was lit when everything was clamped will look different. Shadows are brighter (no crushed blacks) and highlights roll off instead of clipping. Adjust *Exposure* first, then light intensities.
+- To set the brightness of a scene, adjust *Exposure* first, then light intensities.
 - Custom shaders that write to the scene target must output linear values, with no gamma applied.
 - A color texture only counts as color if its slot name starts with *albedo*, *diffuse*, *emissive* or *basecolor*. Any other name is treated as linear data.

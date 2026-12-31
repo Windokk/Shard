@@ -83,6 +83,12 @@ namespace Shard::Engine::Rendering {
             void InvalidateStateCache() override;
             void SetDepthSweep(DepthSweep sweep) override;
             bool IsDepthPrepassCandidate(const DrawCommand& command, const RenderPass& pass) override;
+            bool SupportsBindlessTextures() override { return true; }     // descriptor indexing is required by the context
+            bool SupportsRayQuery() override { return VK::Context::Get().GetCaps().rayQuery; }
+            void SetTextureMipBias(float bias) override { VK::Context::Get().SetMipBias(bias); }
+            bool SupportsRayReconstruction() const override { return VK::Context::Exists() && VK::Context::Get().GetRayReconstruction().IsAvailable(); }
+            bool ReconstructRays(const RayReconstructionFrame& frame) override;
+            void ShutdownRayReconstruction() override;
             bool SupportsBlockCompression() override { return VK::Context::Get().GetCaps().blockCompression; }
             GpuProfiler* GetGpuProfiler() override;
             void PersistCaches() override;
@@ -104,6 +110,7 @@ namespace Shard::Engine::Rendering {
             GpuMemory::Status QueryGpuMemory() override;
 
             void BindStorageBuffer(uint32_t binding, uint32_t bufferId);
+            void BindAccelerationStructure(uint32_t binding, VkAccelerationStructureKHR structure);
             void BindStorageImage(uint32_t unit, uint32_t textureId, TextureAccess access, uint32_t mip);
 
             void SetTarget(VKFramebuffer* target);
@@ -162,6 +169,8 @@ namespace Shard::Engine::Rendering {
             void BindPassData(const std::shared_ptr<RenderPass> pass, std::shared_ptr<Material> material);
             void BindLightmap(const DrawCommand& command, const std::shared_ptr<Shader>& shader);
             void ExecuteDepthOnlyDraw(const DrawCommand& command);
+            // Turns the shader's depthPrepass switch on, until the depth sweep ends
+            void EnableDepthPrepassSwitch(const std::shared_ptr<Shader>& shader);
 
             enum class PassGlobalsKind { World = 0, Camera = 1, DepthSweep = 2, Count = 3 };
             bool NeedsPassGlobalsUpdate(uint32_t shaderId, PassGlobalsKind kind);
@@ -176,7 +185,8 @@ namespace Shard::Engine::Rendering {
 
             std::array<uint32_t, 80> m_TextureUnits{};
             std::array<ImageUnit, 16> m_ImageUnits{};
-            std::array<uint32_t, 40> m_StorageBuffers{};
+            std::array<uint32_t, 48> m_StorageBuffers{};
+            std::array<VkAccelerationStructureKHR, 40> m_AccelerationStructures{};    // same binding points as the storage buffers
             uint32_t m_IndirectBuffer = 0;
 
             VKFramebuffer* m_Target = nullptr;

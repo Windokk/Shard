@@ -98,6 +98,52 @@ namespace Shard::Engine::Objects::Components{
         shapes[0].params.Initialize(&BoxParams_descriptor);
     }
 
+    JPH::EAllowedDOFs PhysicsBody::AllowedDOFs() const
+    {
+        using DOFs = JPH::EAllowedDOFs;
+        static constexpr DOFs translation[] = { DOFs::TranslationX, DOFs::TranslationY, DOFs::TranslationZ };
+        static constexpr DOFs rotation[] = { DOFs::RotationX, DOFs::RotationY, DOFs::RotationZ };
+
+        DOFs allowed = DOFs::None;
+        for (int i = 0; i < 3; i++)
+        {
+            if (!lockPosition[i])
+                allowed = allowed | translation[i];
+            if (!lockRotation[i])
+                allowed = allowed | rotation[i];
+        }
+        return allowed;
+    }
+
+    void PhysicsBody::ApplyConstraints()
+    {
+        if (m_BodyID.IsInvalid() || motionType != EMotionType::Dynamic || !m_Shape)
+            return;
+
+        // Going to or from a fully locked body changes the Jolt motion type.
+        if (IsFullyLocked() || m_CreatedFullyLocked)
+        {
+            CreateBody(motionType);
+            return;
+        }
+
+        ApplyMassProperties();
+
+        auto physics = GetEngineContext()->GetPhysicsManager();
+        {
+            JPH::BodyLockWrite lock(physics->GetPhysicsSystem().GetBodyLockInterface(), m_BodyID);
+            if (!lock.Succeeded())
+                return;
+
+            // Jolt drops the locked components of a velocity when it is set.
+            JPH::Body& body = lock.GetBody();
+            body.SetLinearVelocity(body.GetLinearVelocity());
+            body.SetAngularVelocity(body.GetAngularVelocity());
+        }
+        if (activated)
+            physics->GetBodyInterface().ActivateBody(m_BodyID);
+    }
+
     JPH::ShapeRefC PhysicsBody::CreateJoltShape(Physics::PhysicsShape shape, const InstancedStruct& params, EMotionType motion)
     {
         // Jolt shapes have no scale: bake the composed world scale in at creation, otherwise a shape under a scaled actor is the wrong size.
@@ -400,8 +446,15 @@ namespace Shard::Engine::Objects::Components{
             return;
         }
         physics->Collision().Configure(collider, settings, motionType);
+
+        m_CreatedFullyLocked = IsFullyLocked();
+        if (m_CreatedFullyLocked)
+            settings.mMotionType = EMotionType::Kinematic;
+        else if (motionType == EMotionType::Dynamic)
+            settings.mAllowedDOFs = AllowedDOFs();
         m_BodyID = physics->CreateBody(settings, this, std::move(collider));
         m_PoseValid = false;
+        m_VelocityDriven = false;
 
         if (!m_BodyID.IsInvalid())
             GetEngineContext()->GetPhysicsManager()->SetBodyGravity(m_BodyID, gravityMode, customGravity);
@@ -494,7 +547,7 @@ namespace Shard::Engine::Objects::Components{
 
     bool PhysicsBody::GetInterpolationOffset(float alpha, glm::mat4& offset) const
     {
-        if (!m_PoseValid || !activated || motionType != EMotionType::Dynamic)
+        if (!m_PoseValid || !activated || (motionType != EMotionType::Dynamic && !m_VelocityDriven))
             return false;
         if (m_PrevPosition == m_CurrPosition && m_PrevRotation == m_CurrRotation)
             return false;
@@ -545,9 +598,14 @@ namespace Shard::Engine::Objects::Components{
                 // A parent moving never sets this actor's dirty flags, so parented kinematic bodies are pushed every tick.
                 const bool hasParent = std::dynamic_pointer_cast<Actor>(parent->GetParent()) != nullptr;
 
-                if (posDirty || rotDirty || hasParent)
+                if (posDirty || rotDirty || (hasParent && !m_VelocityDriven))
                 {
+                    m_VelocityDriven = false;
                     ApplyTransformToPhysics(dt);
+                }
+                else if (m_VelocityDriven)
+                {
+                    SyncTransformFromPhysics();
                 }
             }
         }
@@ -880,8 +938,11 @@ namespace Shard::Engine::Objects::Components{
 
     void PhysicsBody::SetLinearVelocity(glm::vec3 velocity)
     {
-        if (m_BodyID.IsInvalid() || !activated)
+        if (m_BodyID.IsInvalid() || !activated || IsFullyLocked())
             return;
+
+        if (motionType == EMotionType::Kinematic)
+            m_VelocityDriven = true;
 
         GetEngineContext()->GetPhysicsManager()->GetBodyInterface().SetLinearVelocity(m_BodyID, ToJolt(velocity));
     }
@@ -896,8 +957,11 @@ namespace Shard::Engine::Objects::Components{
 
     void PhysicsBody::SetAngularVelocity(glm::vec3 velocity)
     {
-        if (m_BodyID.IsInvalid() || !activated)
+        if (m_BodyID.IsInvalid() || !activated || IsFullyLocked())
             return;
+
+        if (motionType == EMotionType::Kinematic)
+            m_VelocityDriven = true;
 
         GetEngineContext()->GetPhysicsManager()->GetBodyInterface().SetAngularVelocity(m_BodyID, ToJolt(velocity));
     }
@@ -960,7 +1024,7 @@ namespace Shard::Engine::Objects::Components{
 
     void PhysicsBody::ApplyMassProperties()
     {
-        if (m_BodyID.IsInvalid() || !activated || motionType != EMotionType::Dynamic || !m_Shape)
+        if (m_BodyID.IsInvalid() || !activated || motionType != EMotionType::Dynamic || !m_Shape || IsFullyLocked())
             return;
 
         auto physics = GetEngineContext()->GetPhysicsManager();
@@ -976,7 +1040,7 @@ namespace Shard::Engine::Objects::Components{
         if (overrideMass)
             massProps.ScaleToMass(mass);
 
-        mp->SetMassProperties(mp->GetAllowedDOFs(), massProps);
+        mp->SetMassProperties(AllowedDOFs(), massProps);
     }
 
     void PhysicsBody::SetMass(float newMass)
@@ -1158,6 +1222,10 @@ namespace Shard::Engine::Objects::Components{
                 CreateBody(motionType);
             else
                 shouldUpdateShape = true;
+        }
+        else if (strcmp(name, "lockPosition") == 0 || strcmp(name, "lockRotation") == 0)
+        {
+            ApplyConstraints();
         }
         else if (strcmp(name, "overrideMass") == 0 || strcmp(name, "mass") == 0)
         {

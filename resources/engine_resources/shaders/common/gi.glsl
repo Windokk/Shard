@@ -43,7 +43,7 @@ GIResult GI_EvaluateWorld(GISurface s, out bool hasWorldData)
     if (s.hasBaked && useEnvReflections)
         r.skyVisibility = SkyVisibility(s.bakedIrradiance, s.N);
 
-    int ddgiVolume = ddgi_enabled ? DDGI_PickVolume(s.P) : -1;
+    int ddgiVolume = kSceneReflections && ddgi_enabled ? DDGI_PickVolume(s.P) : -1;
     hasWorldData = s.hasBaked || ddgiVolume >= 0;
 
     if (ddgiVolume >= 0) {
@@ -77,6 +77,7 @@ GIResult GI_EvaluateWorld(GISurface s, out bool hasWorldData)
 }
 
 // Radiance cascades (rc_*.comp) : cascade 0 as SH probes, read through bindless handles.
+// @group RC
 uniform bool rc_enabled;
 uniform uvec2 rc_shHandle;
 uniform uvec2 rc_distHandle;
@@ -86,6 +87,19 @@ uniform float rc_spacing;
 uniform vec3 rc_base;       // integers, as floats : there is no integer vector uniform setter
 uniform float rc_intensity;
 uniform int rc_debug;       // 0 off, 1 irradiance, 2 confidence, 3 raw weight
+// The far field : a coarse grid of probes around the camera, for what is past the cascades. 0 : none.
+uniform int rc_farGrid;
+uniform float rc_farSpacing;
+uniform vec3 rc_farBase;
+// @group
+
+// Hardware ray traced GI (compute/rt/) : the indirect light of each pixel, traced and denoised before the lighting. Deferred only : it is that of the G-buffer's pixels.
+// @group RT
+uniform bool rt_enabled;
+uniform uvec2 rt_handle;    // rgb what comes in (what a surface of albedo 1 reflects), a the share of the sky
+uniform float rt_intensity;
+uniform int rt_debug;       // 0 off, 1 the indirect light alone
+// @group
 
 #define RC_FETCH_SH(t) texelFetch(sampler2D(rc_shHandle), t, 0)
 #define RC_FETCH_DIST(t) texelFetch(sampler2D(rc_distHandle), t, 0)
@@ -104,19 +118,71 @@ GIResult GI_Evaluate(GISurface s)
     if (s.hasBaked && useEnvReflections)
         r.skyVisibility = SkyVisibility(s.bakedIrradiance, s.N);
 
+#ifdef SHARD_DEFERRED_LIGHTING
+    // Hardware ray traced : the pixel's own indirect light. A lightmapped surface keeps its lightmap.
+    if (kSceneReflections && rt_enabled && !s.hasBaked && !s.isTransparent) {
+        vec4 traced = texelFetch(sampler2D(rt_handle), ivec2(s.screenUV), 0);
+        vec3 irradiance = traced.rgb * rt_intensity;
+
+        bool hasWorldData;
+        r = GI_EvaluateWorld(s, hasWorldData);
+        if (rt_debug == 1) { r.diffuse = irradiance; return r; }
+
+        r.diffuse = DDGI_Diffuse(irradiance, s.albedo, s.metallic);
+        r.occlusion = 0.0;      // the rays have met what hides the light : no screen-space occlusion on top
+        if (useEnvReflections) {
+            r.skyVisibility = traced.a;
+            r.specular = IBL_Specular(s.N, s.V, s.albedo, s.metallic, s.roughness) * r.skyVisibility;
+        }
+        // A rough surface's reflection is as wide as what was traced : the traced light stands for it
+        r.specular = mix(r.specular, DDGI_Specular(irradiance, s.N, s.V, s.albedo, s.metallic, s.roughness), smoothstep(0.2, 0.6, s.roughness));
+        return r;
+    }
+#endif
+
     // Radiance cascades : the irradiance of the probes around the surface, the world's own GI (lightmap, sky) where they do not reach. A lightmapped surface keeps its lightmap.
-    if (rc_enabled && !s.hasBaked) {
+    if (kSceneReflections && rc_enabled && !s.hasBaked) {
         RCGrid grid;
         grid.base = ivec3(floor(rc_base + 0.5));
         grid.g = rc_grid;
         grid.tile = rc_tile;
         grid.spacing = rc_spacing;
+        grid.shRow = 0;
+        grid.distRow = 0;
 
         float weight;
         vec3 glossy;
-        vec3 irradiance = RC_Sample(grid, s.P, s.N, DDGI_SpecularDirection(s.N, s.V, s.roughness), s.roughness, true, weight, glossy) * rc_intensity;
-        glossy *= rc_intensity;
+        vec3 reflection = DDGI_SpecularDirection(s.N, s.V, s.roughness);
+        vec3 irradiance = RC_Sample(grid, s.P, s.N, reflection, s.roughness, true, weight, glossy);
         float confidence = smoothstep(0.02, 0.35, weight);
+
+        // Towards the edge of the cascades and past it, the far field takes over from them
+        // Measured from the camera itself, not from the window that follows it in steps of a cell : the handover band slides instead of jumping. 1 where the window's probes stop for
+        // sure (a cell and three quarters inside its half width : the window may lag a quarter of a cell behind, RCManager::WindowBase), 0 a cell and a half before that.
+        vec3 fromCamera = abs(s.P - camPos);
+        float reach = max(fromCamera.x, max(fromCamera.y, fromCamera.z));
+        float outside = rc_farGrid > 0 ? clamp((reach - (float(grid.g) * 0.5 - 3.25) * grid.spacing) / (1.5 * grid.spacing), 0.0, 1.0) : 0.0;
+        if (outside > 0.0) {
+            RCGrid far;
+            far.base = ivec3(floor(rc_farBase + 0.5));
+            far.g = rc_farGrid;
+            far.tile = 8;
+            far.spacing = rc_farSpacing;
+            far.shRow = rc_grid * 9;
+            far.distRow = rc_grid * rc_tile;
+
+            float farWeight;
+            vec3 farGlossy;
+            vec3 farIrradiance = RC_Sample(far, s.P, s.N, reflection, s.roughness, true, farWeight, farGlossy);
+            float nearShare = confidence * (1.0 - outside);
+            float farShare = smoothstep(0.02, 0.35, farWeight) * outside * (1.0 - nearShare);
+            confidence = nearShare + farShare;
+            float inverse = 1.0 / max(confidence, 1e-5);
+            irradiance = (irradiance * nearShare + farIrradiance * farShare) * inverse;
+            glossy = (glossy * nearShare + farGlossy * farShare) * inverse;
+        }
+        irradiance *= rc_intensity;
+        glossy *= rc_intensity;
 
         bool hasWorldData;
         GIResult world = GI_EvaluateWorld(s, hasWorldData);

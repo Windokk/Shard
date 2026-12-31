@@ -358,7 +358,26 @@ namespace Shard::Engine::Rendering::VK {
     void TextureResource::SetSampler(const SamplerKey& key)
     {
         samplerKey = key;
-        m_Sampler = Context::Get().GetSampler(key);
+        SamplerKey used = key;
+        if (followsMipBias && used.maxLod > 0.0f)
+            used.mipBias = Context::Get().GetMipBias();
+        m_Sampler = Context::Get().GetSampler(used);
+    }
+
+    void TextureResource::ApplyMipBias()
+    {
+        std::vector<TextureResource*> following;
+        {
+            std::lock_guard<std::mutex> lock(g_RegistryMutex);
+            for (TextureResource* resource : g_Registry)
+                if (resource && resource->followsMipBias && resource->samplerKey.maxLod > 0.0f)
+                    following.push_back(resource);
+        }
+        for (TextureResource* resource : following)
+        {
+            resource->SetSampler(resource->samplerKey);
+            resource->PublishBindless();
+        }
     }
 
     void TextureResource::PublishBindless()
@@ -372,6 +391,7 @@ namespace Shard::Engine::Rendering::VK {
     {
         std::swap(image, other.image);
         std::swap(samplerKey, other.samplerKey);
+        std::swap(followsMipBias, other.followsMipBias);
         std::swap(m_Sampler, other.m_Sampler);
         PublishBindless();
         other.PublishBindless();

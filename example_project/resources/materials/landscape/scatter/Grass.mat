@@ -1,5 +1,5 @@
 {
-    "doubleSided": false,
+    "doubleSided": true,
     "recievesShadows": true,
     "renderMode": "masked",
     "shader": "shaders/mesh/lit",
@@ -9,9 +9,6 @@
         },
         {
             "metallicMap": "textures/white.png"
-        },
-        {
-            "normalMap": "textures/default_normal.png"
         },
         {
             "metallic": 0.0
@@ -26,19 +23,10 @@
             "opacityMask": "textures/landscape/grass/grass_medium_01_alpha_4k.png"
         },
         {
-            "alphaCutoff": 0.8840000033378601
+            "alphaCutoff": 0.8360000252723694
         },
         {
-            "translucency": 0.15000000596046448
-        },
-        {
-            "foliageGradient": 0.800000011920929
-        },
-        {
-            "foliageRootShade": 0.5
-        },
-        {
-            "foliageGroundBlend": 0.6000000238418579
+            "translucency": 0.4000000059604645
         }
     ]
 }

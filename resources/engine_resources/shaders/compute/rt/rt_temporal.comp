@@ -1,0 +1,160 @@
+#version 460
+
+// Hardware ray traced GI, first half of the denoiser : this frame's rays are averaged with what the last frames found at the same place (the velocity says where that was).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform writeonly image2D uColor;
+layout(rgba16f, binding = 1) uniform writeonly image2D uMomentsOut;   // mean and mean square of the brightness, frames averaged
+layout(rgba16f, binding = 2) uniform writeonly image2D uSurfaceOut;   // distance to the camera, geometric normal
+
+#include "../../common/rt_gbuffer.glsl"
+#include "../../common/rt_cache.glsl"
+
+layout(binding = 42) uniform sampler2D uNoisy;
+layout(binding = 43) uniform sampler2D uVelocity;       // uv(now) - uv(last frame)
+layout(binding = 44) uniform sampler2D uHistory;
+layout(binding = 45) uniform sampler2D uHistoryMoments;
+layout(binding = 47) uniform sampler2D uHistorySurface;
+
+uniform vec3 uPreviousCameraPosition;     // in the positions of this frame
+uniform bool uHistoryValid;
+uniform float uMaxHistory;
+uniform bool uUseCache;                   // the accumulation in the world can be read
+
+// A pixel with no history counts what the world holds for it as this many frames at most : its own rays take over from there
+const float SEEDED_FRAMES = 4.0;
+
+// What the cells around the surface hold : tap 0 is its own, the others are a step aside, so that the edges between cells do not show. False : none.
+bool CachedLight(PixelSurface surface, ivec2 pixel, out vec4 light, out float square, out float samples)
+{
+    uint level;
+    float size = CacheCellSize(surface.position, level);
+    vec3 normal = surface.geometricNormal;
+    vec3 tangent = normalize(cross(abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), normal));
+    vec3 bitangent = cross(normal, tangent);
+    uint noise = CacheHash(uint(pixel.x) + CacheHash(uint(pixel.y)));
+
+    light = vec4(0.0);
+    square = 0.0;
+    samples = 0.0;
+    float total = 0.0;
+    int found = 0;
+    for (int i = 0; i < 5; i++)
+    {
+        vec3 position = surface.position;
+        if (i > 0)
+        {
+            noise = CacheHash(noise);
+            vec2 step = vec2(noise & 0xFFFFu, noise >> 16) / 65536.0 - 0.5;
+            position += (tangent * step.x + bitangent * step.y) * 1.5 * size;
+        }
+
+        uint start;
+        uint key = CacheKey(position, normal, size, level, start);
+        for (uint k = 0u; k < CACHE_PROBES; k++)
+        {
+            CacheCell cell = cacheCells[(start + k) & (CACHE_SLOTS - 1u)];
+            if (cell.key != key)
+                continue;
+            float weight = min(cell.stats.y, 256.0);
+            light += cell.mean * weight;
+            square += cell.stats.x * weight;
+            total += weight;
+            samples += cell.stats.y;
+            found++;
+            break;
+        }
+    }
+
+    if (total <= 0.0)
+        return false;
+    light /= total;
+    square /= total;
+    samples /= float(found);
+    return true;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uColor);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    vec4 noisy = texelFetch(uNoisy, pixel, 0);
+    if (any(isnan(noisy)) || any(isinf(noisy)))
+        noisy = vec4(0.0);
+
+    PixelSurface surface;
+    if (!LoadSurface(pixel, size, surface))
+    {
+        imageStore(uColor, pixel, noisy);
+        imageStore(uMomentsOut, pixel, vec4(0.0));
+        imageStore(uSurfaceOut, pixel, vec4(-1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    vec4 color = vec4(0.0);
+    vec3 moments = vec3(0.0);
+    float total = 0.0;
+    if (uHistoryValid)
+    {
+        vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+        vec2 previous = (uv - texture(uVelocity, uv).rg) * vec2(size) - 0.5;
+        ivec2 corner = ivec2(floor(previous));
+        vec2 f = previous - vec2(corner);
+        float expected = distance(surface.position, uPreviousCameraPosition);
+
+        // Bilinear, over the texels that held the same surface
+        for (int i = 0; i < 4; i++)
+        {
+            ivec2 offset = ivec2(i & 1, i >> 1);
+            ivec2 tap = corner + offset;
+            if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size)))
+                continue;
+
+            vec4 old = texelFetch(uHistorySurface, tap, 0);
+            if (old.x < 0.0 || abs(old.x - expected) > 0.05 * expected + 0.02 || dot(old.yzw, surface.geometricNormal) < 0.85)
+                continue;
+
+            vec4 past = texelFetch(uHistory, tap, 0);
+            // An invalid value taken from the history would be carried on for ever
+            if (any(isnan(past)) || any(isinf(past)))
+                continue;
+
+            float weight = (offset.x == 1 ? f.x : 1.0 - f.x) * (offset.y == 1 ? f.y : 1.0 - f.y);
+            color += past * weight;
+            moments += texelFetch(uHistoryMoments, tap, 0).xyz * weight;
+            total += weight;
+        }
+    }
+
+    float frames = 1.0;
+    vec4 cached;
+    float square, samples;
+    if (total > 0.01)
+    {
+        color /= total;
+        moments /= total;
+        frames = min(moments.z + 1.0, uMaxHistory);
+    }
+    else if (uUseCache && CachedLight(surface, pixel, cached, square, samples))
+    {
+        color = cached;
+        moments = vec3(dot(cached.rgb, vec3(0.2126, 0.7152, 0.0722)), square, 0.0);
+        frames = min(min(samples, SEEDED_FRAMES) + 1.0, uMaxHistory);
+    }
+    else
+    {
+        color = noisy;
+        moments = vec3(0.0);
+    }
+
+    float alpha = 1.0 / max(frames, 1.0);
+    float brightness = dot(noisy.rgb, vec3(0.2126, 0.7152, 0.0722));
+
+    imageStore(uColor, pixel, mix(color, noisy, alpha));
+    imageStore(uMomentsOut, pixel, vec4(mix(moments.xy, vec2(brightness, brightness * brightness), alpha), frames, 0.0));
+    imageStore(uSurfaceOut, pixel, vec4(distance(surface.position, uCameraPosition), surface.geometricNormal));
+}

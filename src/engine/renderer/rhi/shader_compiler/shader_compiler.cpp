@@ -89,7 +89,7 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
 
             // glm matrices are column major
             std::string command = Quoted(slangc) + " " + Quoted(stage.file) + " -target spirv -entry " + entry + " -stage " + SlangStageName(stage.kind) +
-                                  " -matrix-layout-column-major -o " + Quoted(output);
+                                  " -matrix-layout-column-major -I " + Quoted(stage.file.parent_path()) + " -o " + Quoted(output);
             for (const auto& [name, value] : options.defines)
                 command += " -D" + name + "=" + value;
             command += " > " + Quoted(diagnostics) + " 2>&1";
@@ -433,6 +433,11 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
                         entry.readOnly = (binding->decoration_flags & SPV_REFLECT_DECORATION_NON_WRITABLE) != 0;
                         entry.writeOnly = (binding->decoration_flags & SPV_REFLECT_DECORATION_NON_READABLE) != 0;
                         newSet = BindingSets::StorageImages;
+                        break;
+
+                    case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+                        entry.kind = BindingKind::AccelerationStructure;
+                        newSet = BindingSets::StorageBuffers;
                         break;
 
                     default:
@@ -848,6 +853,7 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
             std::vector<std::string> stack;
             std::string error;
         } context;
+        const bool slang = LanguageOfFile(file) == SourceLanguage::Slang;
 
         std::function<std::string(const std::filesystem::path&)> resolve = [&](const std::filesystem::path& path) -> std::string
         {
@@ -900,7 +906,12 @@ namespace Shard::Engine::Rendering::ShaderCompiler {
                     if (close != std::string::npos)
                     {
                         const std::string included = line.substr(open + 1, close - open - 1);
-                        out << resolve(IsEngineInclude(included) ? ResolveEngineInclude(included) : directory / included);
+                        std::filesystem::path target = IsEngineInclude(included) ? ResolveEngineInclude(included) : directory / included;
+                        // Slang looks in the folder of the program's main file next (-I) : headers that include one another by a path from there
+                        std::error_code missing;
+                        if (slang && !IsEngineInclude(included) && !std::filesystem::exists(target, missing))
+                            target = file.parent_path() / included;
+                        out << resolve(target);
                         out << "#line " << (lineNumber + 1) << "\n";
                         continue;
                     }

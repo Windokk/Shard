@@ -53,7 +53,7 @@ Shaders are written in GLSL 4.3. For Vulkan, `ShardShaderCompiler` compiles them
 - resources are assigned a descriptor set by kind: 0 textures, 1 storage buffers, 2 storage images, 3 uniforms, 4 bindless textures
 - `sampler2D(handle)` reads from the bindless array
 
-Some drivers allow only 32 samplers in a fragment shader. `lit.frag` uses 14 : the material's textures (or the G-buffer), the sky, four reflection probes, one array per kind of shadow map, and the emission map. The engine's other textures (AO, reflections, lightmap pages, GI probe atlases) are read through bindless handles. The layout is listed at the top of `lit.frag`.
+Some drivers allow only 32 samplers in a fragment shader. `lit.frag` keeps its sampler units for the material's textures (or the G-buffer), the sky, four reflection probes, one array per kind of shadow map, and the emission, occlusion and subsurface maps. The engine's other textures (AO, reflections, lightmap pages, GI probe atlases) are read through bindless handles. The layout is listed at the top of `lit.frag`.
 
 SPIRV-Reflect runs on the output. A compiled program is saved as a `.spvpack` (SPIR-V plus reflection data), keyed on a hash of the sources, defines and compiler version, so a stale file is never loaded. For shaders inside a plugin folder (one that holds `shard-plugin.json`) the file is written to the user's cache directory instead, never next to the plugin, so the plugin's signature stays valid. A `.spvpack` placed there before signing is read first.
 
@@ -69,7 +69,7 @@ ShardShaderc <shader root> <output dir> [--define NAME[=VALUE]] [--only name] [-
 
 Uniforms that the engine sets by name go in the constant buffer at `[[vk::binding(0, 3)]]`. Textures are `Sampler2D`. See `shaders/examples/slang_tint.slang`.
 
-On Vulkan, `Shader::Create(file, file)` loads a Slang shader directly, and shaderc precompiles them (skipped when `slangc` isn't found). Materials can't use Slang shaders yet, and there is no Slang compute asset.
+On Vulkan, `Shader::Create(file, file)` loads a Slang shader directly, and shaderc precompiles them (skipped when `slangc` isn't found). Materials can't use Slang shaders, and there is no Slang compute asset.
 
 ## Render pipelines
 
@@ -79,10 +79,19 @@ A render pipeline asset defines how a frame is built. They live in `resources/en
 |------------|---------------------------------------------------------------------------------------------------------------|
 | `forward+` | Default. Meshes are lit while drawn, using clustered lights, a depth prepass and MSAA.                         |
 | `deferred` | Opaque and masked geometry is written to a G-buffer and lit in one fullscreen pass. With MSAA on, the G-buffer is multisampled and the pass lights every sample, so the edges are anti-aliased as in `forward+`. Translucent geometry and the sky are still drawn forward. |
+| `path-traced` | The G-buffer's surfaces are lit by a path tracer on the GPU's ray tracing hardware : direct and bounced light, shadows and reflections. Vulkan and a GPU with ray queries ; `deferred` elsewhere. The picture is clean once the camera and the scene are still and the frames are averaged, noisy while they move ; developer builds made with `SHARD_DLSS` denoise and enlarge it with DLSS Ray Reconstruction, and those made with `SHARD_RTXDI` pick and reuse their light samples with ReSTIR. No MSAA. See [`path-tracing.md`](../../design/path-tracing.md). |
 
 To add one, implement `RenderPipeline` and register it with `RenderPipelineRegistry`.
 
-The editor's view modes work with both pipelines. In `deferred`, the lighting pass draws the Normals, Depth, Unlit, GI, SSAO and Shadow Cascades views from the G-buffer. The G-buffer pass writes the UVs, Lightmap UVs and Wireframe colours in place of the albedo. The Shaded Wireframe lines come from one more sweep over the G-buffer's draws. To support the view modes in your own pipeline, set `RenderPass::debugViewRole` on its passes. A pipeline whose `SupportsView` returns false for a view falls back to `forward+` while that view is on.
+`pt.status` says what `path-traced` traces and how many frames it has averaged ; `pt.accumulate`, `pt.bounces` (6) and `pt.firefly_clamp` set it, and `pt.render_scale` (1) draws and traces the scene smaller, then enlarges it. In a build with DLSS, `pt.dlss` (`quality` ; `off`, `dlaa`, `balanced`, `performance`, `ultra`) picks its mode and `pt.render_scale` is ignored while it is on. `pt.samples` (1) traces that many paths a pixel every frame. `pt.indirect_intensity` (1) multiplies the light bounced between surfaces ; direct light, reflections and what is seen through glass are unchanged. In a build with RTXDI, `pt.restir_di`, `pt.restir_gi` and `pt.restir_rays` (all 1) set ReSTIR, and `pt.restir_candidates` (8), `pt.restir_spatial_samples` (2), `pt.restir_radius` (32 pixels) and `pt.restir_history` (20 frames) tune it.
+
+In the editor, all of these are in **Project Settings > Rendering > Path Tracing**, shown while the path-traced pipeline is picked, and saved to `project.cfg`. The pipeline computes all the lighting, so the world's **Global Illumination** model then reads **Hardware path tracing** and nothing else, and SSAO and screen-space reflections are greyed out (translucent surfaces, drawn forward, still take them). The world keeps its own choices for the other pipelines. Picking **Hardware path tracing** as the model while `forward+` or `deferred` draws switches the project to `path-traced`.
+
+It draws the Lit view only, and `forward+` draws the others.
+
+The editor's view modes work with both raster pipelines. In `deferred`, the lighting pass draws the Normals, Depth, Unlit, GI, SSAO and Shadow Cascades views from the G-buffer. The G-buffer pass writes the UVs, Lightmap UVs and Wireframe colours in place of the albedo. The Shaded Wireframe lines come from one more sweep over the G-buffer's draws. To support the view modes in your own pipeline, set `RenderPass::debugViewRole` on its passes. A pipeline whose `SupportsView` returns false for a view falls back to `forward+` while that view is on.
+
+**Lighting programs** (deferred) : the lighting is compiled to hold only what the frame uses among local lights, subsurface / clear coat / translucency, probes and screen or probe reflections, and a sun with a size. A debug view takes the program that holds everything. The picture is the same as with the single program that holds everything ; on an RTX 4070, the pass of a sunlit outdoor scene costs 0.22 ms instead of 0.38 in Vulkan and 0.24 ms instead of 0.99 in OpenGL. Each program is compiled the first time it is needed (about 0.2 s), then cached. `+render.lighting_variants=0` keeps the single program.
 
 ## Ambient occlusion and contact shadows
 
@@ -90,9 +99,13 @@ The screen-space pass computes ground-truth ambient occlusion (GTAO) from the de
 
 A directional light with a non-zero *Source Size* (angular radius in degrees, about 0.27 for the sun) casts percentage-closer soft shadows: the penumbra widens with the distance to the occluder, as in the path tracer. At 0 the shadow keeps the fixed filter of the project settings. TAA hides the sampling noise of both effects.
 
+**Half resolution** : both are computed at half the width and height, then brought back up along the depth of the full picture (`render.ssao_half_resolution`, on by default ; off computes every pixel, about 4 times the cost of the pass). Thin creases come out a little lighter at half resolution. Each of the 3 directions takes 6 samples per side (`render.ssao_steps`, 2 to 16 ; 8 is a little smoother and about a quarter slower).
+
+The GPU occlusion culling of a pass is skipped below `render.occlusion_min_triangles` submitted triangles (250000), where its depth pyramid and dispatches cost more than drawing everything.
+
 ## Anti-aliasing
 
-Only one anti-aliasing system runs at a time : *Project Settings > Rendering > Anti-aliasing > Method* is **None**, **MSAA** or **TAA** (`rendering.antiAliasing` in the project file : `none`, `msaa` or `taa`). MSAA is the default, with the samples chosen below it. `render.msaa on` turns TAA off and `render.taa on` turns MSAA off. A project file from before the choice, with both on, becomes TAA.
+Only one anti-aliasing system runs at a time : *Project Settings > Rendering > Anti-aliasing > Method* is **None**, **MSAA** or **TAA** (`rendering.antiAliasing` in the project file : `none`, `msaa` or `taa`). MSAA is the default, with the samples chosen below it. `render.msaa on` turns TAA off and `render.taa on` turns MSAA off. A project file that turns both on is read as TAA.
 
 MSAA smooths geometry edges only. Temporal anti-aliasing (`render.taa on|off` at run time) offsets the camera by a sub-pixel amount every frame and accumulates the previous frames, which also smooths shading and highlights. It runs on the linear HDR scene before the post-process effects, follows motion with the velocity map and clips the history against the neighbourhood of the current frame. It is off in the debug view modes. Overlays drawn on the finished image (editor gizmos, grid) are not offset.
 
@@ -111,7 +124,7 @@ The maps of each kind of light are the layers of one texture array : one for the
 | Setting | Key | Default | |
 |---|---|---|---|
 | Enable Shadows | `enabled` | on | Off, every light is unshadowed. |
-| Distance | `distance` | 0 | How far from the camera (along its view direction) shadows are drawn, in world units, for every kind of light and the fog. They fade out over the last 10 %. The camera still renders up to its own far plane. The sun's cascades are fitted to this range, and point and spot lights entirely beyond it render no shadow map. 0 follows the camera's far plane. Projects saved with `directionalDistance` are read as `distance`. |
+| Distance | `distance` | 0 | How far from the camera (along its view direction) shadows are drawn, in world units, for every kind of light and the fog. They fade out over the last 10 %. The camera still renders up to its own far plane. The sun's cascades are fitted to this range, and point and spot lights entirely beyond it render no shadow map. 0 follows the camera's far plane. `directionalDistance` is accepted as another name of `distance`. |
 | **Directional** | | | |
 | Resolution | `directionalResolution` | 2048 | Side of each cascade's map. |
 | Cascades | `cascadeSplits`, `cascadeColors` | 3 cascades (splits 0.27, 0.54; red, green, blue) | Edited as a bar : drag a handle to move the split between two cascades, right-click it to merge them, *Split* / *Remove* add or drop one. `cascadeSplits` holds where each cascade but the last ends, as a fraction (0 to 1, ascending) of the range from the camera's near plane to *Distance* ; `cascadeColors` holds one `[r, g, b]` per cascade, shown in the Shadow Cascades debug view. 1 to 6 cascades. |
@@ -132,6 +145,8 @@ The maps of each kind of light are the layers of one texture array : one for the
 | Resolution | `pointResolution` | 1024 | Side of each of the six faces of a point light's cube map. |
 | Depth Bias | `pointDepthBias` | 0.02 | In world units. |
 | Filter Samples / Radius | `pointFilterSamples` / `pointFilterRadius` | 20 / 0.05 | Taps (1 to 20) spread on a disc of that radius, in world units at the surface. 1 is a hard edge. |
+
+**Shadow cache** : the maps of a frame are kept while nothing that casts into them changes, so a still scene pays nothing for them. `+render.shadow_cache=0` draws them every frame, to profile them.
 
 ## Area lights
 
@@ -164,7 +179,7 @@ A `lit` material computes its opacity as albedo alpha × `opacityMask` (red chan
 
 The Material Editor shows these in its Opacity section. Every edit applies to the loaded material at once ; Save writes the file, Revert goes back to it.
 
-A shader groups its parameters for the Material Editor with a comment : `// @group Subsurface` before a uniform or a sampler opens a group, which holds every declaration up to the next `// @group` (alone, it closes the group). The editor shows each group as a collapsible section and as a submenu of *Add parameter*, and the comment at the end of a declaration is the tooltip of the parameter. The `lit` shader has the groups Subsurface and Transmission.
+A shader groups its parameters for the Material Editor with a comment : `// @group Subsurface` before a uniform or a sampler opens a group, which holds every declaration up to the next `// @group` (alone, it closes the group). The editor shows each group as a collapsible section and as a submenu of *Add parameter*, and the comment at the end of a declaration is the tooltip of the parameter. The groups may be declared in an included file too. The `lit` shader has the groups Clear coat, Foliage, Emissive, SSR, RC (both set by the engine), Subsurface and Transmission. A material whose `recievesShadows` is false gets neither the shadow maps nor the contact shadow, in the forward and deferred pipelines.
 
 Shadow maps read the mask too : a masked surface casts a shadow with the same holes.
 
@@ -200,9 +215,11 @@ What it does, with every directional, spot and point light, in the forward and t
 - the light that reaches the back of a part comes through, tinted, brighter when looking into the light. On a closed mesh (a hand, an ear) the distance it crosses is read from the light's shadow map, between the first surface it meets and the point you see, so the fingers glow and the thick wrist stays dark ;
 - the screen-space occlusion weighs less in the crevices, because the scattered light comes back out of them.
 
-In the deferred pipeline a screen-space blur finishes the job : after the lighting, the lit colour of the subsurface pixels goes through a separable Gaussian (two passes, before the fog and the anti-aliasing). Its width per channel is `subsurfaceRadius` times the tint of `subsurfaceColor` (red wider than blue for skin), converted to pixels at the depth of the pixel, and a neighbour only counts if it is a subsurface pixel at a close depth, so the light does not leak onto what is behind. The strength is the `subsurface` amount times the console variable `render.sss.blur` (0 off, 1 default). The blur works on the light : the lit colour is divided by the albedo before it is blurred and multiplied back after, so the texture stays sharp and the edges of an albedo detail do not take a colour fringe. The narrowest channel keeps at least 35 % of the width of the widest, for the same reason on a lit edge next to a shadow. The specular goes through the blur too and is softened a little ; the forward pipeline has no blur.
+In the deferred pipeline a screen-space blur finishes the job : after the lighting (before the fog and the anti-aliasing), the diffuse light of the subsurface pixels is blurred along x, then along y. The kernel is the radial distribution of Burley's normalized diffusion : a sharp core, so that the relief and the shadows keep their shape, and a long tail that carries the colour. Its width per channel is `subsurfaceRadius` times the tint of `subsurfaceColor` (red wider than blue for skin). A neighbour is weighed by its distance in the scene, depth included, not on the screen : light does not jump from a finger to what is behind it, and the blur narrows on a slope. Only subsurface pixels are gathered. The strength is the `subsurface` amount times the console variable `render.sss.blur` (0 off, 1 default).
 
-Limits : the in-shader part is a model in the lighting, so it does not bleed across a shadow edge, and the blur only reaches the pixels of the screen. The thickness read from the shadow map is one tap : it ignores the shape of the object between, so a thin gap between two fingers counts as thickness, and an unrelated occluder dims the light by its distance. It needs the light to cast shadows. A sheet (a leaf, a petal) lets the light of a spot, point or sun behind it through with its shadow looked up from the far side. For a leaf use a masked, double-sided material, a `thickness` of a millimeter or two and a `subsurfaceRadius` of a few millimeters. Area lights, the grass shading, the path tracer and the bakes do not read it. The two maps take sampler units 20 and 21.
+The highlights, the reflections and the emission are not blurred : the lighting pass writes in the alpha of each subsurface pixel the share of its colour that is diffuse light. That light is divided by the albedo before the blur and multiplied back after, so the texture stays sharp. The narrowest channel keeps at least 35 % of the width of the widest, to avoid a colour fringe on a lit edge next to a shadow. With the temporal anti-aliasing the taps move from frame to frame. The forward pipeline has no blur.
+
+Limits : the in-shader part is a model in the lighting, so it does not bleed across a shadow edge, and the blur only reaches the pixels of the screen. The thickness read from the shadow map is the distance to the first surface the light meets : it ignores the shape of the object between, so a thin gap between two fingers counts as thickness, and an unrelated occluder dims the light by its distance. It needs the light to cast shadows. A sheet (a leaf, a petal) lets the light of a spot, point or sun behind it through with its shadow looked up from the far side. For a leaf use a masked, double-sided material, a `thickness` of a millimeter or two and a `subsurfaceRadius` of a few millimeters. Area lights, the grass shading, the path tracer and the bakes do not read it. The two maps take sampler units 20 and 21.
 
 ## Glass
 
@@ -244,7 +261,7 @@ Limits : the path tracer and the bakes have no fog, a translucent surface takes 
 
 ## Ambient
 
-*World Settings > Ambient* sets `ambient_color` in the world file : an HDR `[r, g, b]` (a component can exceed 1) added to every surface, scaled by its albedo, on top of the lighting. Worlds saved with the older single number `ambient_intensity` load it as a grey. A material can override it with an `ambientColor` uniform (`[r, g, b]`).
+*World Settings > Ambient* sets `ambient_color` in the world file : an HDR `[r, g, b]` (a component can exceed 1) added to every surface, scaled by its albedo, on top of the lighting. A single number `ambient_intensity` is accepted too and read as a grey. A material can override it with an `ambientColor` uniform (`[r, g, b]`).
 
 ## Global illumination
 
@@ -252,19 +269,46 @@ Limits : the path tracer and the bakes have no fog, a translucent surface takes 
 
 | Model | What it does |
 |---|---|
-| Auto (default) | The lightmaps on static models, the probe volumes where one exists, else the sky. What a world did before the model could be picked. |
+| Auto (default) | The lightmaps on static models, the probe volumes where one exists, else the sky. |
 | Off | The sky and the ambient colour only. |
 | Baked lightmaps | The lightmaps on static models, frozen. |
 | Probe volumes (DDGI) | Probe volumes, with the lightmaps as the base layer. |
+| Probe volumes (NVIDIA RTXGI) | The same volumes, updated by the [NVIDIA RTXGI-DDGI](https://github.com/NVIDIAGameWorks/RTXGI-DDGI) SDK. Vulkan only (elsewhere it behaves as Probe volumes (DDGI)), and only in a build with `SHARD_RTXGI` on. |
 | Radiance cascades | Camera-centred 3D cascades traced in the scene (below). Where they do not reach, the probe volumes and the lightmaps light the surface. |
+| Ray traced (hardware) | Rays from every visible pixel, traced by the GPU's ray tracing hardware (below). Vulkan, a GPU with ray queries and the deferred pipeline ; elsewhere it behaves as Probe volumes (DDGI). |
 
 Each model has settings the editor generates (`gi.settings`, saved with the world). `gi.status` says which model is in use, `gi.timings` the GPU time of its passes (with `render.gpu_timers true`). Bakes (lightmaps, probes) work whatever the model.
 
+### Ray traced (hardware)
+
+From every visible pixel, paths are traced in acceleration structures built over the scene's triangles (`VK_KHR_ray_query`), lit at each hit by the lights, their shadows, the emissive surfaces and the sky. One frame is noisy : it is averaged with the previous frames, followed through motion, then filtered across neighbouring pixels of the same surface. The indirect diffuse light has the detail of the picture, contact shadows included, and there are no probes to place or to leak.
+
+| Setting | Default | |
+|---|---|---|
+| `samples` | 1 | paths per pixel and per frame (1 to 8) |
+| `bounces` | 2 | surfaces a path goes through (1 to 4). A bright closed room is too dark with 2 ; 4 is closer to the path tracer and costs about twice the tracing time |
+| `feedback` | on | a path ends with the light the last frame found on the surface it reached, so more bounces add up over the frames at almost no cost. Only surfaces that were on screen have it |
+| `cache` | on | accumulation in the world : the light is also added up in cells laid on the surfaces, which keep it while off screen. What comes into view while the camera turns starts from there instead of from its own ray |
+| `history` | 32 | frames averaged at most. Higher is calmer and follows a change of light more slowly |
+| `filterPasses` | 4 | passes of the spatial filter (0 to 5) |
+| `intensity` | 1 | |
+| `debug` | off | `irradiance` shows the light alone, `noisy` one frame of it, without the reused light |
+
+The quality presets cap them : `low` traces one path of one bounce, `medium` one of two bounces, `high` at most two paths.
+
+Lightmapped surfaces keep their lightmap. Glass and the forward+ pipeline are lit by the probe volumes and the sky. Bounce light ignores normal maps, and a skinned mesh is traced in its bind pose.
+
 ### Radiance cascades
 
-A cube of cascades follows the camera. Cascade 0 has the densest probes (every 0.5 m by default) with a few directions each (4x4) and short rays (1 m) ; each cascade above has 2x fewer probes per axis, 4x more directions and rays 4x longer, so together the rays go out to tens of metres. The rays are traced in the scene's BVH (the one the probe volumes use, built once when the model is chosen) and shaded like a probe's : the lights, their shadows, the materials, and the light the surface already gets, read back from the previous frame. A ray that finds nothing in its interval lets the cascade above complete it ; the sky only enters at the last cascade, and a scene with no sky gets none. The cascades are merged from the coarsest to cascade 0, each probe interpolating the 8 probes above it and dropping the ones a wall hides from it ; cascade 0 is projected on L2 spherical harmonics, which the surface shader reads (8 probes, weighted by distance, the side of the surface and what the probe sees in its direction). Nothing depends on the screen : there is no off-screen case, and glass and the forward and deferred pipelines are lit the same way. Models that move (a changed world matrix, or static lighting off) are traced from a second BVH, so they light and shade their surroundings ; a skinned mesh is traced in its bind pose and an instance batch (grass) stays static. Rough surfaces (roughness above 0.2, fully from 0.6) also reflect the cascades' light, blurred by their roughness ; smooth ones keep the sky, the reflection probes and SSR.
+A cube of cascades follows the camera. Cascade 0 has the densest probes (every 0.5 m by default) with a few directions each (4x4) and short rays (1 m) ; each cascade above has 2x fewer probes per axis, 4x more directions and rays 4x longer, so together the rays go out to tens of metres. The rays are traced in the scene's BVH (the one the probe volumes use, built once when the model is chosen) and shaded like a probe's : the lights, their shadows, the materials, and the light the surface already gets, read back from the previous frame. A ray that finds nothing in its interval lets the cascade above complete it ; the sky only enters at the last cascade, and a scene with no sky gets none. The cascades are merged from the coarsest to cascade 0, each probe interpolating the 8 probes above it and dropping the ones a wall hides from it ; cascade 0 is projected on L2 spherical harmonics, which the surface shader reads (8 probes, weighted by distance, the side of the surface and what the probe sees in its direction). The diffuse light does not depend on the screen : there is no off-screen case, and glass and the forward and deferred pipelines are lit the same way. Models that move (a changed world matrix, or static lighting off) are traced from a second BVH, so they light and shade their surroundings ; a skinned mesh is traced in its bind pose and an instance batch (grass) stays static. Rough surfaces (roughness above 0.2, fully from 0.6) also reflect the cascades' light, blurred by their roughness ; smooth ones keep the sky, the reflection probes and SSR.
 
-Limits : thin walls no longer leak in the test scene (two rooms and a 0.2 m wall, whatever the position of the world against the probes) but a thin wall that moves leaks for up to half a second ; the specular is a soft SH reflection, not a trace.
+**Stability.** Each frame adds new rays to what the probes remember. After a light, a model or the sky changes they all follow quickly ; while the lighting stays the same each probe relies more and more on what it remembers, and the noise of the indirect light dies down. A camera move only brings new probes in at the edge of the cascades : those follow quickly, the others keep what they have gathered.
+
+**Past the cube.** A *far field*, one coarse set of probes (at most 24 per axis, 64 m wide by default, so 2.7 m apart), is traced a few probes at a time and takes over from the cascades towards the edge of their cube. It lights what is in the distance and the bounces out there ; being coarse, it can let light through a thin wall that the cascades would stop.
+
+**Sharp reflections.** When SSR runs (deferred pipeline, with its temporal filtering), the reflection rays that leave the screen or that the screen cannot answer are traced in the BVH and lit like a probe ray, so a smooth surface reflects what is behind the camera. It costs about one ray per traced pixel (SSR's *Resolution* divides it) : 2.6 ms at 1280x720 at full resolution on an RTX 4070 laptop. Only pixels under SSR's *Max Roughness* trace.
+
+Limits : thin walls do not leak in the test scene (two rooms and a 0.2 m wall, whatever the position of the world against the probes) but a thin wall that moves leaks for up to half a second ; without SSR the specular is only the soft SH reflection.
 
 | Setting | Default | |
 |---|---|---|
@@ -276,12 +320,17 @@ Limits : thin walls no longer leak in the test scene (two rooms and a 0.2 m wall
 | Bounce gain | 0.9 | Share of the light of a surface that its neighbours read back (below 1). |
 | Intensity | 1 | |
 | Far cascades : trace 1 frame in | 2 | The cascades from the third on change slowly and are traced in turns. |
-| Merge wall rays | 2 | 0 none (cheapest, the light of the next room leaks through walls), 1 each direction checks its own path, 2 also checks that the upper probes are on the same side of a wall. The tests are refreshed every 32 frames, a moving model takes that long to be seen. |
+| Merge wall rays | 2 | 0 none (cheapest, the light of the next room leaks through walls), 1 each direction checks its own path, 2 also checks that the upper probes are on the same side of a wall. The tests are refreshed over 32 frames while the geometry changes, so a moving model takes that long to be seen. |
+| Far field size | 64 m | Side of the far field ; 0, or no more than the cube of the cascades, turns it off. |
+| GPU budget | 0 (none) | Milliseconds the cascades may cost. Over it, their rays are traced less often, in three steps : the far cascades and the far field first, then cascade 1, then cascade 0. Light then takes longer to follow a change. It is a best effort : at the last step the pass can still be over (medium on Sponza goes from 2.6 to 1.9 ms). The GPU timers are switched on while a budget is set. |
+| Traced reflections | on | The SSR misses traced in the BVH (above). Off under the Low quality preset. |
 | Debug view | off | irradiance, confidence (how much of the probes around the pixel are usable), weight. |
 
-`gi.timings` lists the passes : RC Trace, RC Visibility, RC Merge, RC SH. Worlds that chose the removed screen-space model open with this one and its defaults.
+**Cost.** `RCPass` on Sponza at 1280x720, RTX 4070 laptop, camera still : low 1.2 ms, medium 2.6 ms, high 3.6 ms plus the far field, ultra 9 ms plus the far field (OpenGL ; Vulkan is a little cheaper). A moving camera averages about 5 ms at medium, with peaks around 14 ms, as the probes entering the windows are tested. The project's [quality preset](#quality-presets) caps the quality.
 
-Limits : the BVH is the scene as it was when the model was chosen or when a model was added or removed, so moving objects are not in it (they are lit, they do not light) ; the cascades cover a cube around the camera, and beyond it the probe volumes and the lightmaps of the world, or nothing, light the surface ; a lightmapped surface keeps its lightmap, the cascades only light the dynamic ones ; 16 directions per probe make the shadows of thin things soft ; the shaders are OpenGL, and Vulkan is not checked.
+`gi.timings` lists the passes : RC Trace, RC Visibility, RC Merge, RC SH (the traced reflections are part of `SSRPass`).
+
+Other limits : past the far field the probe volumes and the lightmaps of the world, or nothing, light the surface ; a lightmapped surface keeps its lightmap, the cascades only light the dynamic ones ; 16 directions per probe make the shadows of thin things soft.
 
 ## Reflection probes
 
@@ -332,61 +381,70 @@ Orthographic cameras and the studio views (material previews) have no SSR. The t
 
 ## Instance batches
 
-An instance batch (`instance_batch_create` in `shard.render`, up to 4096 instances) is one mesh drawn many times : grass, debris, props. The renderer draws each sub-mesh of a batch with **one draw call**, in every pass. The transforms sit in a storage buffer (binding 30) that the `INSTANCED` variant of the pass's vertex shader reads ; the batch is culled as a whole, against the box of all its instances, so a batch should hold instances that stand close together. On Vulkan its instances are then culled one by one (below).
-
-A batch can also have **the GPU make its instances** (`instance_batch_generate`, ABI 1.19). The plugin gives it a *field of ground* instead of a list : the height and a density from 0 to 1 at the samples of a square grid around the batch's origin, plus the cell size, the seed, the scale range, how much to follow the ground's normal and the slope range. `shaders/compute/instances/generate_instances.comp` puts one jittered candidate in each cell, keeps it by the density and the slope, and writes its transform into the batch's buffer, once, at the first culling ; a dropped candidate is a zero matrix, which the culling skips. Nothing is listed on the CPU, so a patch costs its field (a few tens of kilobytes) and not 64 bytes an instance, and the same seed always gives the same instances. Several meshes share one rule by each keeping the candidates a seeded draw sends to it (`pickIndex` of `pickCount`). The landscape plugin does this for its foliage on flat grids ; round planets and the props still list their instances.
+An instance batch (`instance_batch_create` in `shard.render`, up to 4096 instances) is one mesh drawn many times : grass, debris, props. The renderer draws each sub-mesh of a batch with **one draw call**, in every pass. The transforms sit in a storage buffer (binding 30) that the `INSTANCED` variant of the pass's vertex shader reads. The batch is culled as a whole, against the box of all its instances, so a batch should hold instances that stand close together ; on Vulkan its instances are also culled one by one (below).
 
 A vertex shader of your own does what `lit.vert` does under `#ifdef INSTANCED` (`#include "engine:common/instancing.glsl"`, then `model * InstanceMatrix()` instead of `model`). One that does not, is drawn one instance at a time.
 
-**Per-instance culling and levels of detail** (Vulkan). Before each pass, a compute shader (`compute/culling/instance_cull.comp`) keeps the instances of a batch that the view's frustum holds and that have not faded out, and sorts them by level of detail ; the draws are indirect. The camera's passes share one result, each shadow view has its own. `InstanceMatrix()` follows, so a shader of your own needs nothing more.
+A batch with a translucent material is drawn one instance at a time, so that its instances are sorted against the rest of the scene, unless it has `SHARD_OBJECT_SINGLE_DRAW`. The OpenGL backend draws batches in one call too, with the first level of detail only. A batch without `SHARD_OBJECT_CAST_SHADOWS` is left out of the shadow maps.
 
-The engine makes two lower levels of a batch's mesh the first time it is used, from 300 triangles up, skinned meshes excepted : about a quarter and a tenth of the triangles. A mesh of many small separate pieces (blades, leaf cards) keeps fewer pieces and widens them ; edges are then collapsed by the quadric error metric. A level takes over when an instance's radius on screen falls under a quarter, then 8 %, of half the screen height, measured from the main camera, shadows included.
+### Instances made by the GPU
 
-| Console variable | Default | |
-| --- | --- | --- |
-| `render.instance_culling` | true | false : every instance of a visible batch is drawn |
-| `render.instance_lod` | true | false : the full mesh at every distance |
-| `render.instance_lod_bias` | 1 | above 1 the levels switch farther away, below 1 closer |
-| `render.wind_direction` | 21.8 | the horizontal way the wind blows, in degrees from +X towards +Z |
-| `render.instance_thinning` | 0.75 | share of a fading batch's instances left out at the far end of its fade (0 to 0.9) ; the ones that stay grow to cover for it |
-| `render.foliage_lod_bias` | 0.5 | multiplies `render.instance_lod_bias` for swaying batches (grass) : their levels switch closer |
-| `render.ssao_foliage` | false | draw swaying batches (grass) into the occlusion prepass too |
-| `render.velocity_foliage` | false | draw swaying batches (grass) into the velocity pass too (TAA reads it) ; off, the blades are drawn with the history clipping alone |
-| `render.foliage_lighting` | true | light swaying batches (grass) with a shader path of their own in the forward pipelines : the sun with its cascade shadows, the point and spot lights and the sky diffuse, without the normal map, the reflections (environment, probes, SSR), the screen-space occlusion or the contact shadow. It falls back to the full shading with a lightmap, GI probes, a clear coat, transmission, emission, a metallic material, the debug views or excluded lighting terms. About 4 ms less on 500000 blades at 1080p |
-| `render.foliage_shadow_rate` | 15 | updates per second of the shadows of swaying batches |
-| `render.foliage_shadow_step` | 4 | metres the camera moves before those shadows are drawn again |
-| `render.wind_gust` | 0.5 | how much the wind rises and falls from place to place (0 to 1) |
-| `render.wind_gust_scale` | 90 | metres between two gusts |
-| `render.instance_shadow_lod_bias` | 0.5 | multiplies the level-of-detail distances in shadow views : a coarser mesh in the shadow maps |
-| `render.instance_shadow_distance` | 0 | metres past which instances leave the shadow maps (0 : each batch's `shadowDistance`, or all) |
-| `render.impostors` | true | draw a batch's last level as its baked billboard when it asks for one |
+With `instance_batch_generate`, the plugin gives a batch a *field of ground* instead of a list : the height and a density from 0 to 1 at the samples of a square grid around the batch's origin, plus the cell size, the seed, the scale range, how much to follow the ground's normal and the slope range. `shaders/compute/instances/generate_instances.comp` puts one jittered candidate in each cell, keeps it by the density and the slope, and writes its transform into the batch's buffer, once, at the first culling ; a dropped candidate is a zero matrix, which the culling skips. Nothing is listed on the CPU, so a patch costs its field (a few tens of kilobytes) and not 64 bytes an instance, and the same seed always gives the same instances. Several meshes share one rule by each keeping the candidates a seeded draw sends to it (`pickIndex` of `pickCount`). The landscape plugin does this for its foliage on flat grids ; on round planets, and for props, it lists the instances.
 
-**Wind and fade** (`shard.render` 1.3). A batch may ask for both in its `ShardInstanceBatchDesc`, and every pass applies them in the vertex shader, so shadows and motion vectors follow :
+### Culling and levels of detail
+
+On Vulkan, before each pass, a compute shader (`compute/culling/instance_cull.comp`) keeps the instances of a batch that the view's frustum holds and that have not faded out, and sorts them by level of detail ; the draws are indirect. The camera's passes share one result, each shadow view has its own. `InstanceMatrix()` follows, so a shader of your own needs nothing more.
+
+The engine makes up to three lower levels of a batch's mesh the first time it is used, from 300 triangles up, skinned meshes excepted : about 25 %, 8 % and 2 % of the triangles. A level that would not remove at least 30 % of the triangles of the one before it ends the chain. A mesh of many small separate pieces (blades, leaf cards) keeps fewer pieces and widens them ; edges are then collapsed by the quadric error metric. A level takes over when an instance's radius on screen falls under 25 %, 8 %, then 2.5 % of half the screen height, measured from the main camera, shadows included. Around a switch both levels are drawn for a short range of distance, dithered, each with a share of the pixels.
+
+**Impostors** (`impostor` in the batch description, 4 to 16 views). The engine bakes the batch's mesh once, in the background (one mesh a frame), into an albedo atlas and a normal atlas of `views x views` views from the hemisphere above. The billboard replaces the last mesh level under 6 % of half the screen height : a quad turned to the camera whose fragment shader blends the nearest views. It is drawn in the main pass only, never in shadows or depth passes. Until it is ready the mesh's own last level stays. `shadowDistance` in the same description leaves the batch out of the shadow maps past that many metres.
+
+### Wind and fade
+
+A batch asks for both in its `ShardInstanceBatchDesc` (`shard.render` 1.3), and every pass applies them in the vertex shader, so shadows and motion vectors follow :
 
 - `windStrength` : how far, in metres, the top of an instance sways. The lowest point of the mesh stays put and the bend grows with the square of the height. Gusts travel along `render.wind_direction` and carry on from one batch to the next ; a quicker flutter across the wind, out of step from one instance to the next, rides on top. `render.wind` scales it for the whole scene (0 to 2).
 - `fadeStart`, `fadeEnd` : the distance to the main camera where an instance starts to shrink towards its origin, and where it is gone. It needs no transparency, so it works with opaque materials.
 
 A shader of your own gets them with `InstanceWorldPosition(model, localPosition)` in place of `model * InstanceMatrix() * position`. A batch drawn one instance at a time has neither.
 
-A batch without `SHARD_OBJECT_CAST_SHADOWS` is left out of the shadow maps. One that casts and sways has them drawn again every frame : for grass, shadows cost far more than the wind itself.
+A batch that casts shadows and sways has them drawn again while it moves : for grass, shadows cost far more than the wind itself.
 
-**Hierarchical wind** (`windMode` 1). The vertex colour of the mesh drives the sway : red is the branch, green the flutter of a leaf, blue its phase. `windMode` 0 keeps the sway by height.
+**Hierarchical wind** (`windMode` 1). The vertex colour of the mesh drives the sway : red is the branch, green the flutter of a leaf, blue its phase. `windMode` 0 sways by height.
 
 **Wind zones** (`shard.render` 1.5, `set_wind_zones`). A zone is a sphere (`ShardWindZone` : position, radius, strength, direction, directionWeight) inside which the wind is the zone's at the centre and the scene's at its edge. A plugin's zones replace the ones it set before ; of every plugin's, the 8 nearest the camera apply. Gusts (`render.wind_gust`) make the wind stronger or weaker from place to place on top of it.
 
+### Foliage batches
+
+A batch is foliage (grass) when it sways (`windStrength` above 0) or when the GPU makes it from a field of ground (`instance_batch_generate`), wind or not. Foliage gets the foliage console variables below, the grass parameters, the interactors and the quality preset's foliage distance and density (those two not with `windMode` 1).
+
+**Grass look.** Parameters of the `lit` material shape a foliage batch, all 0 by default. `foliageGradient` (0 to 1) darkens and enriches the root of a blade and lightens and yellows its tip ; `foliageRootShade` (0 to 1) darkens the foot, in place of the screen-space occlusion that grass does not get ; `foliageGroundBlend` (0 to 1) fades the foot into the colour of the ground, when the batch knows it (a batch made by `instance_batch_generate` carries it : the field's samples hold 5 floats, the height, the density and the ground's linear RGB, which the plugin may leave at 0) ; `foliageNormal` (0 to 1) bends the normals towards the instance's up direction. With `translucency` and `instanceVariation` (see [Foliage](#foliage)), they work in the forward and deferred pipelines and cost a few instructions in the fragment shader. The root-to-tip coordinate comes from the mesh's height and the batch's wind range, or from the vertex colour's red in hierarchical mode.
+
 **Per-instance custom data** (`instance_batch_set_custom`). Four floats an instance, read by the `lit` shader (the first drives the colour variation, and a material shader reads all four with `InstanceCustom()`). A batch without them falls back to a hash of the instance.
 
-**Impostors** (`impostor` in the batch description, 4 to 16 views). The engine bakes the batch's mesh once, in the background (one mesh a frame), into an albedo atlas and a normal atlas of `views x views` views from the hemisphere above, and draws it as the batch's last level of detail : a quad turned to the camera whose fragment shader blends the nearest views. The baked billboard is drawn in the main pass only, never in shadows or depth passes. Until it is ready the mesh's own last level stays. `shadowDistance` in the same description leaves the batch out of the shadow maps past that many metres.
+**Pushing the foliage aside.** `Render::SetInteractors` (`shard.render` 1.4) gives up to 64 spheres ; the 8 nearest to the camera lean the foliage away and flatten it. The shadows of swaying batches are redrawn at `render.foliage_shadow_rate`, when the camera has moved `render.foliage_shadow_step`, or when an interactor has moved.
 
-**Level changes** are dithered : around a switch both levels are drawn for a short range of distance, each with a share of the pixels. A fourth level, a flat simplification, is added far away ; a batch may replace it by a baked impostor (below).
+### Console variables
 
-**Grass look.** Three more parameters of the `lit` material shape a swaying batch (all 0 by default, so nothing changes until a material asks) : `foliageGradient` (0 to 1) darkens and enriches the root of a blade and lightens and yellows its tip ; `foliageRootShade` (0 to 1) darkens the foot, in place of the screen-space occlusion that grass no longer gets ; `foliageGroundBlend` (0 to 1) fades the foot into the colour of the ground, when the batch knows it (a batch made by `instance_batch_generate` carries it : the field's samples hold 5 floats, the height, the density and the ground's linear RGB, which the plugin may leave at 0). `translucency` lights the blade from behind. The root-to-tip coordinate comes from the mesh's height and the batch's wind range, or from the vertex colour's red in hierarchical mode. They cost a few instructions in the fragment shader and work in the forward and deferred pipelines.
-
-**Foliage normals and variation.** The material parameter `foliageNormal` (0 to 1) bends the normals towards the instance's up direction, `instanceVariation` tints each instance and `translucency` lights the back of a leaf.
-
-**Pushing the foliage aside.** `Render::SetInteractors` (`shard.render` 1.4) gives up to 64 spheres ; the 8 nearest to the camera lean the foliage away and flatten it. The shadows of swaying batches are redrawn at `render.foliage_shadow_rate` and when the camera has moved `render.foliage_shadow_step`, or an interactor has moved.
-
-A batch with a translucent material is drawn one instance at a time, so that its instances are sorted against the rest of the scene, unless it has `SHARD_OBJECT_SINGLE_DRAW`. The OpenGL backend draws batches in one call too, with the first level of detail only.
+| Console variable | Default | |
+| --- | --- | --- |
+| `render.instance_culling` | true | false : every instance of a visible batch is drawn |
+| `render.instance_grouping` | true | draw by one call the batches that share a mesh, materials, wind and fade and stand in the same square of 1 km ; false : one call each (needs `render.instance_culling`) |
+| `render.instance_lod` | true | false : the full mesh at every distance |
+| `render.instance_lod_bias` | 1 | above 1 the levels switch farther away, below 1 closer |
+| `render.instance_thinning` | 0.75 | share of a fading batch's instances left out at the far end of its fade (0 to 0.9) ; the ones that stay grow to cover for it |
+| `render.instance_shadow_lod_bias` | 0.5 | multiplies the level-of-detail distances in shadow views : a coarser mesh in the shadow maps |
+| `render.instance_shadow_distance` | 0 | metres past which instances leave the shadow maps (0 : each batch's `shadowDistance`, or all) |
+| `render.impostors` | true | draw a batch's last level as its baked billboard when it asks for one |
+| `render.wind_direction` | 21.8 | the horizontal way the wind blows, in degrees from +X towards +Z |
+| `render.wind_gust` | 0.5 | how much the wind rises and falls from place to place (0 to 1) |
+| `render.wind_gust_scale` | 90 | metres between two gusts |
+| `render.foliage_lod_bias` | 0.5 | multiplies `render.instance_lod_bias` for foliage batches : their levels switch closer |
+| `render.ssao_foliage` | false | draw foliage batches into the occlusion prepass too |
+| `render.velocity_foliage` | false | draw foliage batches into the velocity pass too (TAA reads it) ; off, the blades are drawn with the history clipping alone |
+| `render.foliage_lighting` | true | light foliage batches with a shader path of their own in the forward pipelines : the sun with its cascade shadows, the point and spot lights and the sky diffuse, without the normal map, the reflections (environment, probes, SSR), the screen-space occlusion or the contact shadow. It falls back to the full shading with a lightmap, GI probes, a clear coat, transmission, emission, a metallic material, the debug views or excluded lighting terms. About 4 ms less on 500000 blades at 1080p |
+| `render.foliage_shadow_rate` | 15 | updates per second of the shadows of swaying batches |
+| `render.foliage_shadow_step` | 4 | metres the camera moves before those shadows are drawn again |
 
 ## Tiled surfaces
 
@@ -462,7 +520,7 @@ void CustomSurface(inout SurfaceMaterial surface)
 
 **Shaders.** The engine's `lit` and `unlit` shaders support surfaces. A vertex shader of your own does what `lit.vert` does under `#ifdef TILED_SURFACE` (`#include "engine:common/tiled_surface.glsl"`) ; one that does not is not drawn. Reading the channels needs `lit.vert`, or a copy of its outputs in the same order. Texture coordinates are metres along the surface divided by `texturePeriod`, continuous across the tiles of a face.
 
-**Limits.** No editor outline or picking per tile (`objectId` answers for the whole surface), no lightmaps, and the surface is not part of the ray traced scene (path tracer, probe and lightmap bakes). The C ABI does not offer it yet : sandboxed and C plugins cannot create one. Collision is the owner's (`SHARD_COLLIDER_HEIGHTFIELD`, which a C++ plugin reaches [through the SDK](plugins.md#the-sdk-in-a-c-plugin)).
+**Limits.** No editor outline or picking per tile (`objectId` answers for the whole surface), no lightmaps, and the surface is not part of the ray traced scene (path tracer, probe and lightmap bakes). The C ABI does not offer it : sandboxed and C plugins cannot create one. Collision is the owner's (`SHARD_COLLIDER_HEIGHTFIELD`, which a C++ plugin reaches [through the SDK](plugins.md#the-sdk-in-a-c-plugin)).
 
 The CPU parts have no GPU object, are deterministic and are tested without a window : `tile_id.hpp`, `tile_topology.hpp`, `tile_selector.hpp` (`SelectTiles`), `tile_page_cache.hpp` (`TilePageCache`), `tile_instance.hpp` (the 224 byte record a shader reads), `tile_grid.hpp`. `SHARD_TEXTURE_R16` / `TextureInternalFormat::R16` is the 16 bit normalized format for heights ; plugins drawing their own way have texture arrays in `shard.render` 1.2.
 
@@ -472,7 +530,7 @@ Textures that have mips are sampled with anisotropic filtering, 16x by default (
 
 ## Quality presets
 
-A quality preset is a named set of values for settings the project already has : MSAA, the shadow maps, SSAO and SSR, anisotropy, occlusion culling, and the physics solver and time step. There are five, **Ultra Low**, **Low**, **Medium**, **High** and **Ultra High**, and the engine can pick one for the machine it runs on. **High is exactly what a project had before the presets existed** (the defaults of *Project Settings > Rendering* and *Physics*), and a project that says nothing about quality is `custom` : its own values are used as they are.
+A quality preset is a named set of values for settings the project already has : MSAA, the shadow maps, SSAO and SSR, anisotropy, occlusion culling, and the physics solver and time step. There are five, **Ultra Low**, **Low**, **Medium**, **High** and **Ultra High**, and the engine can pick one for the machine it runs on. **High matches the defaults** of *Project Settings > Rendering* and *Physics*, and a project that says nothing about quality is `custom` : its own values are used as they are.
 
 ### Choosing
 
@@ -496,6 +554,7 @@ The preset overrides the values it covers **while the engine runs** and never re
 | MSAA | off | off | 2x | 4x | 8x |
 | Anisotropy cap (`maxAnisotropy`) | 1x | 4x | 8x | 16x | 16x |
 | SSAO / SSR allowed (`ssao`, `ssr`) | off / off | off / off | on / off | on / on | on / on |
+| Dynamic GI, highest quality allowed (`giQuality`) | off | low | medium | as the world asks | as the world asks |
 | Occlusion culling | on | on | on | on | on |
 | Sun shadows : map size × cascades | 512 × 2 | 1024 × 2 | 1024 × 3 | 2048 × 3 | 4096 × 4 |
 | Sun shadows : filter radius | 0 | 1 | 1 | 2 | 3 |
@@ -506,14 +565,15 @@ The preset overrides the values it covers **while the engine runs** and never re
 | Physics time step | project's × 2 | × 1.5 | × 1 | × 1 | × 0.5 |
 | Velocity / position iterations, collision steps | 4 / 1, 1 | 6 / 1, 1 | 8 / 2, 1 | 10 / 2, 1 | 14 / 3, 1 |
 
-Every preset draws both faces into the sun's maps : with back faces only, sunlight leaks along the edges of single-surface roofs and walls. The figures below date from when Ultra Low, Low and Medium drew one face.
+Every preset draws both faces into the sun's maps : with back faces only, sunlight leaks along the edges of single-surface roofs and walls.
 
 What a preset does not cover keeps the project's value : the render pipeline, the biases, the shadow distance, the cascade splits when the project already has as many cascades as the preset asks for, the gravity.
 
 - `ssao` and `ssr` are switches of the *project* (`rendering.ssao`, `rendering.ssr`, on by default) : a world turns SSAO and SSR on in its own settings, and a preset that switches them off wins over the world. With both off the SSAO depth and normal prepass, a second sweep over the scene, is skipped too.
+- `giQuality` (`rendering.giQuality` : 0 off, 1 low, 2 medium, 3 high, 4 no cap, the default) caps the quality a world asks of [radiance cascades](#radiance-cascades) and of the [ray traced](#ray-traced-hardware) model ; it never raises it.
 - `maxAnisotropy` (`rendering.maxAnisotropy`, 16 by default) caps `render.anisotropy` : the smaller of the two applies, to the textures loaded afterwards.
 - `velocitySteps`, `positionSteps` and `collisionSteps` (`physics.*`, Jolt's 10, 2 and 1) are the solver's iterations per step and the collision sub-steps of a step.
-- MSAA off (`msaaSamples` 1) is accepted in the project file and in the editor's list (*Off*). The project file used to refuse anything under 2.
+- MSAA off (`msaaSamples` 1) is accepted in the project file and in the editor's list (*Off*).
 - **The simulation follows the preset only when it can.** In a deterministic run (one that records or replays), the time step and the solver are left as the project has them, so that every machine computes the same simulation ; the image still follows. Elsewhere, remember that a preset changes the physics too : a project whose gameplay needs the same simulation on every machine (lockstep multiplayer, for one) should use `custom`, or `high`, rather than `auto`.
 
 ### Choosing for the machine
@@ -539,7 +599,7 @@ The memory is a crude measure of a GPU's speed, and the name lists are short on 
 | High | 73.3 | 13.5 ms | x 1.0 | 89.9 | 671 MB |
 | Ultra High | 34.3 | 29.1 ms | x 0.46 | 49.8 | 1290 MB |
 
-`custom` and High agree, as they must : on this project they are the same settings (the figures differ by the noise). Where the time goes, in ms of GPU time on OpenGL :
+`custom` and High agree, as they must : on this project they are the same settings (the figures differ by the noise). Ultra Low, Low and Medium are measured with single-faced sun casters, so their shadow passes cost somewhat more than shown. Where the time goes, in ms of GPU time on OpenGL :
 
 | Pass | Low | Medium | High | Ultra High |
 |---|---|---|---|---|
@@ -548,9 +608,9 @@ The memory is a crude measure of a GPU's speed, and the name lists are short on 
 | Sun cascades (each) | 0.8 | 0.8 | 1.0 | 3.0 to 4.2 |
 | SSAO (prepass, raw, blur) | off | 1.5 | 1.6 | 1.6 |
 
-- High to Low saves 7.2 ms : about 2.8 in the lighting (no samples to light at the edges), 1.6 for the SSAO (with SSAO and SSR off, the prepass that redraws the scene is skipped), 1.4 in the cascades (one less, and 1024 instead of 2048), 1.0 in the G-buffer and 0.15 in the MSAA resolve. Before the presets, switching MSAA off alone had taken this scene from 80 to 97 fps.
-- Medium keeps 2x MSAA and the SSAO, and drops SSR, the cascade size and a ring of the filter : the "combo" measured before the presets, with 2x samples left.
-- Ultra High costs more than twice High : 8x samples, a fourth cascade and the conservative rasterization (which tripled each cascade on this level). It is for a GPU that has time to spare : `auto` never picks it on this one.
+- High to Low saves 7.2 ms : about 2.8 in the lighting (no samples to light at the edges), 1.6 for the SSAO (with SSAO and SSR off, the prepass that redraws the scene is skipped), 1.4 in the cascades (one less, and 1024 instead of 2048), 1.0 in the G-buffer and 0.15 in the MSAA resolve.
+- Medium keeps 2x MSAA and the SSAO, and drops SSR, the cascade size and a ring of the filter.
+- Ultra High costs more than twice High : 8x samples, a fourth cascade and the conservative rasterization (which triples the cost of each cascade on this level). It is for a GPU that has time to spare : `auto` never picks it on this one.
 - The video memory of the process went from 2.5 GB (Ultra Low) to 2.9 GB (High) and 3.5 GB (Ultra High) : the render targets and the shadow maps, the textures and the meshes are the same.
 - The physics changes are not in these figures : the scene has few bodies, and the physics took 6 ms of CPU time per frame, in parallel with the GPU.
 
@@ -581,7 +641,7 @@ A lightmapped surface takes the direct light of `Static` lights from its lightma
 
 ## Performance
 
-`bash scripts/bench.sh --api vulkan --script my.txt` (with `my.txt` holding `0 render.pipeline deferred`, for example) prints the frame time, the GPU time of every pass and the memory. The figures below are Sponza at 1280x720 with 4x MSAA, 700 frames of which the first 120 are ignored, on an RTX 5060, in a Debug build of the engine. Only the GPU figures mean something in a Debug build (the CPU side is several times slower than in Release), and the player is held at about 120 fps by something in the frame loop (not looked into), so the frame rate says nothing here.
+`bash scripts/bench.sh --api vulkan --script my.txt` (with `my.txt` holding `0 render.pipeline deferred`, for example) prints the frame time, the GPU time of every pass and the memory. The figures below are Sponza at 1280x720 with 4x MSAA, 700 frames of which the first 120 are ignored, on an RTX 5060, in a Debug build of the engine. Only the GPU figures mean something in a Debug build (the CPU side is several times slower than in Release).
 
 GPU time per frame, in ms, over three runs of each (a run made while another program was using the machine was left out : OpenGL took 23 to 31 ms then, Vulkan 6 to 7 ms) :
 
@@ -597,7 +657,7 @@ GPU time per frame, in ms, over three runs of each (a run made while another pro
 
 - Both pipelines cost about the same : `deferred` is at most a little cheaper, by the 5 to 15% the runs show, which is about the noise. Its G-buffer and lighting passes (1.5 and 3.2 ms on Vulkan) replace the depth sweep and the shaded sweep (0.75 and 5.0 ms).
 - Vulkan is a little faster than OpenGL on the same scene (by about 1 ms for `forward+`), and a lot more stable when the machine is busy.
-- The video memory the driver reports is 2.2 to 2.8 GB for all four, and varies from one run to the next (Vulkan `forward+` gave 2686 then 2238 MB) : it is no figure to compare. Before this was measured the OpenGL count of render targets ignored the extra colour attachments, so it gave 185 MB for the `deferred` G-buffer instead of 290 MB.
+- The video memory the driver reports is 2.2 to 2.8 GB for all four, and varies from one run to the next (Vulkan `forward+` gave 2686 then 2238 MB) : it is no figure to compare.
 - The pictures of the four combinations agree to a mean error of 0.3 of 255 or less (see above).
 
 ## Editor on Vulkan

@@ -1,6 +1,6 @@
 /* Shard C ABI : base types, versions and rules. Compiles as C11 and as C++17.
  *
- * These headers ARE the ABI (see docs/design-notes/c-abi-sdk.fr.md, section 3). The rules :
+ * These headers ARE the ABI. The rules :
  *   - plain C : no classes, references, overloads or `enum class`; no `int`, `long`, `bool` or `size_t` inside a struct
  *   - every struct that crosses the boundary starts with `uint32_t structSize`; fields are only ever added at the END
  *   - the host never keeps a pointer it was handed unless the doc of that function says so

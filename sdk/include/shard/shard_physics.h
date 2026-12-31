@@ -5,15 +5,15 @@
  * the world, in the units of the project (one unit is one metre unless the project says otherwise), forces in newtons and impulses in
  * newton seconds. Contacts are not asked for here : a script is told about them (on_contact_* in shard_scripts.h).
  *
- * 1.1 added, from raycast_all on : queries that return every hit (rays, overlaps of a sphere, a box and a capsule, sphere and box sweeps) with
+ * From raycast_all on (minor 1) : queries that return every hit (rays, overlaps of a sphere, a box and a capsule, sphere and box sweeps) with
  * a filter (layers, an actor to ignore, a tag), and colliders the plugin builds from triangles or boxes (a voxel chunk, a navigation obstacle, a
  * heightfield cut into a mesh) that exist in the physics world without an actor. A hit on one of them reports its `collider` and `userData`.
  *
- * 1.2 added SHARD_COLLIDER_HEIGHTFIELD : a regular grid of heights (a terrain tile) stored as 2 bytes a sample instead of the ~30 a mesh needs, with
+ * SHARD_COLLIDER_HEIGHTFIELD (minor 2) : a regular grid of heights (a terrain tile) stored as 2 bytes a sample instead of the ~30 a mesh needs, with
  * holes and a material index per cell, that Jolt ray casts and contacts walk with its min / max blocks. The fields it reads sit at the end of
  * ShardColliderDesc, so a plugin built for 1.1 keeps working.
  *
- * 1.3 added the double precision queries, the *_d functions : the same queries with positions given and reported as doubles, for a world too large for
+ * The double precision queries, the *_d functions (minor 3) : the same queries with positions given and reported as doubles, for a world too large for
  * a float (at the radius of the Earth two neighbouring floats are half a metre apart). Prefer them ; the float ones are the same queries, rounded.
  *
  * thread : script (shard_actors.h says where that is). SHARD_E_NOT_FOUND : the actor has no physics body, or it has no live body yet.

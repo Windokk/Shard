@@ -111,7 +111,7 @@ A script can override these :
 
 Members that are not declared with `SHARD_FIELD` stay out of the inspector and the world file. In a copy of the actor made for play mode they start fresh.
 
-The older way still works : `SHARD_REGISTER_SCRIPT(Health, (maxHealth)(current))` lists the members in the `.cpp` (`SHARD_REGISTER_SCRIPT_EX` adds options), and the two can be mixed in one class.
+Fields can also be listed at registration : `SHARD_REGISTER_SCRIPT(Health, (maxHealth)(current))` names the members in the `.cpp` (`SHARD_REGISTER_SCRIPT_EX` adds options), and the two can be mixed in one class.
 
 ## 6. Talk to the world
 
@@ -178,7 +178,7 @@ SHARD_ON_LOAD(ProjectileSystem, ctx)                  // runs in OnLoad, after e
 
 Keep the row loop small. The function you give to `Each` runs once per entity, so with 100 000 entities it runs 100 000 times per frame. Put only the arithmetic on the component in it. Read what does not change (`s.DeltaTime()`) once before the loop, and call something heavier (`s.Emit(...)`, `s.Destroy(e)`, a log line) only inside an `if`, when it really happens. Avoid creating a `std::string` or a `std::vector` in it.
 
-This is the only real cost of writing a system with the SDK. The SDK itself adds nothing to a clean loop : measured on 100 000 entities, the same system written as a plugin takes the same time as inside the engine, and about 10 % more with an `Emit` that fires now and then. An `Emit` written in a loop without care cost 1.5 times the engine before the SDK kept it out of line. The C ABI underneath costs one call per chunk of a few hundred entities, which does not show.
+This is the only real cost of writing a system with the SDK. The SDK itself adds nothing to a clean loop : measured on 100 000 entities, the same system written as a plugin takes the same time as inside the engine, and about 10 % more with an `Emit` that fires now and then. The C ABI underneath costs one call per chunk of a few hundred entities, which does not show.
 
 A system declares every component type it touches. It cannot use actors, scripts or input, which are only available in script callbacks (scripts run one after another, systems run side by side).
 

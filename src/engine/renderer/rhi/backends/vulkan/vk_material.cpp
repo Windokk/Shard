@@ -43,8 +43,7 @@ namespace Shard::Engine::Rendering {
 
     void VKMaterial::SetScalarParameter(const std::string& name, const NumericValue& value)
     {
-        const auto& uniforms = m_Shader->GetActiveUniformsMap();
-        if (uniforms.find(name) == uniforms.end())
+        if (!m_Shader->HasMaterialUniform(name))
         {
             DEBUG_LOG("Tried setting scalar parameter '", name, "' but it does not exist in shader : ", m_Shader->GetVertexShaderName());
             return;
@@ -104,6 +103,9 @@ namespace Shard::Engine::Rendering {
         VKRendererAPI* api = VKRendererAPI::Get();
         if (!api)
             return;
+
+        // said for every material, on or off : a program keeps the value of the one drawn before
+        target->SetBool("ignoreShadows", !m_ReceivesShadows);
 
         for (const auto& [name, samplerInfo] : target->GetActiveSamplersMap())
         {

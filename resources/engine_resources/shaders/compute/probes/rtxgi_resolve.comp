@@ -1,0 +1,54 @@
+#version 430 core
+
+// What the RTXGI probe shaders wrote (texture arrays, the SDK's layout and encoding) into what lit.frag and probe_trace.comp read : one 2D atlas per texture in the engine's probe order
+// and convention, and the probe state buffer. One group per probe, one thread per texel of its tile (border included, the SDK's blending shader writes it).
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform readonly image2DArray uIrradiance;
+layout(rg16f, binding = 1) uniform readonly image2DArray uDistance;
+layout(rgba16f, binding = 2) uniform readonly image2DArray uProbeData;
+layout(rgba16f, binding = 3) uniform writeonly image2D uIrradianceAtlas;
+layout(rg16f, binding = 4) uniform writeonly image2D uDistanceAtlas;
+
+layout(std430, binding = 14) writeonly buffer ProbeState { vec4 probeState[]; };
+
+uniform int uProbeCount;
+uniform vec3 uProbeCounts;
+uniform vec3 uGridSpacing;
+uniform int uAtlasProbesPerRow;
+uniform float uEncodingGamma;
+
+#include "../../common/octahedral.glsl"
+#include "../../common/ddgi_atlas.glsl"
+
+const int kTexels = 14;
+
+void main()
+{
+    int probeIndex = int(gl_WorkGroupID.x);
+    if (probeIndex >= uProbeCount)
+        return;
+
+    // The engine counts x, then y, then z. The SDK (Y up) has one array layer per y, x and z inside it.
+    ivec3 counts = ivec3(uProbeCounts);
+    ivec3 probe = ivec3(probeIndex % counts.x, (probeIndex / counts.x) % counts.y, probeIndex / (counts.x * counts.y));
+
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    ivec3 source = ivec3(probe.xz * (kTexels + 2) + local, probe.y);
+    ivec2 target = DDGI_TileCorner(probeIndex, kTexels, uAtlasProbesPerRow) + local;
+
+    // Stored : half the mean radiance over the hemisphere, gamma encoded. The engine keeps the mean radiance (irradiance / pi), linear.
+    vec3 encoded = max(imageLoad(uIrradiance, source).rgb, vec3(0.0));
+    imageStore(uIrradianceAtlas, target, vec4(pow(encoded, vec3(uEncodingGamma)) * 2.0, 1.0));
+
+    // Stored : half the mean distance and half the mean squared distance
+    imageStore(uDistanceAtlas, target, vec4(imageLoad(uDistance, source).rg * 2.0, 0.0, 0.0));
+
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        // xyz : relocation offset as a fraction of the spacing. w : 0 active, 1 inactive. The engine : offset in world units, w 1 active.
+        vec4 data = imageLoad(uProbeData, ivec3(probe.xz, probe.y));
+        probeState[probeIndex] = vec4(data.xyz * uGridSpacing, data.w < 0.5 ? 1.0 : 0.0);
+    }
+}

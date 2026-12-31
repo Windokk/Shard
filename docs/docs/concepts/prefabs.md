@@ -67,4 +67,4 @@ A world does not copy a prefab : it keeps a **link** to it and what differs.
 - A prefab that is not found is kept as it is in the file, and written back unchanged.
 - A prefab can contain instances of other prefabs.
 
-Hot reloading a prefab does not rebuild the instances already in a loaded world yet.
+Hot reloading a prefab does not rebuild the instances already in a loaded world.

@@ -8,11 +8,15 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 layout(rgba16f, binding = 0) readonly uniform image2D uMerged;
 layout(r16f, binding = 1) readonly uniform image2D uDist;
-layout(rgba16f, binding = 2) writeonly uniform image2D uSH;
+layout(rgba16f, binding = 2) uniform image2D uSH;
 layout(rgba16f, binding = 3) readonly uniform image2D uNeighbors;
+layout(r16f, binding = 4) readonly uniform image2D uAge;       // per probe, its updates since it entered the window (rc_trace.comp)
 
+uniform float uBlend;       // share of this frame's projection, the rest being the coefficients of the frames before
 uniform int uGrid;
 uniform int uTile;
+uniform int uShRow;
+uniform int uDistRow;
 
 #include "../../common/rc_common.glsl"
 
@@ -52,17 +56,32 @@ void main()
         c[8] += radiance * (0.546274 * (dir.x * dir.x - dir.y * dir.y));
         weightSum += weight;
 
-        valid += imageLoad(uDist, texel).r < 0.0 ? 0.0 : 1.0;
+        valid += imageLoad(uDist, texel + ivec2(0, uDistRow)).r < 0.0 ? 0.0 : 1.0;
     }
 
     // The weights sum to 4 pi
     float scale = 12.5663706 / max(weightSum, 1e-5);
 
-    ivec2 t0 = ivec2(slot.x + slot.z * uGrid, slot.y * 9);
-    imageStore(uSH, t0, vec4(c[0] * scale, valid / float(uTile * uTile)));
+    ivec2 t0 = ivec2(slot.x + slot.z * uGrid, uShRow + slot.y * 9);
 
-    // The alpha of the rows 1 to 3 holds the 27 bits of the probe's visibility of its neighbours (rc_visibility.comp)
+    // A probe that just entered the window holds the coefficients of the one that left : overwritten, then a running average until it is as old as the filter is long.
+    // The old value is not even read then : a new texture may hold anything.
+    float age = imageLoad(uAge, ivec2(slot.x + slot.z * uGrid, slot.y)).r;
+    float blend = age < 0.5 ? 1.0 : max(uBlend, 1.0 / (age + 1.0));
+
+    // The alpha of the rows 1 to 3 holds the 27 bits of the probe's visibility of its neighbours (rc_visibility.comp) : bits are not averaged
     vec3 neighbors = imageLoad(uNeighbors, ivec2(slot.x + slot.z * uGrid, slot.y)).rgb;
-    for (int k = 1; k < 9; k++)
-        imageStore(uSH, t0 + ivec2(0, k), vec4(c[k] * scale, k <= 3 ? neighbors[k - 1] : 0.0));
+    for (int k = 0; k < 9; k++)
+    {
+        ivec2 texel = t0 + ivec2(0, k);
+        vec4 value = vec4(c[k] * scale, k == 0 ? valid / float(uTile * uTile) : (k <= 3 ? neighbors[k - 1] : 0.0));
+        if (blend < 1.0)
+        {
+            vec4 previous = imageLoad(uSH, texel);
+            value.rgb = mix(previous.rgb, value.rgb, blend);
+            if (k == 0)
+                value.a = mix(previous.a, value.a, blend);
+        }
+        imageStore(uSH, texel, value);
+    }
 }

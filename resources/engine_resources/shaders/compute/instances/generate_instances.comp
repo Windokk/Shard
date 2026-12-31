@@ -12,6 +12,8 @@ layout(std430, binding = 30) writeonly buffer InstanceTransforms {   // common/i
 };
 layout(std430, binding = 32) readonly buffer Field { float field[]; };    // 5 floats a sample : height above the batch's origin, density, the ground's colour
 
+uniform int uFirst;             // where the field's candidates start in the buffer (a group of batches holds several)
+uniform vec3 uOffset;           // of the field's batch from what the transforms are relative to
 uniform int uCells;             // per side
 uniform float uHalf;            // metres : the field spans [-uHalf, +uHalf]
 uniform float uCell;
@@ -61,7 +63,8 @@ void main()
     uint index = gl_GlobalInvocationID.x;
     if (index >= uint(uCells * uCells))
         return;
-    instanceTransforms[index] = mat4(0.0);
+    uint slot = uint(uFirst) + index;
+    instanceTransforms[slot] = mat4(0.0);
 
     int cx = int(index) % uCells, cz = int(index) / uCells;
     uint state = Pcg(uint(uSeed) ^ Pcg(uint(cx) * 0x9E3779B1u ^ Pcg(uint(cz) + 0x85EBCA6Bu)));
@@ -102,5 +105,5 @@ void main()
     mat3 basis = tilt * turn * mix(uScale.x, uScale.y, scaleDraw);
 
     // the ground's colour rides in the w of the first three columns, which the vertex shaders take out again (common/instancing.glsl, InstanceGround)
-    instanceTransforms[index] = mat4(vec4(basis[0], here.colour.r), vec4(basis[1], here.colour.g), vec4(basis[2], here.colour.b), vec4(p.x, here.height, p.y, 1.0));
+    instanceTransforms[slot] = mat4(vec4(basis[0], here.colour.r), vec4(basis[1], here.colour.g), vec4(basis[2], here.colour.b), vec4(vec3(p.x, here.height, p.y) + uOffset, 1.0));
 }

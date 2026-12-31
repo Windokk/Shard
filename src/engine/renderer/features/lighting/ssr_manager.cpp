@@ -3,6 +3,7 @@
 #include "engine/world/engine.hpp"
 #include "engine/core/diagnostics/logger.hpp"
 
+#include "engine/renderer/features/gi/rc_manager.hpp"
 #include "engine/renderer/features/lighting/ssao_manager.hpp"
 #include "engine/renderer/features/screenspace/screen_space_service.hpp"
 #include "engine/renderer/rhi/render_context.hpp"
@@ -30,6 +31,7 @@ namespace Shard::Engine::Rendering {
         constexpr uint32_t kUnitNormal = 51;
         constexpr uint32_t kUnitHistory = 52;
         constexpr uint32_t kUnitSurface = 53;
+        constexpr uint32_t kUnitTraced = 54;
 
         constexpr const char* kGBufferPassName = "GBufferPass";
 
@@ -191,6 +193,7 @@ namespace Shard::Engine::Rendering {
 
         m_Surface = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Nearest, TextureFilter::Nearest);
         m_Radiance = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Nearest, TextureFilter::Nearest);
+        m_Traced = MakeTexture(m_TraceWidth, m_TraceHeight, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Nearest, TextureFilter::Nearest);
         for (auto& accumulated : m_Accumulated)
             accumulated = MakeTexture(width, height, TextureFormat::RGBA, TextureInternalFormat::RGBA16F, false, TextureFilter::Linear, TextureFilter::Linear);
 
@@ -198,7 +201,7 @@ namespace Shard::Engine::Rendering {
         m_HistoryIndex = 0;
 
         if (!m_Result || !m_History[0] || !m_History[1]
-            || !m_Surface || !m_Radiance || !m_Accumulated[0] || !m_Accumulated[1])
+            || !m_Surface || !m_Radiance || !m_Traced || !m_Accumulated[0] || !m_Accumulated[1])
         {
             m_Result.reset();
             DEBUG_ERROR("SSRManager : the textures could not be created.");
@@ -331,6 +334,27 @@ namespace Shard::Engine::Rendering {
             Dispatch(m_TracePipeline, m_TraceWidth, m_TraceHeight);
         }
 
+        bool traced = false;
+        if (stochastic && m_MissTracer)
+        {
+            RCReflectTargets targets;
+            targets.trace = m_History[writeIndex];
+            targets.traced = m_Traced;
+            targets.surface = m_Surface;
+            targets.hiz = hiz.texture->GetHandle();
+            targets.normal = prepass->GetColorAttachment();
+            targets.invProjection = invProjection;
+            targets.invView = invView;
+            targets.width = width;
+            targets.height = height;
+            targets.traceWidth = m_TraceWidth;
+            targets.traceHeight = m_TraceHeight;
+            targets.divisor = m_Divisor;
+            targets.frame = m_Frame;
+            targets.maxRoughness = maxRoughness;
+            traced = m_MissTracer->TraceReflections(targets);
+        }
+
         if (stochastic)
         {
             {
@@ -342,7 +366,9 @@ namespace Shard::Engine::Rendering {
                 api->BindTextureUnit(kUnitNormal, prepass->GetColorAttachment());
                 api->BindTextureUnit(kUnitHistory, m_History[writeIndex]->GetHandle());
                 api->BindTextureUnit(kUnitSurface, m_Surface->GetHandle());
+                api->BindTextureUnit(kUnitTraced, m_Traced->GetHandle());
                 m_Radiance->BindImage(0, TextureAccess::WriteOnly, 0);
+                m_ReflectShader->SetBool("uHasTraced", traced);
 
                 m_ReflectShader->SetMat4("uProjection", projection);
                 m_ReflectShader->SetMat4("uInvProjection", invProjection);

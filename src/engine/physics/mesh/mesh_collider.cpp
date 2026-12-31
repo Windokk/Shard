@@ -1,5 +1,6 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "mesh_collider.hpp"
+#include "convex_decomposition.hpp"
 
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
@@ -11,15 +12,12 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
-#include <coacd.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
 #include <sstream>
 #include <unordered_map>
 
@@ -33,7 +31,7 @@ namespace Shard::Engine::Physics
     {
         constexpr uint32_t kMagic = 0x4C4F4353;
         constexpr size_t kMaxCookedEntryBytes = size_t(1) << 30;
-        constexpr size_t kMaxDecomposedTriangles = 150000;
+        constexpr size_t kMaxDecomposedTriangles = 2000000;
 
         uint64_t Fnv(uint64_t hash, const void* data, size_t size)
         {
@@ -230,60 +228,20 @@ namespace Shard::Engine::Physics
                 return nullptr;
             }
 
-            static std::mutex gDecomposition;
-            std::lock_guard<std::mutex> lock(gDecomposition);
-
-            coacd::Mesh input;
-            std::vector<int> remap(soup.positions.size(), -1);
-            {
-                const double cell = std::max(double(glm::compMax(picked.boundsMax - picked.boundsMin)), 1e-6) * 1e-5;
-                struct Cell { int64_t x, y, z; bool operator==(const Cell& o) const { return x == o.x && y == o.y && z == o.z; } };
-                struct CellHash { size_t operator()(const Cell& c) const { return size_t(c.x * 73856093ll) ^ size_t(c.y * 19349663ll) ^ size_t(c.z * 83492791ll); } };
-                std::unordered_map<Cell, int, CellHash> welded;
-                for (uint32_t v : picked.vertices)
-                {
-                    const glm::vec3& p = soup.positions[v];
-                    const Cell key{ int64_t(std::llround(double(p.x) / cell)), int64_t(std::llround(double(p.y) / cell)), int64_t(std::llround(double(p.z) / cell)) };
-                    const auto [it, added] = welded.try_emplace(key, int(input.vertices.size()));
-                    if (added)
-                        input.vertices.push_back({ double(p.x), double(p.y), double(p.z) });
-                    remap[v] = it->second;
-                }
-            }
+            std::vector<uint32_t> indices;
+            indices.reserve(picked.triangles.size() * 3);
             for (uint32_t t : picked.triangles)
-            {
-                const int a = remap[soup.indices[t * 3]], b = remap[soup.indices[t * 3 + 1]], c = remap[soup.indices[t * 3 + 2]];
-                if (a >= 0 && b >= 0 && c >= 0 && a != b && b != c && a != c)
-                    input.indices.push_back({ a, b, c });
-            }
-            if (input.indices.empty())
-            {
-                if (error) *error = "the mesh has no usable triangle";
-                return nullptr;
-            }
+                indices.insert(indices.end(), { soup.indices[t * 3], soup.indices[t * 3 + 1], soup.indices[t * 3 + 2] });
 
-            std::vector<coacd::Mesh> parts;
-            try
-            {
-                coacd::set_log_level("off");
-                parts = coacd::CoACD(input, std::clamp(double(settings.concavity), 0.01, 1.0), std::max(1, settings.maxHulls), "off", 50, 2000, 20, 150, 3,
-                                     false, true, false, std::clamp(settings.maxHullVertices, 8, 256), false, 0.01, "ch", 0, false);
-            }
-            catch (const std::exception& e)
-            {
-                if (error) *error = std::string("decomposition failed : ") + e.what();
-                return nullptr;
-            }
+            ConvexDecompositionSettings decomposition;
+            decomposition.concavity = settings.concavity;
+            decomposition.maxPieces = settings.maxHulls;
 
             JPH::StaticCompoundShapeSettings compound;
             JPH::ShapeRefC only;
             int built = 0;
-            for (const coacd::Mesh& part : parts)
+            for (const std::vector<glm::vec3>& points : DecomposeIntoConvexPieces(soup.positions, indices, decomposition))
             {
-                std::vector<glm::vec3> points;
-                points.reserve(part.vertices.size());
-                for (const auto& v : part.vertices)
-                    points.emplace_back(float(v[0]), float(v[1]), float(v[2]));
                 JPH::ShapeRefC hull = BuildHullFromPoints(points, settings.convexRadius, settings.maxHullVertices, nullptr);
                 if (!hull) continue;
                 only = hull;
@@ -404,9 +362,14 @@ namespace Shard::Engine::Physics
                 return BuildBounds(picked, error);
             case MeshApproximation::Hulls:
             {
-                JPH::ShapeRefC shape = BuildHulls(soup, picked, settings, error);
+                std::string reason;
+                JPH::ShapeRefC shape = BuildHulls(soup, picked, settings, &reason);
                 if (!shape)
+                {
+                    DEBUG_WARNING("Mesh collider : a single hull is used, " + reason);
+                    if (error) *error = reason;
                     return BuildHullFromPoints(PointsOf(soup, picked), settings.convexRadius, settings.maxHullVertices, nullptr);
+                }
                 return shape;
             }
             case MeshApproximation::Auto:

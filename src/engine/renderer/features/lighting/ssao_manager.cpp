@@ -1,5 +1,6 @@
 #include "ssao_manager.hpp"
 
+#include "engine/core/config/cvar.hpp"
 #include "engine/world/engine.hpp"
 #include "engine/assets/resources_manager.hpp"
 
@@ -13,6 +14,19 @@
 namespace Shard::Engine::Rendering {
 
     namespace {
+
+        Core::CVar<bool> cvHalfResolution("render.ssao_half_resolution", true,
+            "Compute the ambient occlusion and the contact shadows at half the width and height, then bring them back up along the depth (about 4 times cheaper)");
+
+        Core::CVar<int> cvSteps("render.ssao_steps", 6,
+            "Samples taken on each side of each of the 3 directions of the ambient occlusion (2 to 16) ; 8 is a little smoother and about a quarter slower");
+
+        glm::ivec2 OcclusionSize(int width, int height)
+        {
+            if (!cvHalfResolution.Get())
+                return {width, height};
+            return {std::max((width + 1) / 2, 1), std::max((height + 1) / 2, 1)};
+        }
 
         struct Vertex
         {
@@ -41,8 +55,15 @@ namespace Shard::Engine::Rendering {
         aoSpecs.hasColor = true;
         aoSpecs.hasDepth = false;
         aoSpecs.colorSpecs.internalFormat = TextureInternalFormat::RG16F;
-        m_RawAOFramebuffer = Framebuffer::Create(aoSpecs);
         m_BlurFramebuffer = Framebuffer::Create(aoSpecs);
+
+        const glm::ivec2 rawSize = OcclusionSize(width, height);
+        aoSpecs.width = rawSize.x;
+        aoSpecs.height = rawSize.y;
+        aoSpecs.colorSpecs.internalFormat = TextureInternalFormat::RGBA16F;    // the depth of each texel goes with it (ssao.frag)
+        aoSpecs.colorSpecs.wrapS = TextureWrap::ClampEdge;                     // the blur gathers over the edges
+        aoSpecs.colorSpecs.wrapT = TextureWrap::ClampEdge;
+        m_RawAOFramebuffer = Framebuffer::Create(aoSpecs);
 
         m_PrepassShader = Core::GetEngine().GetResourcesManager()->Get<Rendering::Shader>(Core::Resources::AssetKind::Shader, "shaders/ssao/depth_normal");
 
@@ -86,6 +107,7 @@ namespace Shard::Engine::Rendering {
         rawPass->clearColor = true;
         rawPass->overridePipeline = true;
         rawPass->customPipeline = m_SSAOPipeline;
+        rawPass->allowResize = false;       // sized by Update, from the prepass
         rawPass->customSamplers.emplace("gDepth", m_PrepassFramebuffer->GetDepthAttachment());
         rawPass->customSamplers.emplace("gNormal", m_PrepassFramebuffer->GetColorAttachment());
 
@@ -162,6 +184,11 @@ namespace Shard::Engine::Rendering {
         if (auto pass = renderer->GetRenderPass("SSAODepthNormalPass"))
             pass->enabled = environment.ssaoEnabled || environment.ssr.enabled || environment.fog.enabled || keepDepthPrepass;
 
+        // follows the viewport and render.ssao_half_resolution
+        const glm::ivec2 rawSize = OcclusionSize(int(m_PrepassFramebuffer->GetWidth()), int(m_PrepassFramebuffer->GetHeight()));
+        if (m_RawAOFramebuffer->GetWidth() != uint32_t(rawSize.x) || m_RawAOFramebuffer->GetHeight() != uint32_t(rawSize.y))
+            m_RawAOFramebuffer->Resize(rawSize.x, rawSize.y);
+
         RefreshSamplers(renderer);
         auto rawPass = renderer->GetRenderPass("SSAORawPass");
         auto blurPass = renderer->GetRenderPass("SSAOBlurPass");
@@ -198,6 +225,8 @@ namespace Shard::Engine::Rendering {
         }
         rawPass->customUniforms["contactDirection"] = glm::mat3(view) * m_ContactDirection;
         rawPass->customUniforms["contactLength"] = environment.contactShadowLength;
+        rawPass->customUniforms["stepCount"] = std::clamp(cvSteps.Get(), 2, 16);
+        blurPass->customUniforms["contactShadows"] = int(environment.contactShadowLength > 0.0f && m_ContactDirection != glm::vec3(0.0f));
     }
 
     void SSAOManager::BindSSAOTexture(const std::shared_ptr<Shader>& shader)

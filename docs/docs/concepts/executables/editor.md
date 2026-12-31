@@ -2,7 +2,7 @@
 
 `ShardEditor` (`src/apps/editor`) is the tool you build a game in : it opens a project, lets you edit its worlds, assets and settings, and runs the game inside its viewport so you can test a change without leaving it.
 
-It is the same engine as [the player](player.md), with an [ImGui](https://github.com/ocornut/imgui) interface drawn on top of the Vulkan backend. The game module (the shared library holding your scripts and components) is loaded into it with `--game`, so the editor knows your reflected types and can show them in the properties panel.
+It is the same engine as [the player](player.md), with an [ImGui](https://github.com/ocornut/imgui) interface drawn with the same graphics API (OpenGL or Vulkan). The game module (the shared library holding your scripts and components) is loaded into it with `--game`, so the editor knows your reflected types and can show them in the properties panel.
 
 ## Role
 
@@ -29,7 +29,7 @@ ShardEditor --game plugins/game/bin/linux-x86_64/libGameModule.so --project exam
 | `--width <n>` `--height <n>` | initial window size |
 | `--fullscreen` | starts fullscreen |
 | `--vsync <0\|1>` | vertical sync |
-| `--api <opengl\|vulkan\|dx11\|dx12>` | graphics API |
+| `--api <opengl\|vulkan>` | graphics API |
 | `--gravity <x> <y> <z>` | overrides the world's gravity |
 | `--debug <log\|info\|warning\|error\|fatal>` | lowest log level printed (default `log`) |
 | `--script <file>` | runs console commands at given frames, one `<frame> <command>` per line |
@@ -51,6 +51,8 @@ Every panel is toggled from the **Window** menu.
 | Asset Browser | the project's assets : import, create, rename, reveal in the file explorer, drag into the viewport or the tree |
 | Console | runs [console commands and variables](../time.md#time-scale) (`timescale 0.5`), and shows the log |
 | Profiler | the time of the last frames by category, CPU and GPU |
+| Collision | why two actors collide or not, the recorded contacts, what is live (see [Collision](../collision.md#editor)) |
+| Plugins | the plugins found, their state and problems, enable, disable, reload and install (see [Plugins](../plugins.md)) |
 | Project Settings | physics step, rendering and other project-wide values |
 | Editor Preferences | how the editor itself behaves, stored per user and not in the project. The Colors category sets the viewport colors, see below |
 

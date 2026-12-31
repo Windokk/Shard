@@ -31,6 +31,38 @@ namespace Shard::Engine::Rendering
         return variant;
     }
 
+    bool Shader::HasDepthOnlyVariant()
+    {
+        // A project's shader that includes lit.frag goes on drawing its depth with its own program
+        if (m_DepthOnlyVariantSupport < 0)
+        {
+            const Filesystem::Path lit = Core::GetEngine().GetFileManager()->GetEngineResRoot() / "shaders/mesh/lit.frag";
+            m_DepthOnlyVariantSupport = m_FragmentFilePath == lit.full ? 1 : 0;
+        }
+        return m_DepthOnlyVariantSupport == 1;
+    }
+
+    bool Shader::HasMaterialUniform(const std::string& name)
+    {
+        // on the graphics thread as a whole : GetVariant holds a lock while it compiles there
+        return OnGraphicsThread([&]() -> bool {
+            if (GetActiveUniformsMap().count(name) != 0)
+                return true;
+            const std::shared_ptr<Shader> instanced = GetVariant("INSTANCED");
+            return instanced && instanced->GetActiveUniformsMap().count(name) != 0;
+        });
+    }
+
+    std::unordered_map<std::string, UniformInfo> Shader::GetMaterialUniforms()
+    {
+        return OnGraphicsThread([&]() -> std::unordered_map<std::string, UniformInfo> {
+            std::unordered_map<std::string, UniformInfo> uniforms = GetActiveUniformsMap();
+            if (const std::shared_ptr<Shader> instanced = GetVariant("INSTANCED"))
+                uniforms.insert(instanced->GetActiveUniformsMap().begin(), instanced->GetActiveUniformsMap().end());
+            return uniforms;
+        });
+    }
+
     std::shared_ptr<Shader> Shader::Create(const Filesystem::Path &vertexPath, const Filesystem::Path &fragmentPath, const Filesystem::Path &geometryPath, const std::vector<std::string>& defines)
     {
         switch (RendererAPI::Current()->GetAPI())

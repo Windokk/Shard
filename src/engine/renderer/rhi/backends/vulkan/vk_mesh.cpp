@@ -1,6 +1,7 @@
 #include "vk_mesh.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -102,7 +103,14 @@ namespace Shard::Engine::Rendering {
         m_Vertex.Destroy();
         m_Index.Destroy();
 
-        const VkBufferUsageFlags readable = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        VkBufferUsageFlags readable = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        // For the ray traced scene (vk_instanced_scene) : bottom levels are built from these buffers, and hits read their triangles from them
+        m_DeviceAddresses = Context::Get().GetCaps().rayQuery;
+        if (m_DeviceAddresses)
+            readable |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+
+        static std::atomic<uint64_t> s_Revision{1};
+        m_BufferRevision = s_Revision++;
 
         CreateBufferWithData(m_Vertex, m_Vertices.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | readable, m_Vertices.data(), "Mesh vertices");
         CreateBufferWithData(m_Index, m_Indices.size() * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | readable, m_Indices.data(), "Mesh indices");

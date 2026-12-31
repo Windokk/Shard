@@ -77,7 +77,7 @@ namespace Shard::Engine::Rendering::VK {
     {
         return minFilter == other.minFilter && magFilter == other.magFilter && mipmapMode == other.mipmapMode &&
             wrapU == other.wrapU && wrapV == other.wrapV && wrapW == other.wrapW && compare == other.compare &&
-            compareOp == other.compareOp && anisotropy == other.anisotropy && maxLod == other.maxLod && border == other.border;
+            compareOp == other.compareOp && anisotropy == other.anisotropy && maxLod == other.maxLod && mipBias == other.mipBias && border == other.border;
     }
 
     size_t SamplerKeyHash::operator()(const SamplerKey& key) const
@@ -85,7 +85,7 @@ namespace Shard::Engine::Rendering::VK {
         uint64_t h = 1469598103934665603ULL;
         for (uint64_t part : {uint64_t(key.minFilter), uint64_t(key.magFilter), uint64_t(key.mipmapMode), uint64_t(key.wrapU), uint64_t(key.wrapV),
                               uint64_t(key.wrapW), uint64_t(key.compare), uint64_t(key.compareOp), uint64_t(key.anisotropy * 16.0f),
-                              uint64_t(key.maxLod * 16.0f), uint64_t(key.border)})
+                              uint64_t(key.maxLod * 16.0f), uint64_t(int64_t(key.mipBias * 256.0f)), uint64_t(key.border)})
             h = HashCombine64(h, part);
         return static_cast<size_t>(h);
     }
@@ -109,6 +109,38 @@ namespace Shard::Engine::Rendering::VK {
         return g_Context != nullptr;
     }
 
+    namespace {
+
+        // Hardware ray tracing : asked for when the GPU has all of it, else the device is created without
+        bool EnableRayQuery(vkb::PhysicalDevice& physical)
+        {
+            const std::vector<const char*> extensions = {
+                VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
+            for (const char* extension : extensions)
+                if (!physical.is_extension_present(extension))
+                    return false;
+
+            VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &rayQuery};
+            VkPhysicalDeviceBufferDeviceAddressFeatures address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES, &structures};
+            VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &address};
+            vkGetPhysicalDeviceFeatures2(physical.physical_device, &supported);
+            if (!rayQuery.rayQuery || !structures.accelerationStructure || !address.bufferDeviceAddress)
+                return false;
+
+            VkPhysicalDeviceRayQueryFeaturesKHR enableQuery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            enableQuery.rayQuery = VK_TRUE;
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR enableStructures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+            enableStructures.accelerationStructure = VK_TRUE;
+            // Merged by vk-bootstrap with the 1.2 features already required : a BufferDeviceAddress structure may not be chained next to them
+            VkPhysicalDeviceVulkan12Features enable12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            enable12.bufferDeviceAddress = VK_TRUE;
+
+            return physical.enable_extensions_if_present(extensions) && physical.enable_extension_features_if_present(enableQuery) &&
+                   physical.enable_extension_features_if_present(enableStructures) && physical.enable_extension_features_if_present(enable12);
+        }
+    }
+
     bool Context::CreateInstanceAndDevice(const InitInfo& info)
     {
         if (volkInitialize() != VK_SUCCESS)
@@ -121,6 +153,8 @@ namespace Shard::Engine::Rendering::VK {
         instanceBuilder.set_app_name(info.appName.c_str())
             .set_engine_name("Shard")
             .require_api_version(1, 3, 0);
+
+        m_RayReconstruction.RequestInstanceExtensions(instanceBuilder, info.pipelineCachePath);
 
         for (const std::string& extension : info.instanceExtensions)
             instanceBuilder.enable_extension(extension.c_str());
@@ -214,6 +248,10 @@ namespace Shard::Engine::Rendering::VK {
 
         m_Caps.conservativeRaster = physical.enable_extension_if_present(VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
         m_Caps.memoryBudget = physical.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        m_Caps.rayQuery = EnableRayQuery(physical);
+        // It denoises a path tracer, which needs ray queries
+        if (m_Caps.rayQuery)
+            m_RayReconstruction.RequestDeviceExtensions(m_Instance, physical);
 
         m_PhysicalDevice = physical.physical_device;
         m_Properties = physical.properties;
@@ -257,6 +295,13 @@ namespace Shard::Engine::Rendering::VK {
         VkPhysicalDeviceProperties2 properties2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         properties2.pNext = &indexing;
         vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &properties2);
+        if (m_Caps.rayQuery)
+        {
+            VkPhysicalDeviceAccelerationStructurePropertiesKHR structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+            VkPhysicalDeviceProperties2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &structures};
+            vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &query);
+            m_Caps.scratchAlignment = std::max(1u, structures.minAccelerationStructureScratchOffsetAlignment);
+        }
         m_Caps.maxBindlessTextures = std::min<uint32_t>(16384, indexing.maxDescriptorSetUpdateAfterBindSampledImages);
 
         // 32-bit float depth is the portable choice, 24-bit formats are missing on some GPUs.
@@ -268,6 +313,8 @@ namespace Shard::Engine::Rendering::VK {
         else
             m_Caps.depthStencilFormat = VK_FORMAT_D24_UNORM_S8_UINT;
 
+        m_RayReconstruction.Init(m_Instance, m_PhysicalDevice, m_Device);
+
         VmaVulkanFunctions functions{};
         functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
         functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
@@ -278,6 +325,8 @@ namespace Shard::Engine::Rendering::VK {
         allocatorInfo.device = m_Device;
         allocatorInfo.instance = m_Instance;
         allocatorInfo.pVulkanFunctions = &functions;
+        if (m_Caps.rayQuery)
+            allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
         if (VK_CHECK(vmaCreateAllocator(&allocatorInfo, &m_Allocator)) != VK_SUCCESS)
             return false;
 
@@ -669,6 +718,10 @@ namespace Shard::Engine::Rendering::VK {
             m_ImmediatePool = VK_NULL_HANDLE;
         }
 
+        // After the features it released through Defer, before the device goes
+        if (m_Device)
+            m_RayReconstruction.Shutdown(m_Device);
+
         if (m_PipelineCache)
         {
             SavePipelineCache();
@@ -892,11 +945,12 @@ namespace Shard::Engine::Rendering::VK {
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096 * 4},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4096 * 2},
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024},
+            {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256},     // last : the type only exists with the extension
         };
 
         VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         info.maxSets = 4096;
-        info.poolSizeCount = static_cast<uint32_t>(sizeof(sizes) / sizeof(sizes[0]));
+        info.poolSizeCount = static_cast<uint32_t>(sizeof(sizes) / sizeof(sizes[0])) - (m_Caps.rayQuery ? 0 : 1);
         info.pPoolSizes = sizes;
 
         VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -1096,12 +1150,22 @@ namespace Shard::Engine::Rendering::VK {
         info.maxAnisotropy = std::min(key.anisotropy, m_Caps.maxAnisotropy);
         info.minLod = 0.0f;
         info.maxLod = key.maxLod;
+        info.mipLodBias = key.mipBias;          // the bias asked stays far within maxSamplerLodBias (2 at least)
         info.borderColor = key.border;
 
         VkSampler sampler = VK_NULL_HANDLE;
         VK_CHECK(vkCreateSampler(m_Device, &info, nullptr, &sampler));
         m_Samplers[key] = sampler;
         return sampler;
+    }
+
+    void Context::SetMipBias(float bias)
+    {
+        bias = std::clamp(bias, -2.0f, 0.0f);
+        if (bias == m_MipBias)
+            return;
+        m_MipBias = bias;
+        TextureResource::ApplyMipBias();
     }
 
     void Context::WriteBindless(uint32_t index, VkImageView view, VkSampler sampler, VkImageLayout layout)

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <deque>
+#include "apps/editor/gui/ui_scale.hpp"
 
 namespace Shard::Editor::GUI::Popups
 {
@@ -95,14 +96,14 @@ namespace Shard::Editor::GUI::Popups
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
                                         viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
                                  ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(Px(420.0f, 0.0f), ImGuiCond_Always);
 
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.09f, 0.10f, 0.11f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.09f, 0.10f, 0.11f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.34f, 0.38f, 1.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 20.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, Px(12.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, Px(1.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Px(24.0f, 20.0f));
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
 
@@ -122,14 +123,14 @@ namespace Shard::Editor::GUI::Popups
             ImGui::Separator();
             ImGui::Spacing();
 
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + Px(380.0f));
             ImGui::TextUnformatted(popup.message.c_str());
             ImGui::PopTextWrapPos();
 
             ImGui::Spacing();
             ImGui::Spacing();
 
-            constexpr float buttonWidth = 100.0f;
+            const float buttonWidth = Px(100.0f);
             const size_t buttonCount = popup.buttons.size();
             const float totalWidth = buttonCount * buttonWidth + (float)(buttonCount - 1) * ImGui::GetStyle().ItemSpacing.x;
             ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - totalWidth);

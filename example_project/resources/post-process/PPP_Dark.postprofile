@@ -1,7 +1,7 @@
 {
   "bloom": {
-    "intensity": 1.0,
-    "threshold": 1.0,
+    "intensity": 0.1,
+    "threshold": 0.84,
     "knee": 0.5,
     "radius": 1.0,
     "tint": [
@@ -148,7 +148,7 @@
     "strength": 1.0,
     "focusDistance": 0.1,
     "focusRange": 47.76,
-    "maxBlur": 2.0
+    "maxBlur": 1.0
   },
   "motionBlur": {
     "intensity": 0.03,

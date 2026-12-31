@@ -174,6 +174,7 @@ namespace Shard::Editor::Core {
         std::string savedPreferencesText;
         double nextPreferencesCheck = 0.0;
         AppearancePreferences appliedAppearance;
+        float appliedDisplayScale = 1.0f;
         double lastAutoSaveTime = 0.0;
 
         bool closeConfirmed = false;

@@ -27,7 +27,8 @@ namespace Shard::Engine::Rendering {
         StorageBuffer,
         SampledImage,
         StorageImage,
-        BindlessTextures
+        BindlessTextures,
+        AccelerationStructure       // in the StorageBuffers set : bound by binding point, like a buffer (Vulkan only)
     };
 
     // Descriptor sets by kind: 0 textures, 1 SSBOs, 2 storage images, 3 named uniforms (UBO binding 0), 4 bindless array (binding 0).

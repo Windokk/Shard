@@ -33,6 +33,7 @@ namespace Shard::Engine::Rendering {
                 float lodScale = 0.0f;      // projection[1][1] of the main camera, biased ; 0 : everything at the first level
                 float foliageBias = 1.0f;   // multiplies lodScale for batches that sway (grass : its blades are thin, a level a little too coarse is hardly seen)
                 float thinning = 0.0f;      // share of a fading batch's instances left out at the far end of its fade, the rest growing to cover
+                float foliageDensity = 1.0f;    // share of the small swaying batches' instances drawn, the rest growing to cover
                 bool crossfade = false;     // two levels near a change, dithered : for what the camera sees
                 bool shadow = false;        // a shadow map : the batches' own shadow distance applies, and so does shadowDistance
                 float shadowDistance = 0.0f;    // metres from the camera past which a shadow map holds no instance, 0 : no limit
@@ -89,8 +90,9 @@ namespace Shard::Engine::Rendering {
             static constexpr uint32_t kArgsBinding = 23;
             static constexpr uint32_t kFieldBinding = 32;
 
-            // Has the GPU make the transforms of a batch that a field of ground describes, once
+            // Has the GPU make the transforms that fields of ground describe : those of a batch once, those a group has been given since
             void Generate(const InstanceDraw& instances);
+            void Generate(const InstanceField& field, StorageBuffer& transforms, StorageBuffer& samples, uint32_t first, const glm::vec3& offset);
 
             IRenderContext* m_Renderer = nullptr;
             bool m_Ready = false;
